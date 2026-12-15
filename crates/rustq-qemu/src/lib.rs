@@ -1,9 +1,13 @@
 pub mod command;
 pub mod detector;
+pub mod disk;
+pub mod runner;
 pub mod version;
 
 pub use command::QemuCommandBuilder;
 pub use detector::{BinaryProber, DefaultQemuDetector, ProcessBinaryProber};
+pub use disk::QemuDiskManager;
+pub use runner::LocalVmProcessManager;
 pub use version::parse_qemu_version;
 
 #[cfg(test)]
@@ -15,7 +19,7 @@ mod tests {
     use rustq_core::{
         AcceleratorKind, AppDirectories, AppSettings, Architecture, DiskFormat, HostCapabilities,
         PlatformProvider, QemuDetectionReport, QemuDetector, QemuSource, Resolution, StorageMode,
-        VmSpec,
+        VmProcessManager, VmSpec,
     };
     use tempfile::tempdir;
 
@@ -174,11 +178,14 @@ mod tests {
 
         let args =
             QemuCommandBuilder::build_run_args(&spec, AcceleratorKind::Whpx).expect("build args");
+        assert!(args.contains(&"-machine".to_string()));
+        assert!(args.contains(&"q35".to_string()));
         assert!(args.contains(&"-accel".to_string()));
         assert!(args.contains(&"whpx".to_string()));
         assert!(args.contains(&"4096M".to_string()));
         assert!(args.contains(&"virtio-vga,xres=1920,yres=1080".to_string()));
         assert!(args.contains(&"-cdrom".to_string()));
+        assert!(args.contains(&"user,model=e1000".to_string()));
 
         let disk_args =
             QemuCommandBuilder::build_create_disk_args(Path::new("disk.qcow2"), "qcow2", 40);
@@ -186,6 +193,44 @@ mod tests {
             disk_args,
             vec!["create", "-f", "qcow2", "disk.qcow2", "40G"]
         );
+    }
+
+    #[test]
+    fn process_manager_generates_command_preview() {
+        let temp = tempdir().expect("tempdir");
+        let platform = Arc::new(FakePlatform {
+            dirs: AppDirectories {
+                mode: StorageMode::Portable,
+                config_dir: temp.path().to_path_buf(),
+                data_dir: temp.path().to_path_buf(),
+                machines_dir: temp.path().join("machines"),
+                runtime_dir: temp.path().join("runtime"),
+                settings_file: temp.path().join("settings.toml"),
+            },
+            well_known: vec![],
+            path_dirs: vec![],
+        });
+        let manager = LocalVmProcessManager::new(platform);
+        let spec = VmSpec {
+            id: "ubuntu-dev".into(),
+            name: "Ubuntu Dev".into(),
+            architecture: Architecture::X86_64,
+            cpu_cores: 2,
+            memory_mib: 2048,
+            disk_path: PathBuf::from("data/machines/ubuntu-dev/disk.qcow2"),
+            disk_format: DiskFormat::Qcow2,
+            disk_size_gib: 20,
+            iso_path: None,
+            accelerator: AcceleratorKind::Tcg,
+            guest_resolution: Resolution::new(1280, 720),
+        };
+
+        let preview = manager
+            .command_preview(None, &spec, AcceleratorKind::Tcg)
+            .expect("preview");
+        assert!(preview.starts_with("qemu-system-x86_64.exe "));
+        assert!(preview.contains("\"Ubuntu Dev\""));
+        assert!(preview.contains("-accel tcg"));
     }
 
     #[test]

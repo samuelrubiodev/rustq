@@ -6,9 +6,9 @@
 use std::sync::Arc;
 
 use anyhow::Result;
-use rustq_core::{AppServices, EmptyMachineCatalog, PlatformProvider};
-use rustq_platform::{HostPlatform, TomlSettingsRepository};
-use rustq_qemu::DefaultQemuDetector;
+use rustq_core::{AppServices, PlatformProvider};
+use rustq_platform::{HostPlatform, TomlMachineCatalog, TomlSettingsRepository};
+use rustq_qemu::{DefaultQemuDetector, LocalVmProcessManager, QemuDiskManager};
 use rustq_runtime::DefaultRuntimeManager;
 use tracing::info;
 use tracing_subscriber::EnvFilter;
@@ -37,7 +37,9 @@ fn compose_services() -> Result<AppServices> {
     ));
     let qemu_detector = Arc::new(DefaultQemuDetector::new(platform.clone()));
     let runtime_manager = Arc::new(DefaultRuntimeManager::new(platform.clone())?);
-    let machine_catalog = Arc::new(EmptyMachineCatalog);
+    let machine_catalog = Arc::new(TomlMachineCatalog::new());
+    let disk_manager = Arc::new(QemuDiskManager::new());
+    let vm_runner = Arc::new(LocalVmProcessManager::new(platform.clone()));
 
     Ok(AppServices {
         platform,
@@ -45,6 +47,8 @@ fn compose_services() -> Result<AppServices> {
         qemu_detector,
         runtime_manager,
         machine_catalog,
+        disk_manager,
+        vm_runner,
     })
 }
 

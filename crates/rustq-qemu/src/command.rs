@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use rustq_core::{AcceleratorKind, CoreResult, VmSpec};
+use rustq_core::{AcceleratorKind, Architecture, CoreResult, VmSpec};
 
 /// Builds deterministic argument lists for `qemu-system-*` and `qemu-img` without executing them.
 pub struct QemuCommandBuilder;
@@ -13,19 +13,27 @@ impl QemuCommandBuilder {
     ) -> CoreResult<Vec<String>> {
         spec.validate()?;
 
-        let mut args = vec![
-            "-name".to_string(),
-            spec.name.clone(),
-            "-smp".to_string(),
-            spec.cpu_cores.to_string(),
-            "-m".to_string(),
-            format!("{}M", spec.memory_mib),
-        ];
+        let mut args = vec!["-name".to_string(), spec.name.clone()];
+
+        if spec.architecture == Architecture::X86_64 {
+            args.push("-machine".to_string());
+            args.push("q35".to_string());
+        } else {
+            args.push("-machine".to_string());
+            args.push("virt".to_string());
+        }
 
         if let Some(accel_flag) = resolved_accelerator.qemu_flag() {
             args.push("-accel".to_string());
             args.push(accel_flag.to_string());
         }
+
+        args.extend([
+            "-smp".to_string(),
+            spec.cpu_cores.to_string(),
+            "-m".to_string(),
+            format!("{}M", spec.memory_mib),
+        ]);
 
         args.push("-drive".to_string());
         args.push(format!(
@@ -46,6 +54,9 @@ impl QemuCommandBuilder {
             "virtio-vga,xres={},yres={}",
             spec.guest_resolution.width, spec.guest_resolution.height
         ));
+
+        args.push("-nic".to_string());
+        args.push("user,model=e1000".to_string());
 
         Ok(args)
     }

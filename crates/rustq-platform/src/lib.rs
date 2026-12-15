@@ -1,3 +1,4 @@
+pub mod catalog;
 pub mod os;
 pub mod paths;
 pub mod storage;
@@ -6,6 +7,7 @@ use std::path::PathBuf;
 
 use rustq_core::{AppDirectories, CoreError, CoreResult, HostCapabilities, PlatformProvider};
 
+pub use catalog::TomlMachineCatalog;
 pub use paths::{PORTABLE_FLAG_FILE, ensure_directories, resolve_directories};
 pub use storage::TomlSettingsRepository;
 
@@ -75,7 +77,10 @@ impl PlatformProvider for HostPlatform {
 mod tests {
     use std::fs;
 
-    use rustq_core::{AppLanguage, SettingsRepository, StorageMode, ThemeMode};
+    use rustq_core::{
+        AcceleratorKind, AppLanguage, Architecture, DiskFormat, MachineCatalog, Resolution,
+        SettingsRepository, StorageMode, ThemeMode, VmSpec,
+    };
     use tempfile::tempdir;
 
     use super::*;
@@ -121,5 +126,52 @@ mod tests {
         repo.save(&settings).expect("save");
         let reloaded = repo.load().expect("reload");
         assert_eq!(reloaded, settings);
+    }
+
+    #[test]
+    fn machine_catalog_saves_lists_and_deletes_machines() {
+        let temp = tempdir().expect("tempdir");
+        let machines_dir = temp.path().join("machines");
+        let catalog = TomlMachineCatalog::new();
+
+        assert!(
+            catalog
+                .list_machines(&machines_dir)
+                .expect("empty list")
+                .is_empty()
+        );
+
+        let spec = VmSpec {
+            id: "debian-12".into(),
+            name: "Debian 12".into(),
+            architecture: Architecture::X86_64,
+            cpu_cores: 4,
+            memory_mib: 4096,
+            disk_path: machines_dir.join("debian-12/disk.qcow2"),
+            disk_format: DiskFormat::Qcow2,
+            disk_size_gib: 40,
+            iso_path: None,
+            accelerator: AcceleratorKind::Auto,
+            guest_resolution: Resolution::new(1920, 1080),
+        };
+
+        catalog
+            .save_machine(&machines_dir, &spec)
+            .expect("save machine");
+
+        let listed = catalog.list_machines(&machines_dir).expect("list");
+        assert_eq!(listed, vec![spec]);
+
+        assert!(catalog.delete_machine(&machines_dir, "../escape").is_err());
+
+        catalog
+            .delete_machine(&machines_dir, "debian-12")
+            .expect("delete");
+        assert!(
+            catalog
+                .list_machines(&machines_dir)
+                .expect("empty after delete")
+                .is_empty()
+        );
     }
 }

@@ -55,6 +55,15 @@ pub enum Architecture {
 }
 
 impl Architecture {
+    pub const ALL: [Architecture; 2] = [Architecture::X86_64, Architecture::Aarch64];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Architecture::X86_64 => "x86_64",
+            Architecture::Aarch64 => "aarch64",
+        }
+    }
+
     pub fn qemu_binary_stem(self) -> &'static str {
         match self {
             Architecture::X86_64 => "qemu-system-x86_64",
@@ -97,6 +106,23 @@ impl AcceleratorKind {
             AcceleratorKind::Hvf => Some("hvf"),
             AcceleratorKind::Tcg => Some("tcg"),
         }
+    }
+
+    /// Resolves `Auto` against the host's reported accelerator list, falling back to `Tcg`.
+    pub fn resolve(self, available: &[AcceleratorKind]) -> AcceleratorKind {
+        if self != AcceleratorKind::Auto {
+            return self;
+        }
+        for preferred in [
+            AcceleratorKind::Whpx,
+            AcceleratorKind::Kvm,
+            AcceleratorKind::Hvf,
+        ] {
+            if available.contains(&preferred) {
+                return preferred;
+            }
+        }
+        AcceleratorKind::Tcg
     }
 }
 
@@ -168,6 +194,29 @@ pub const GUEST_RESOLUTION_PRESETS: [Resolution; 4] = [
     Resolution::new(2560, 1440),
 ];
 
+/// Converts a human-readable VM name into a safe, portable filesystem identifier.
+pub fn slugify_vm_id(name: &str) -> String {
+    let mut slug = String::new();
+    let mut last_was_dash = false;
+
+    for ch in name.chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+            last_was_dash = false;
+        } else if !last_was_dash && !slug.is_empty() {
+            slug.push('-');
+            last_was_dash = true;
+        }
+    }
+
+    let trimmed = slug.trim_matches('-').to_string();
+    if trimmed.is_empty() {
+        "vm".to_string()
+    } else {
+        trimmed
+    }
+}
+
 /// Lifecycle status of a managed virtual machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -179,7 +228,59 @@ pub enum VmStatus {
     Error,
 }
 
-/// Specification for a virtual machine (foundation for Phase 2 creation and execution).
+/// Runtime metadata for a live QEMU process started by RustQ.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VmProcessInfo {
+    pub vm_id: String,
+    pub pid: u32,
+}
+
+/// User-submitted parameters for creating a new virtual machine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreateVmRequest {
+    pub name: String,
+    pub architecture: Architecture,
+    pub cpu_cores: u16,
+    pub memory_mib: u32,
+    pub disk_format: DiskFormat,
+    pub disk_size_gib: u32,
+    pub iso_path: Option<PathBuf>,
+    pub accelerator: AcceleratorKind,
+    pub guest_resolution: Resolution,
+    pub storage_dir: PathBuf,
+}
+
+impl CreateVmRequest {
+    /// Validates the creation request and builds a concrete `VmSpec` with resolved disk path.
+    pub fn into_spec(&self) -> CoreResult<VmSpec> {
+        let trimmed_name = self.name.trim();
+        if trimmed_name.is_empty() {
+            return Err(CoreError::Validation("VM name cannot be empty".into()));
+        }
+
+        let id = slugify_vm_id(trimmed_name);
+        let disk_filename = format!("disk.{}", self.disk_format.as_str());
+        let disk_path = self.storage_dir.join(&id).join(disk_filename);
+
+        let spec = VmSpec {
+            id,
+            name: trimmed_name.to_string(),
+            architecture: self.architecture,
+            cpu_cores: self.cpu_cores,
+            memory_mib: self.memory_mib,
+            disk_path,
+            disk_format: self.disk_format,
+            disk_size_gib: self.disk_size_gib,
+            iso_path: self.iso_path.clone(),
+            accelerator: self.accelerator,
+            guest_resolution: self.guest_resolution,
+        };
+        spec.validate()?;
+        Ok(spec)
+    }
+}
+
+/// Specification for a virtual machine persisted in `vm.toml`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VmSpec {
     pub id: String,
@@ -197,8 +298,15 @@ pub struct VmSpec {
 
 impl VmSpec {
     pub fn validate(&self) -> CoreResult<()> {
-        if self.id.trim().is_empty() {
-            return Err(CoreError::Validation("VM id cannot be empty".into()));
+        if self.id.trim().is_empty()
+            || self.id.contains('/')
+            || self.id.contains('\\')
+            || self.id.contains("..")
+        {
+            return Err(CoreError::Validation(format!(
+                "invalid VM id '{}'",
+                self.id
+            )));
         }
         if self.name.trim().is_empty() {
             return Err(CoreError::Validation("VM name cannot be empty".into()));

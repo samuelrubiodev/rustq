@@ -4,15 +4,15 @@ pub mod ports;
 pub mod settings;
 
 pub use domain::{
-    AcceleratorKind, AppDirectories, AppLanguage, Architecture, DiskFormat,
+    AcceleratorKind, AppDirectories, AppLanguage, Architecture, CreateVmRequest, DiskFormat,
     GUEST_RESOLUTION_PRESETS, HostCapabilities, QemuDetectionReport, QemuInstallation, QemuSource,
-    Resolution, RuntimeInstallPlan, RuntimeInstallStage, StorageMode, ThemeMode, VmSpec, VmStatus,
-    WINDOW_RESOLUTION_PRESETS,
+    Resolution, RuntimeInstallPlan, RuntimeInstallStage, StorageMode, ThemeMode, VmProcessInfo,
+    VmSpec, VmStatus, WINDOW_RESOLUTION_PRESETS, slugify_vm_id,
 };
 pub use error::{CoreError, CoreResult};
 pub use ports::{
-    AppServices, EmptyMachineCatalog, MachineCatalog, PlatformProvider, QemuDetector,
-    RuntimeManager, SettingsRepository,
+    AppServices, DiskManager, MachineCatalog, PlatformProvider, QemuDetector, RuntimeManager,
+    SettingsRepository, VmProcessManager,
 };
 pub use settings::AppSettings;
 
@@ -82,5 +82,55 @@ mod tests {
         let mut bad = spec.clone();
         bad.name = "   ".into();
         assert!(bad.validate().is_err());
+
+        let mut traversal = spec;
+        traversal.id = "../escape".into();
+        assert!(traversal.validate().is_err());
+    }
+
+    #[test]
+    fn slugify_and_create_vm_request_build_clean_spec() {
+        assert_eq!(slugify_vm_id("Debian 12 Server!"), "debian-12-server");
+        assert_eq!(slugify_vm_id("   "), "vm");
+
+        let req = CreateVmRequest {
+            name: "Windows 11 Lab".into(),
+            architecture: Architecture::X86_64,
+            cpu_cores: 4,
+            memory_mib: 8192,
+            disk_format: DiskFormat::Qcow2,
+            disk_size_gib: 64,
+            iso_path: None,
+            accelerator: AcceleratorKind::Auto,
+            guest_resolution: Resolution::new(1920, 1080),
+            storage_dir: PathBuf::from("data/machines"),
+        };
+
+        let spec = req.into_spec().expect("valid request");
+        assert_eq!(spec.id, "windows-11-lab");
+        assert_eq!(
+            spec.disk_path,
+            PathBuf::from("data/machines/windows-11-lab/disk.qcow2")
+        );
+    }
+
+    #[test]
+    fn accelerator_auto_resolves_to_best_host_backend() {
+        assert_eq!(
+            AcceleratorKind::Auto.resolve(&[
+                AcceleratorKind::Auto,
+                AcceleratorKind::Whpx,
+                AcceleratorKind::Tcg
+            ]),
+            AcceleratorKind::Whpx
+        );
+        assert_eq!(
+            AcceleratorKind::Auto.resolve(&[AcceleratorKind::Auto, AcceleratorKind::Tcg]),
+            AcceleratorKind::Tcg
+        );
+        assert_eq!(
+            AcceleratorKind::Tcg.resolve(&[AcceleratorKind::Whpx, AcceleratorKind::Tcg]),
+            AcceleratorKind::Tcg
+        );
     }
 }

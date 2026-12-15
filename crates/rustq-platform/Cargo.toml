@@ -1,0 +1,19 @@
+[package]
+name = "rustq-platform"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "OS-specific paths, portable mode detection, capability probing, and TOML settings persistence for RustQ."
+
+[dependencies]
+dirs = { workspace = true }
+rustq-core = { workspace = true }
+toml = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

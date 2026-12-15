@@ -1,0 +1,51 @@
+[workspace]
+resolver = "2"
+members = [
+    "apps/rustq-desktop",
+    "crates/rustq-core",
+    "crates/rustq-platform",
+    "crates/rustq-qemu",
+    "crates/rustq-runtime",
+    "crates/rustq-ui",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+authors = ["Samuel Rubio"]
+repository = "https://github.com/samuelrubiodev/rustq"
+
+[workspace.dependencies]
+anyhow = "1.0"
+dirs = "6.0"
+gpui = "0.3.0"
+gpui_platform = "0.3.0"
+hex = "0.4"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+serde = { version = "1.0", features = ["derive"] }
+sha2 = "0.10"
+tempfile = "3.15"
+thiserror = "2.0"
+toml = "0.8"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+zip = { version = "2.2", default-features = false, features = ["deflate"] }
+
+rustq-core = { path = "crates/rustq-core" }
+rustq-platform = { path = "crates/rustq-platform" }
+rustq-qemu = { path = "crates/rustq-qemu" }
+rustq-runtime = { path = "crates/rustq-runtime" }
+rustq-ui = { path = "crates/rustq-ui" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

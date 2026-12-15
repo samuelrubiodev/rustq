@@ -1,0 +1,307 @@
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::{CoreError, CoreResult};
+
+/// Supported UI languages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum AppLanguage {
+    #[default]
+    Es,
+    En,
+}
+
+impl AppLanguage {
+    pub const ALL: [AppLanguage; 2] = [AppLanguage::Es, AppLanguage::En];
+
+    pub fn code(self) -> &'static str {
+        match self {
+            AppLanguage::Es => "es",
+            AppLanguage::En => "en",
+        }
+    }
+
+    pub fn native_name(self) -> &'static str {
+        match self {
+            AppLanguage::Es => "Español",
+            AppLanguage::En => "English",
+        }
+    }
+}
+
+/// Application visual theme preference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeMode {
+    Light,
+    Dark,
+    #[default]
+    Auto,
+}
+
+impl ThemeMode {
+    pub const ALL: [ThemeMode; 3] = [ThemeMode::Light, ThemeMode::Dark, ThemeMode::Auto];
+}
+
+/// Target guest architecture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Architecture {
+    #[default]
+    X86_64,
+    Aarch64,
+}
+
+impl Architecture {
+    pub fn qemu_binary_stem(self) -> &'static str {
+        match self {
+            Architecture::X86_64 => "qemu-system-x86_64",
+            Architecture::Aarch64 => "qemu-system-aarch64",
+        }
+    }
+}
+
+/// Virtualization acceleration backend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum AcceleratorKind {
+    /// Automatically pick the best available accelerator for the current OS.
+    #[default]
+    Auto,
+    /// Windows Hypervisor Platform.
+    Whpx,
+    /// Linux Kernel-based Virtual Machine.
+    Kvm,
+    /// macOS Hypervisor.framework.
+    Hvf,
+    /// Pure software emulation (Tiny Code Generator).
+    Tcg,
+}
+
+impl AcceleratorKind {
+    pub const ALL: [AcceleratorKind; 5] = [
+        AcceleratorKind::Auto,
+        AcceleratorKind::Whpx,
+        AcceleratorKind::Kvm,
+        AcceleratorKind::Hvf,
+        AcceleratorKind::Tcg,
+    ];
+
+    pub fn qemu_flag(self) -> Option<&'static str> {
+        match self {
+            AcceleratorKind::Auto => None,
+            AcceleratorKind::Whpx => Some("whpx"),
+            AcceleratorKind::Kvm => Some("kvm"),
+            AcceleratorKind::Hvf => Some("hvf"),
+            AcceleratorKind::Tcg => Some("tcg"),
+        }
+    }
+}
+
+/// Virtual disk image format.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum DiskFormat {
+    #[default]
+    Qcow2,
+    Raw,
+}
+
+impl DiskFormat {
+    pub const ALL: [DiskFormat; 2] = [DiskFormat::Qcow2, DiskFormat::Raw];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DiskFormat::Qcow2 => "qcow2",
+            DiskFormat::Raw => "raw",
+        }
+    }
+}
+
+/// Resolution used for either the desktop window or the guest display.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Resolution {
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Resolution {
+    pub const fn new(width: u32, height: u32) -> Self {
+        Self { width, height }
+    }
+
+    pub fn label(self) -> String {
+        format!("{} × {}", self.width, self.height)
+    }
+
+    pub fn validate(self, context: &str, min_width: u32, min_height: u32) -> CoreResult<()> {
+        if self.width < min_width || self.height < min_height {
+            return Err(CoreError::Validation(format!(
+                "{context} must be at least {min_width}x{min_height}, got {}x{}",
+                self.width, self.height
+            )));
+        }
+        if self.width > 7680 || self.height > 4320 {
+            return Err(CoreError::Validation(format!(
+                "{context} exceeds maximum supported dimensions (7680x4320)"
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// Curated window resolution presets for desktop startup.
+pub const WINDOW_RESOLUTION_PRESETS: [Resolution; 4] = [
+    Resolution::new(1120, 720),
+    Resolution::new(1280, 800),
+    Resolution::new(1440, 900),
+    Resolution::new(1600, 960),
+];
+
+/// Curated guest display resolution presets (distinct from desktop window resolution).
+pub const GUEST_RESOLUTION_PRESETS: [Resolution; 4] = [
+    Resolution::new(1280, 720),
+    Resolution::new(1440, 900),
+    Resolution::new(1920, 1080),
+    Resolution::new(2560, 1440),
+];
+
+/// Lifecycle status of a managed virtual machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VmStatus {
+    Stopped,
+    Starting,
+    Running,
+    Paused,
+    Error,
+}
+
+/// Specification for a virtual machine (foundation for Phase 2 creation and execution).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VmSpec {
+    pub id: String,
+    pub name: String,
+    pub architecture: Architecture,
+    pub cpu_cores: u16,
+    pub memory_mib: u32,
+    pub disk_path: PathBuf,
+    pub disk_format: DiskFormat,
+    pub disk_size_gib: u32,
+    pub iso_path: Option<PathBuf>,
+    pub accelerator: AcceleratorKind,
+    pub guest_resolution: Resolution,
+}
+
+impl VmSpec {
+    pub fn validate(&self) -> CoreResult<()> {
+        if self.id.trim().is_empty() {
+            return Err(CoreError::Validation("VM id cannot be empty".into()));
+        }
+        if self.name.trim().is_empty() {
+            return Err(CoreError::Validation("VM name cannot be empty".into()));
+        }
+        if self.cpu_cores == 0 || self.cpu_cores > 128 {
+            return Err(CoreError::Validation(format!(
+                "CPU cores must be between 1 and 128, got {}",
+                self.cpu_cores
+            )));
+        }
+        if self.memory_mib < 256 || self.memory_mib > 262_144 {
+            return Err(CoreError::Validation(format!(
+                "Memory must be between 256 MiB and 262144 MiB, got {}",
+                self.memory_mib
+            )));
+        }
+        if self.disk_size_gib == 0 || self.disk_size_gib > 16_384 {
+            return Err(CoreError::Validation(format!(
+                "Disk size must be between 1 GiB and 16384 GiB, got {}",
+                self.disk_size_gib
+            )));
+        }
+        self.guest_resolution
+            .validate("guest resolution", 640, 480)?;
+        Ok(())
+    }
+}
+
+/// Where a QEMU installation was discovered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QemuSource {
+    Manual,
+    Portable,
+    WellKnownLocation,
+    SystemPath,
+}
+
+/// Verified QEMU installation metadata.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QemuInstallation {
+    pub source: QemuSource,
+    pub root_dir: PathBuf,
+    pub system_x86_64: PathBuf,
+    pub qemu_img: PathBuf,
+    pub version: String,
+}
+
+/// Result of scanning all candidate locations for QEMU.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QemuDetectionReport {
+    Found(QemuInstallation),
+    Missing { searched_locations: Vec<PathBuf> },
+}
+
+/// Execution mode for configuration and runtime storage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StorageMode {
+    Portable,
+    Standard,
+}
+
+/// Concrete directories resolved by the platform layer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppDirectories {
+    pub mode: StorageMode,
+    pub config_dir: PathBuf,
+    pub data_dir: PathBuf,
+    pub machines_dir: PathBuf,
+    pub runtime_dir: PathBuf,
+    pub settings_file: PathBuf,
+}
+
+/// Host hardware and virtualization capabilities probed by the platform layer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostCapabilities {
+    pub os_name: String,
+    pub arch: String,
+    pub logical_cpus: u16,
+    pub available_accelerators: Vec<AcceleratorKind>,
+}
+
+/// Transparent plan describing a QEMU runtime download before execution.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuntimeInstallPlan {
+    pub version: String,
+    pub platform_id: String,
+    pub source_name: String,
+    pub download_url: String,
+    pub sha256: String,
+    pub archive_size_bytes: u64,
+    pub destination_dir: PathBuf,
+    pub expected_binaries: Vec<String>,
+}
+
+/// Progress update emitted during a runtime download/install operation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RuntimeInstallStage {
+    Downloading {
+        downloaded_bytes: u64,
+        total_bytes: Option<u64>,
+    },
+    VerifyingIntegrity,
+    Extracting,
+    Completed(PathBuf),
+}

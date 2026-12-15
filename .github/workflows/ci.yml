@@ -12,7 +12,7 @@ env:
 
 jobs:
   check-and-build:
-    name: Build & Test (${{ [invalid URL] }})
+    name: Build & Test (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -30,7 +30,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install Linux GPUI system dependencies
-        if: ${{ ![invalid URL]_windows }}
+        if: ${{ !matrix.is_windows }}
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -72,7 +72,7 @@ jobs:
         run: cargo build --release --locked --bin RustQ
 
       - name: Package Windows portable ZIP artifact
-        if: ${{ [invalid URL]_windows }}
+        if: ${{ matrix.is_windows }}
         shell: pwsh
         run: |
           $stage = "dist/RustQ"
@@ -85,9 +85,9 @@ jobs:
           Compress-Archive -Path "$stage" -DestinationPath "dist/RustQ-windows-x64-portable.zip" -Force
 
       - name: Upload Windows portable artifact
-        if: ${{ [invalid URL]_windows }}
+        if: ${{ matrix.is_windows }}
         uses: actions/upload-artifact@v4
         with:
           name: RustQ-windows-x64-portable
-          path: dist/RustQ-[invalid URL]
+          path: dist/RustQ-windows-x64-portable.zip
           retention-days: 14

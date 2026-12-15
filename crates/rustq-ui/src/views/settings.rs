@@ -22,6 +22,9 @@ pub fn render_settings(
 
     let e_save = entity.clone();
     let e_reset = entity.clone();
+    let e_pick_qemu = entity.clone();
+    let e_clear_qemu = entity.clone();
+    let e_pick_storage = entity.clone();
 
     div()
         .flex()
@@ -241,20 +244,62 @@ pub fn render_settings(
                 .child(setting_row(
                     t.t("settings.manual_qemu_label").to_string(),
                     t.t("settings.manual_qemu_desc").to_string(),
-                    path_chip(
-                        draft
-                            .manual_qemu_path
-                            .as_ref()
-                            .map(|p| p.display().to_string())
-                            .unwrap_or_else(|| "—".to_string()),
-                        theme,
-                    ),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(path_chip(
+                            draft
+                                .manual_qemu_path
+                                .as_ref()
+                                .map(|p| p.display().to_string())
+                                .unwrap_or_else(|| "—".to_string()),
+                            theme,
+                        ))
+                        .child(button(
+                            "settings-pick-qemu",
+                            t.t("settings.action_choose_folder").to_string(),
+                            Some("icons/folder.svg"),
+                            ButtonVariant::Secondary,
+                            theme,
+                            move |_, cx| {
+                                e_pick_qemu.update(cx, |this, cx| this.pick_manual_qemu_dir(cx));
+                            },
+                        ))
+                        .when(draft.manual_qemu_path.is_some(), |el| {
+                            el.child(button(
+                                "settings-clear-qemu",
+                                t.t("settings.action_clear").to_string(),
+                                None,
+                                ButtonVariant::Ghost,
+                                theme,
+                                move |_, cx| {
+                                    e_clear_qemu.update(cx, |this, cx| {
+                                        this.update_draft(|s| s.manual_qemu_path = None, cx);
+                                    });
+                                },
+                            ))
+                        }),
                     theme,
                 ))
                 .child(setting_row(
                     t.t("settings.vm_storage_label").to_string(),
                     t.t("settings.vm_storage_desc").to_string(),
-                    path_chip(draft.vm_storage_dir.display().to_string(), theme),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(path_chip(draft.vm_storage_dir.display().to_string(), theme))
+                        .child(button(
+                            "settings-pick-storage",
+                            t.t("settings.action_choose_folder").to_string(),
+                            Some("icons/folder.svg"),
+                            ButtonVariant::Secondary,
+                            theme,
+                            move |_, cx| {
+                                e_pick_storage.update(cx, |this, cx| this.pick_vm_storage_dir(cx));
+                            },
+                        )),
                     theme,
                 ))
                 .child(setting_row(

@@ -17,6 +17,7 @@ pub enum ButtonVariant {
     Primary,
     Secondary,
     Ghost,
+    Danger,
 }
 
 pub fn icon(path: &'static str, size: Pixels, color: Hsla) -> impl IntoElement {
@@ -89,6 +90,12 @@ pub fn button(
             theme.surface_hover,
             theme.text_secondary,
             gpui::transparent_black(),
+        ),
+        ButtonVariant::Danger => (
+            theme.danger_subtle,
+            theme.danger.opacity(0.24),
+            theme.danger,
+            theme.danger.opacity(0.4),
         ),
     };
 

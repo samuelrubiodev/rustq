@@ -1,14 +1,17 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
 
-use gpui::{Context, Render, Window, div, prelude::*};
+use gpui::{Context, Entity, PathPromptOptions, Render, Window, div, prelude::*};
 use rustq_core::{
-    AppServices, AppSettings, HostCapabilities, QemuDetectionReport, RuntimeInstallPlan,
-    RuntimeInstallStage,
+    AcceleratorKind, AppServices, AppSettings, Architecture, CreateVmRequest, DiskFormat,
+    HostCapabilities, QemuDetectionReport, QemuInstallation, Resolution, RuntimeInstallPlan,
+    RuntimeInstallStage, VmSpec,
 };
 use tracing::{error, info};
 
 use crate::components::Tone;
 use crate::i18n::Translator;
+use crate::text_input::TextInput;
 use crate::theme::ThemePalette;
 use crate::views::{self, NavRoute};
 
@@ -32,7 +35,34 @@ pub struct FeedbackNotice {
     pub tone: Tone,
 }
 
-/// Root GPUI entity managing navigation, persisted settings, and asynchronous engine/runtime tasks.
+#[derive(Debug, Clone)]
+pub struct VmDraft {
+    pub architecture: Architecture,
+    pub cpu_cores: u16,
+    pub memory_mib: u32,
+    pub disk_format: DiskFormat,
+    pub disk_size_gib: u32,
+    pub iso_path: Option<PathBuf>,
+    pub accelerator: AcceleratorKind,
+    pub guest_resolution: Resolution,
+}
+
+impl VmDraft {
+    pub fn from_settings(s: &AppSettings) -> Self {
+        Self {
+            architecture: Architecture::X86_64,
+            cpu_cores: s.default_cpu_cores,
+            memory_mib: s.default_memory_mib,
+            disk_format: s.default_disk_format,
+            disk_size_gib: s.default_disk_size_gib,
+            iso_path: None,
+            accelerator: s.preferred_accelerator,
+            guest_resolution: s.guest_resolution,
+        }
+    }
+}
+
+/// Root GPUI entity managing navigation, settings, VM catalog, and async QEMU/runtime tasks.
 pub struct RustQApp {
     pub services: AppServices,
     pub capabilities: HostCapabilities,
@@ -44,6 +74,14 @@ pub struct RustQApp {
     pub install_plan: Option<RuntimeInstallPlan>,
     pub runtime_state: RuntimeActionState,
     pub settings_notice: Option<FeedbackNotice>,
+    pub machines: Vec<VmSpec>,
+    pub running_vm_ids: HashSet<String>,
+    pub confirm_delete_vm_id: Option<String>,
+    pub dashboard_notice: Option<FeedbackNotice>,
+    pub vm_draft: VmDraft,
+    pub vm_name_input: Entity<TextInput>,
+    pub create_vm_busy: bool,
+    pub create_vm_notice: Option<FeedbackNotice>,
 }
 
 impl RustQApp {
@@ -57,6 +95,10 @@ impl RustQApp {
         });
         let translator = Translator::new(saved_settings.language);
         let install_plan = services.runtime_manager.current_install_plan().ok();
+        let vm_draft = VmDraft::from_settings(&saved_settings);
+        let initial_placeholder = translator.t("create_vm.name_placeholder").to_string();
+        let vm_name_input =
+            cx.new(|cx| TextInput::new("", initial_placeholder, ThemePalette::dark(), cx));
 
         let mut app = Self {
             services,
@@ -69,14 +111,34 @@ impl RustQApp {
             install_plan,
             runtime_state: RuntimeActionState::Idle,
             settings_notice: None,
+            machines: Vec::new(),
+            running_vm_ids: HashSet::new(),
+            confirm_delete_vm_id: None,
+            dashboard_notice: None,
+            vm_draft,
+            vm_name_input,
+            create_vm_busy: false,
+            create_vm_notice: None,
         };
 
         app.trigger_qemu_scan(cx);
+        app.refresh_machines(cx);
         app
+    }
+
+    pub fn detected_qemu(&self) -> Option<&QemuInstallation> {
+        match &self.engine_state {
+            EngineScanState::Completed(QemuDetectionReport::Found(inst)) => Some(inst),
+            _ => None,
+        }
     }
 
     pub fn navigate(&mut self, route: NavRoute, cx: &mut Context<Self>) {
         self.route = route;
+        self.confirm_delete_vm_id = None;
+        if route == NavRoute::Dashboard {
+            self.sync_running_vms();
+        }
         cx.notify();
     }
 
@@ -91,9 +153,37 @@ impl RustQApp {
         mutate(&mut self.draft_settings);
         if self.draft_settings.language != self.translator.language() {
             self.translator = Translator::new(self.draft_settings.language);
+            let placeholder = self.translator.t("create_vm.name_placeholder").to_string();
+            self.vm_name_input
+                .update(cx, |input, cx| input.set_placeholder(placeholder, cx));
         }
         self.settings_notice = None;
         cx.notify();
+    }
+
+    pub fn update_vm_draft<F>(&mut self, mutate: F, cx: &mut Context<Self>)
+    where
+        F: FnOnce(&mut VmDraft),
+    {
+        mutate(&mut self.vm_draft);
+        self.create_vm_notice = None;
+        cx.notify();
+    }
+
+    pub fn build_create_vm_request(&self, cx: &Context<Self>) -> CreateVmRequest {
+        let name = self.vm_name_input.read(cx).value().to_string();
+        CreateVmRequest {
+            name,
+            architecture: self.vm_draft.architecture,
+            cpu_cores: self.vm_draft.cpu_cores,
+            memory_mib: self.vm_draft.memory_mib,
+            disk_format: self.vm_draft.disk_format,
+            disk_size_gib: self.vm_draft.disk_size_gib,
+            iso_path: self.vm_draft.iso_path.clone(),
+            accelerator: self.vm_draft.accelerator,
+            guest_resolution: self.vm_draft.guest_resolution,
+            storage_dir: self.saved_settings.vm_storage_dir.clone(),
+        }
     }
 
     pub fn save_settings(&mut self, cx: &mut Context<Self>) {
@@ -102,7 +192,10 @@ impl RustQApp {
                 let qemu_changed = self.saved_settings.manual_qemu_path
                     != self.draft_settings.manual_qemu_path
                     || self.saved_settings.auto_detect_qemu != self.draft_settings.auto_detect_qemu;
+                let storage_changed =
+                    self.saved_settings.vm_storage_dir != self.draft_settings.vm_storage_dir;
                 self.saved_settings = self.draft_settings.clone();
+                self.vm_draft = VmDraft::from_settings(&self.saved_settings);
                 self.settings_notice = Some(FeedbackNotice {
                     message: self.translator.t("settings.saved_notice").to_string(),
                     tone: Tone::Success,
@@ -110,6 +203,9 @@ impl RustQApp {
                 info!("saved settings.toml");
                 if qemu_changed {
                     self.trigger_qemu_scan(cx);
+                }
+                if storage_changed {
+                    self.refresh_machines(cx);
                 }
             }
             Err(err) => {
@@ -131,6 +227,317 @@ impl RustQApp {
             tone: Tone::Info,
         });
         cx.notify();
+    }
+
+    pub fn pick_manual_qemu_dir(&mut self, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(
+                self.translator
+                    .t("settings.manual_qemu_label")
+                    .to_string()
+                    .into(),
+            ),
+        });
+
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = receiver.await
+                && let Some(dir) = paths.into_iter().next()
+            {
+                let _ = this.update(cx, |app, cx| {
+                    app.update_draft(|s| s.manual_qemu_path = Some(dir), cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn pick_vm_storage_dir(&mut self, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(
+                self.translator
+                    .t("settings.vm_storage_label")
+                    .to_string()
+                    .into(),
+            ),
+        });
+
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = receiver.await
+                && let Some(dir) = paths.into_iter().next()
+            {
+                let _ = this.update(cx, |app, cx| {
+                    app.update_draft(|s| s.vm_storage_dir = dir, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn pick_iso_file(&mut self, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(self.translator.t("create_vm.iso_label").to_string().into()),
+        });
+
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = receiver.await
+                && let Some(iso) = paths.into_iter().next()
+            {
+                let _ = this.update(cx, |app, cx| {
+                    app.update_vm_draft(|d| d.iso_path = Some(iso), cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn refresh_machines(&mut self, cx: &mut Context<Self>) {
+        let catalog = self.services.machine_catalog.clone();
+        let storage_dir = self.saved_settings.vm_storage_dir.clone();
+        self.sync_running_vms();
+
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { catalog.list_machines(&storage_dir) })
+                .await;
+
+            let _ = this.update(cx, |app, cx| {
+                match result {
+                    Ok(list) => app.machines = list,
+                    Err(err) => {
+                        app.dashboard_notice = Some(FeedbackNotice {
+                            message: err.to_string(),
+                            tone: Tone::Danger,
+                        });
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn sync_running_vms(&mut self) {
+        self.running_vm_ids = self
+            .services
+            .vm_runner
+            .running_vm_ids()
+            .into_iter()
+            .collect();
+    }
+
+    pub fn create_virtual_machine(&mut self, cx: &mut Context<Self>) {
+        if self.create_vm_busy {
+            return;
+        }
+
+        let Some(installation) = self.detected_qemu().cloned() else {
+            self.create_vm_notice = Some(FeedbackNotice {
+                message: self.translator.t("create_vm.no_qemu_warning").to_string(),
+                tone: Tone::Warning,
+            });
+            cx.notify();
+            return;
+        };
+
+        let request = self.build_create_vm_request(cx);
+        let spec = match request.into_spec() {
+            Ok(spec) => spec,
+            Err(err) => {
+                self.create_vm_notice = Some(FeedbackNotice {
+                    message: err.to_string(),
+                    tone: Tone::Danger,
+                });
+                cx.notify();
+                return;
+            }
+        };
+
+        self.create_vm_busy = true;
+        self.create_vm_notice = None;
+
+        let disk_manager = self.services.disk_manager.clone();
+        let catalog = self.services.machine_catalog.clone();
+        let storage_dir = self.saved_settings.vm_storage_dir.clone();
+
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    disk_manager.create_disk(
+                        &installation.qemu_img,
+                        &spec.disk_path,
+                        spec.disk_format,
+                        spec.disk_size_gib,
+                    )?;
+                    catalog.save_machine(&storage_dir, &spec)?;
+                    Ok::<VmSpec, rustq_core::CoreError>(spec)
+                })
+                .await;
+
+            let _ = this.update(cx, |app, cx| {
+                app.create_vm_busy = false;
+                match result {
+                    Ok(created) => {
+                        info!(id = %created.id, name = %created.name, "created VM and virtual disk");
+                        app.vm_name_input
+                            .update(cx, |input, cx| input.set_value("", cx));
+                        app.vm_draft = VmDraft::from_settings(&app.saved_settings);
+                        app.dashboard_notice = Some(FeedbackNotice {
+                            message: app.translator.t("dashboard.vm_created_notice").to_string(),
+                            tone: Tone::Success,
+                        });
+                        app.refresh_machines(cx);
+                        app.route = NavRoute::Dashboard;
+                    }
+                    Err(err) => {
+                        app.create_vm_notice = Some(FeedbackNotice {
+                            message: err.to_string(),
+                            tone: Tone::Danger,
+                        });
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+
+        cx.notify();
+    }
+
+    pub fn start_vm(&mut self, vm_id: String, cx: &mut Context<Self>) {
+        let Some(installation) = self.detected_qemu().cloned() else {
+            self.dashboard_notice = Some(FeedbackNotice {
+                message: self.translator.t("dashboard.no_engine_banner").to_string(),
+                tone: Tone::Warning,
+            });
+            cx.notify();
+            return;
+        };
+
+        let Some(spec) = self.machines.iter().find(|m| m.id == vm_id).cloned() else {
+            return;
+        };
+
+        let resolved_accel = spec
+            .accelerator
+            .resolve(&self.capabilities.available_accelerators);
+        let runner = self.services.vm_runner.clone();
+
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { runner.start_vm(&installation, &spec, resolved_accel) })
+                .await;
+
+            let _ = this.update(cx, |app, cx| {
+                app.sync_running_vms();
+                match result {
+                    Ok(info_proc) => {
+                        info!(vm = %info_proc.vm_id, pid = info_proc.pid, "started QEMU VM");
+                        app.dashboard_notice = Some(FeedbackNotice {
+                            message: app.translator.t("dashboard.vm_started_notice").to_string(),
+                            tone: Tone::Success,
+                        });
+                    }
+                    Err(err) => {
+                        app.dashboard_notice = Some(FeedbackNotice {
+                            message: err.to_string(),
+                            tone: Tone::Danger,
+                        });
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn stop_vm(&mut self, vm_id: String, cx: &mut Context<Self>) {
+        let runner = self.services.vm_runner.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { runner.stop_vm(&vm_id) })
+                .await;
+
+            let _ = this.update(cx, |app, cx| {
+                app.sync_running_vms();
+                match result {
+                    Ok(()) => {
+                        app.dashboard_notice = Some(FeedbackNotice {
+                            message: app.translator.t("dashboard.vm_stopped_notice").to_string(),
+                            tone: Tone::Info,
+                        });
+                    }
+                    Err(err) => {
+                        app.dashboard_notice = Some(FeedbackNotice {
+                            message: err.to_string(),
+                            tone: Tone::Danger,
+                        });
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn request_delete_vm(&mut self, vm_id: String, cx: &mut Context<Self>) {
+        self.confirm_delete_vm_id = Some(vm_id);
+        cx.notify();
+    }
+
+    pub fn cancel_delete_vm(&mut self, cx: &mut Context<Self>) {
+        self.confirm_delete_vm_id = None;
+        cx.notify();
+    }
+
+    pub fn confirm_delete_vm(&mut self, vm_id: String, cx: &mut Context<Self>) {
+        self.confirm_delete_vm_id = None;
+        let runner = self.services.vm_runner.clone();
+        let catalog = self.services.machine_catalog.clone();
+        let storage_dir = self.saved_settings.vm_storage_dir.clone();
+
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let _ = runner.stop_vm(&vm_id);
+                    catalog.delete_machine(&storage_dir, &vm_id)
+                })
+                .await;
+
+            let _ = this.update(cx, |app, cx| {
+                app.sync_running_vms();
+                match result {
+                    Ok(()) => {
+                        app.dashboard_notice = Some(FeedbackNotice {
+                            message: app.translator.t("dashboard.vm_deleted_notice").to_string(),
+                            tone: Tone::Info,
+                        });
+                        app.refresh_machines(cx);
+                    }
+                    Err(err) => {
+                        app.dashboard_notice = Some(FeedbackNotice {
+                            message: err.to_string(),
+                            tone: Tone::Danger,
+                        });
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub fn trigger_qemu_scan(&mut self, cx: &mut Context<Self>) {
@@ -198,6 +605,8 @@ impl RustQApp {
 impl Render for RustQApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = ThemePalette::resolve(self.draft_settings.theme, window.appearance());
+        self.vm_name_input
+            .update(cx, |input, _| input.set_theme(theme));
 
         div()
             .flex()

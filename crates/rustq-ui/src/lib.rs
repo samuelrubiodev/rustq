@@ -2,6 +2,7 @@ pub mod app;
 pub mod assets;
 pub mod components;
 pub mod i18n;
+pub mod text_input;
 pub mod theme;
 pub mod views;
 

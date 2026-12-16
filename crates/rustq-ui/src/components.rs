@@ -1,4 +1,6 @@
-use gpui::{App, Div, Hsla, IntoElement, Pixels, SharedString, Window, div, prelude::*, px, svg};
+use gpui::{
+    App, Div, Hsla, IntoElement, Pixels, SharedString, Window, div, prelude::*, px, relative, svg,
+};
 
 use crate::theme::{ThemePalette, Tokens};
 
@@ -62,6 +64,25 @@ pub fn card(theme: &ThemePalette) -> Div {
         .border_1()
         .border_color(theme.border)
         .rounded(Tokens::RADIUS_LG)
+}
+
+pub fn progress_bar(fraction: Option<f32>, theme: &ThemePalette) -> impl IntoElement {
+    let fill = fraction.map(|f| f.clamp(0.04, 1.0)).unwrap_or(0.35);
+    div()
+        .w_full()
+        .h(px(6.0))
+        .rounded(px(999.0))
+        .bg(theme.control_bg)
+        .border_1()
+        .border_color(theme.border_subtle)
+        .overflow_hidden()
+        .child(
+            div()
+                .h_full()
+                .w(relative(fill))
+                .rounded(px(999.0))
+                .bg(theme.accent),
+        )
 }
 
 pub fn button(

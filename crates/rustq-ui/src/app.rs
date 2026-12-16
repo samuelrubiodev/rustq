@@ -1,5 +1,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use gpui::{Context, Entity, PathPromptOptions, Render, Window, div, prelude::*};
 use rustq_core::{
@@ -24,7 +26,7 @@ pub enum EngineScanState {
 #[derive(Debug, Clone)]
 pub enum RuntimeActionState {
     Idle,
-    Running(String),
+    Running(RuntimeInstallStage),
     Succeeded(PathBuf),
     Failed(String),
 }
@@ -76,6 +78,7 @@ pub struct RustQApp {
     pub settings_notice: Option<FeedbackNotice>,
     pub machines: Vec<VmSpec>,
     pub running_vm_ids: HashSet<String>,
+    pub editing_vm: Option<VmSpec>,
     pub confirm_delete_vm_id: Option<String>,
     pub dashboard_notice: Option<FeedbackNotice>,
     pub vm_draft: VmDraft,
@@ -113,6 +116,7 @@ impl RustQApp {
             settings_notice: None,
             machines: Vec::new(),
             running_vm_ids: HashSet::new(),
+            editing_vm: None,
             confirm_delete_vm_id: None,
             dashboard_notice: None,
             vm_draft,
@@ -123,7 +127,30 @@ impl RustQApp {
 
         app.trigger_qemu_scan(cx);
         app.refresh_machines(cx);
+        app.start_process_monitor(cx);
         app
+    }
+
+    /// Polls active QEMU child processes every 2 seconds off the UI thread and notifies
+    /// the UI only when the running set changes (e.g. if a user closes a QEMU window).
+    fn start_process_monitor(&self, cx: &mut Context<Self>) {
+        let runner = self.services.vm_runner.clone();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(2)).await;
+                let live_ids: HashSet<String> = runner.running_vm_ids().into_iter().collect();
+                let updated = this.update(cx, |app, cx| {
+                    if app.running_vm_ids != live_ids {
+                        app.running_vm_ids = live_ids;
+                        cx.notify();
+                    }
+                });
+                if updated.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     pub fn detected_qemu(&self) -> Option<&QemuInstallation> {
@@ -136,7 +163,9 @@ impl RustQApp {
     pub fn navigate(&mut self, route: NavRoute, cx: &mut Context<Self>) {
         self.route = route;
         self.confirm_delete_vm_id = None;
-        if route == NavRoute::Dashboard {
+        if route != NavRoute::Dashboard {
+            self.editing_vm = None;
+        } else {
             self.sync_running_vms();
         }
         cx.notify();
@@ -299,6 +328,115 @@ impl RustQApp {
         .detach();
     }
 
+    pub fn begin_edit_vm(&mut self, vm_id: String, cx: &mut Context<Self>) {
+        if self.running_vm_ids.contains(&vm_id) {
+            self.dashboard_notice = Some(FeedbackNotice {
+                message: self
+                    .translator
+                    .t("dashboard.edit_running_warning")
+                    .to_string(),
+                tone: Tone::Warning,
+            });
+            cx.notify();
+            return;
+        }
+        if self.editing_vm.as_ref().map(|v| v.id.as_str()) == Some(vm_id.as_str()) {
+            self.editing_vm = None;
+            cx.notify();
+            return;
+        }
+        if let Some(spec) = self.machines.iter().find(|m| m.id == vm_id).cloned() {
+            self.confirm_delete_vm_id = None;
+            self.dashboard_notice = None;
+            self.editing_vm = Some(spec);
+            cx.notify();
+        }
+    }
+
+    pub fn cancel_edit_vm(&mut self, cx: &mut Context<Self>) {
+        self.editing_vm = None;
+        cx.notify();
+    }
+
+    pub fn update_editing_vm<F>(&mut self, mutate: F, cx: &mut Context<Self>)
+    where
+        F: FnOnce(&mut VmSpec),
+    {
+        if let Some(spec) = &mut self.editing_vm {
+            mutate(spec);
+            cx.notify();
+        }
+    }
+
+    pub fn pick_edit_iso_file(&mut self, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(self.translator.t("create_vm.iso_label").to_string().into()),
+        });
+
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = receiver.await
+                && let Some(iso) = paths.into_iter().next()
+            {
+                let _ = this.update(cx, |app, cx| {
+                    app.update_editing_vm(|spec| spec.iso_path = Some(iso), cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn save_editing_vm(&mut self, cx: &mut Context<Self>) {
+        let Some(spec) = self.editing_vm.clone() else {
+            return;
+        };
+        if let Err(err) = spec.validate() {
+            self.dashboard_notice = Some(FeedbackNotice {
+                message: err.to_string(),
+                tone: Tone::Danger,
+            });
+            cx.notify();
+            return;
+        }
+
+        let catalog = self.services.machine_catalog.clone();
+        let storage_dir = self.saved_settings.vm_storage_dir.clone();
+
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    catalog.save_machine(&storage_dir, &spec)?;
+                    Ok::<VmSpec, rustq_core::CoreError>(spec)
+                })
+                .await;
+
+            let _ = this.update(cx, |app, cx| {
+                match result {
+                    Ok(saved) => {
+                        info!(id = %saved.id, "updated VM configuration");
+                        app.editing_vm = None;
+                        app.dashboard_notice = Some(FeedbackNotice {
+                            message: app.translator.t("dashboard.vm_updated_notice").to_string(),
+                            tone: Tone::Success,
+                        });
+                        app.refresh_machines(cx);
+                    }
+                    Err(err) => {
+                        app.dashboard_notice = Some(FeedbackNotice {
+                            message: err.to_string(),
+                            tone: Tone::Danger,
+                        });
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub fn refresh_machines(&mut self, cx: &mut Context<Self>) {
         let catalog = self.services.machine_catalog.clone();
         let storage_dir = self.saved_settings.vm_storage_dir.clone();
@@ -415,6 +553,9 @@ impl RustQApp {
     }
 
     pub fn start_vm(&mut self, vm_id: String, cx: &mut Context<Self>) {
+        if self.editing_vm.as_ref().map(|v| v.id.as_str()) == Some(vm_id.as_str()) {
+            self.editing_vm = None;
+        }
         let Some(installation) = self.detected_qemu().cloned() else {
             self.dashboard_notice = Some(FeedbackNotice {
                 message: self.translator.t("dashboard.no_engine_banner").to_string(),
@@ -493,6 +634,7 @@ impl RustQApp {
     }
 
     pub fn request_delete_vm(&mut self, vm_id: String, cx: &mut Context<Self>) {
+        self.editing_vm = None;
         self.confirm_delete_vm_id = Some(vm_id);
         cx.notify();
     }
@@ -504,6 +646,9 @@ impl RustQApp {
 
     pub fn confirm_delete_vm(&mut self, vm_id: String, cx: &mut Context<Self>) {
         self.confirm_delete_vm_id = None;
+        if self.editing_vm.as_ref().map(|v| v.id.as_str()) == Some(vm_id.as_str()) {
+            self.editing_vm = None;
+        }
         let runner = self.services.vm_runner.clone();
         let catalog = self.services.machine_catalog.clone();
         let storage_dir = self.saved_settings.vm_storage_dir.clone();
@@ -566,22 +711,37 @@ impl RustQApp {
             return;
         }
 
-        self.runtime_state =
-            RuntimeActionState::Running(self.translator.t("downloads.status_scanning").to_string());
+        let initial_stage = RuntimeInstallStage::Downloading {
+            downloaded_bytes: 0,
+            total_bytes: self
+                .install_plan
+                .as_ref()
+                .and_then(|p| (p.archive_size_bytes > 0).then_some(p.archive_size_bytes)),
+        };
+        self.runtime_state = RuntimeActionState::Running(initial_stage.clone());
+
+        let progress_slot = Arc::new(Mutex::new(initial_stage));
+        let finished_flag = Arc::new(Mutex::new(false));
         let runtime_manager = self.services.runtime_manager.clone();
 
+        self.spawn_runtime_progress_poller(progress_slot.clone(), finished_flag.clone(), cx);
+
         cx.spawn(async move |this, cx| {
+            let progress_cb = progress_slot.clone();
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    runtime_manager.install_runtime(&|stage| match stage {
-                        RuntimeInstallStage::Downloading { .. }
-                        | RuntimeInstallStage::VerifyingIntegrity
-                        | RuntimeInstallStage::Extracting
-                        | RuntimeInstallStage::Completed(_) => {}
+                    runtime_manager.install_runtime(&|stage| {
+                        if let Ok(mut guard) = progress_cb.lock() {
+                            *guard = stage;
+                        }
                     })
                 })
                 .await;
+
+            if let Ok(mut done) = finished_flag.lock() {
+                *done = true;
+            }
 
             let _ = this.update(cx, |app, cx| {
                 match result {
@@ -599,6 +759,112 @@ impl RustQApp {
         .detach();
 
         cx.notify();
+    }
+
+    pub fn pick_local_runtime_archive(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.runtime_state, RuntimeActionState::Running(_)) {
+            return;
+        }
+
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(
+                self.translator
+                    .t("downloads.action_import_zip")
+                    .to_string()
+                    .into(),
+            ),
+        });
+
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = receiver.await
+                && let Some(archive_path) = paths.into_iter().next()
+            {
+                let _ = this.update(cx, |app, cx| {
+                    app.trigger_local_runtime_install(archive_path, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn trigger_local_runtime_install(&mut self, archive_path: PathBuf, cx: &mut Context<Self>) {
+        let initial_stage = RuntimeInstallStage::VerifyingIntegrity;
+        self.runtime_state = RuntimeActionState::Running(initial_stage.clone());
+
+        let progress_slot = Arc::new(Mutex::new(initial_stage));
+        let finished_flag = Arc::new(Mutex::new(false));
+        let runtime_manager = self.services.runtime_manager.clone();
+
+        self.spawn_runtime_progress_poller(progress_slot.clone(), finished_flag.clone(), cx);
+
+        cx.spawn(async move |this, cx| {
+            let progress_cb = progress_slot.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    runtime_manager.install_from_local_archive(&archive_path, None, &|stage| {
+                        if let Ok(mut guard) = progress_cb.lock() {
+                            *guard = stage;
+                        }
+                    })
+                })
+                .await;
+
+            if let Ok(mut done) = finished_flag.lock() {
+                *done = true;
+            }
+
+            let _ = this.update(cx, |app, cx| {
+                match result {
+                    Ok(dir) => {
+                        app.runtime_state = RuntimeActionState::Succeeded(dir);
+                        app.trigger_qemu_scan(cx);
+                    }
+                    Err(err) => {
+                        app.runtime_state = RuntimeActionState::Failed(err.to_string());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+
+        cx.notify();
+    }
+
+    fn spawn_runtime_progress_poller(
+        &self,
+        progress_slot: Arc<Mutex<RuntimeInstallStage>>,
+        finished_flag: Arc<Mutex<bool>>,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(150))
+                    .await;
+                let is_done = finished_flag.lock().map(|g| *g).unwrap_or(true);
+                if is_done {
+                    break;
+                }
+                let latest = progress_slot.lock().ok().map(|g| g.clone());
+                if let Some(stage) = latest {
+                    let res = this.update(cx, |app, cx| {
+                        if matches!(app.runtime_state, RuntimeActionState::Running(_)) {
+                            app.runtime_state = RuntimeActionState::Running(stage);
+                            cx.notify();
+                        }
+                    });
+                    if res.is_err() {
+                        break;
+                    }
+                }
+            }
+        })
+        .detach();
     }
 }
 

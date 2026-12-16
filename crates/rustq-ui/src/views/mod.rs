@@ -1,0 +1,14 @@
+pub mod create_vm;
+pub mod dashboard;
+pub mod downloads;
+pub mod settings;
+pub mod sidebar;
+pub mod titlebar;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NavRoute {
+    Dashboard,
+    CreateVm,
+    Downloads,
+    Settings,
+}

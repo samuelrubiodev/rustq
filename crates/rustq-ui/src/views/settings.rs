@@ -1,0 +1,463 @@
+use gpui::{Context, IntoElement, div, prelude::*, px};
+use rustq_core::{
+    AcceleratorKind, AppLanguage, DiskFormat, GUEST_RESOLUTION_PRESETS, ThemeMode,
+    WINDOW_RESOLUTION_PRESETS,
+};
+
+use crate::app::RustQApp;
+use crate::components::{
+    ButtonVariant, Tone, banner, button, card, page_header, segmented_option, setting_row,
+};
+use crate::theme::{ThemePalette, Tokens};
+
+pub fn render_settings(
+    app: &RustQApp,
+    theme: &ThemePalette,
+    cx: &mut Context<RustQApp>,
+) -> impl IntoElement {
+    let t = &app.translator;
+    let entity = cx.entity().clone();
+    let draft = &app.draft_settings;
+    let unsaved = app.has_unsaved_settings();
+
+    let e_save = entity.clone();
+    let e_reset = entity.clone();
+    let e_pick_qemu = entity.clone();
+    let e_clear_qemu = entity.clone();
+    let e_pick_storage = entity.clone();
+
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(22.0))
+        .p(px(28.0))
+        .max_w(px(1040.0))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(16.0))
+                .child(page_header(
+                    t.t("settings.title").to_string(),
+                    t.t("settings.subtitle").to_string(),
+                    theme,
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.0))
+                        .child(button(
+                            "settings-reset",
+                            t.t("settings.action_reset").to_string(),
+                            Some("icons/refresh-cw.svg"),
+                            ButtonVariant::Secondary,
+                            theme,
+                            move |_, cx| {
+                                e_reset.update(cx, |this, cx| this.reset_draft_settings(cx));
+                            },
+                        ))
+                        .child(button(
+                            "settings-save",
+                            t.t("settings.action_save").to_string(),
+                            Some("icons/check-circle.svg"),
+                            ButtonVariant::Primary,
+                            theme,
+                            move |_, cx| {
+                                e_save.update(cx, |this, cx| this.save_settings(cx));
+                            },
+                        )),
+                ),
+        )
+        .when_some(app.settings_notice.as_ref(), |this, notice| {
+            let icon_path = match notice.tone {
+                Tone::Success => "icons/check-circle.svg",
+                Tone::Danger | Tone::Warning => "icons/alert-triangle.svg",
+                _ => "icons/shield-check.svg",
+            };
+            this.child(banner(
+                notice.message.clone(),
+                notice.tone,
+                icon_path,
+                theme,
+            ))
+        })
+        .when(unsaved && app.settings_notice.is_none(), |this| {
+            this.child(banner(
+                t.t("settings.dirty_notice").to_string(),
+                Tone::Warning,
+                "icons/alert-triangle.svg",
+                theme,
+            ))
+        })
+        .child(
+            // 1. Appearance & Language
+            card(theme)
+                .p(px(22.0))
+                .flex()
+                .flex_col()
+                .child(section_title(t.t("settings.section_appearance"), theme))
+                .child(setting_row(
+                    t.t("settings.language_label").to_string(),
+                    t.t("settings.language_desc").to_string(),
+                    div()
+                        .flex()
+                        .gap(px(6.0))
+                        .children(AppLanguage::ALL.into_iter().map(|lang| {
+                            let ent = entity.clone();
+                            segmented_option(
+                                format!("lang-{}", lang.code()),
+                                lang.native_name().to_string(),
+                                draft.language == lang,
+                                theme,
+                                move |_, cx| {
+                                    ent.update(cx, |this, cx| {
+                                        this.update_draft(|s| s.language = lang, cx);
+                                    });
+                                },
+                            )
+                        })),
+                    theme,
+                ))
+                .child(setting_row(
+                    t.t("settings.theme_label").to_string(),
+                    t.t("settings.theme_desc").to_string(),
+                    div()
+                        .flex()
+                        .gap(px(6.0))
+                        .children(ThemeMode::ALL.into_iter().map(|mode| {
+                            let ent = entity.clone();
+                            let label = match mode {
+                                ThemeMode::Light => t.t("settings.theme_light"),
+                                ThemeMode::Dark => t.t("settings.theme_dark"),
+                                ThemeMode::Auto => t.t("settings.theme_auto"),
+                            };
+                            segmented_option(
+                                format!("theme-{mode:?}"),
+                                label.to_string(),
+                                draft.theme == mode,
+                                theme,
+                                move |_, cx| {
+                                    ent.update(cx, |this, cx| {
+                                        this.update_draft(|s| s.theme = mode, cx);
+                                    });
+                                },
+                            )
+                        })),
+                    theme,
+                )),
+        )
+        .child(
+            // 2. Resolutions (Window vs Guest kept explicitly separate)
+            card(theme)
+                .p(px(22.0))
+                .flex()
+                .flex_col()
+                .child(section_title(t.t("settings.section_display"), theme))
+                .child(setting_row(
+                    t.t("settings.window_res_label").to_string(),
+                    t.t("settings.window_res_desc").to_string(),
+                    div()
+                        .flex()
+                        .gap(px(6.0))
+                        .children(WINDOW_RESOLUTION_PRESETS.into_iter().map(|res| {
+                            let ent = entity.clone();
+                            segmented_option(
+                                format!("win-res-{}x{}", res.width, res.height),
+                                res.label(),
+                                draft.window_resolution == res,
+                                theme,
+                                move |_, cx| {
+                                    ent.update(cx, |this, cx| {
+                                        this.update_draft(|s| s.window_resolution = res, cx);
+                                    });
+                                },
+                            )
+                        })),
+                    theme,
+                ))
+                .child(setting_row(
+                    t.t("settings.guest_res_label").to_string(),
+                    t.t("settings.guest_res_desc").to_string(),
+                    div()
+                        .flex()
+                        .gap(px(6.0))
+                        .children(GUEST_RESOLUTION_PRESETS.into_iter().map(|res| {
+                            let ent = entity.clone();
+                            segmented_option(
+                                format!("guest-res-{}x{}", res.width, res.height),
+                                res.label(),
+                                draft.guest_resolution == res,
+                                theme,
+                                move |_, cx| {
+                                    ent.update(cx, |this, cx| {
+                                        this.update_draft(|s| s.guest_resolution = res, cx);
+                                    });
+                                },
+                            )
+                        })),
+                    theme,
+                )),
+        )
+        .child(
+            // 3. Engine & Storage
+            card(theme)
+                .p(px(22.0))
+                .flex()
+                .flex_col()
+                .child(section_title(t.t("settings.section_engine"), theme))
+                .child(setting_row(
+                    t.t("settings.auto_detect_label").to_string(),
+                    t.t("settings.auto_detect_desc").to_string(),
+                    {
+                        let e_on = entity.clone();
+                        let e_off = entity.clone();
+                        div()
+                            .flex()
+                            .gap(px(6.0))
+                            .child(segmented_option(
+                                "auto-detect-on",
+                                t.t("settings.toggle_enabled").to_string(),
+                                draft.auto_detect_qemu,
+                                theme,
+                                move |_, cx| {
+                                    e_on.update(cx, |this, cx| {
+                                        this.update_draft(|s| s.auto_detect_qemu = true, cx);
+                                    });
+                                },
+                            ))
+                            .child(segmented_option(
+                                "auto-detect-off",
+                                t.t("settings.toggle_disabled").to_string(),
+                                !draft.auto_detect_qemu,
+                                theme,
+                                move |_, cx| {
+                                    e_off.update(cx, |this, cx| {
+                                        this.update_draft(|s| s.auto_detect_qemu = false, cx);
+                                    });
+                                },
+                            ))
+                    },
+                    theme,
+                ))
+                .child(setting_row(
+                    t.t("settings.manual_qemu_label").to_string(),
+                    t.t("settings.manual_qemu_desc").to_string(),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(path_chip(
+                            draft
+                                .manual_qemu_path
+                                .as_ref()
+                                .map(|p| p.display().to_string())
+                                .unwrap_or_else(|| "—".to_string()),
+                            theme,
+                        ))
+                        .child(button(
+                            "settings-pick-qemu",
+                            t.t("settings.action_choose_folder").to_string(),
+                            Some("icons/folder.svg"),
+                            ButtonVariant::Secondary,
+                            theme,
+                            move |_, cx| {
+                                e_pick_qemu.update(cx, |this, cx| this.pick_manual_qemu_dir(cx));
+                            },
+                        ))
+                        .when(draft.manual_qemu_path.is_some(), |el| {
+                            el.child(button(
+                                "settings-clear-qemu",
+                                t.t("settings.action_clear").to_string(),
+                                None,
+                                ButtonVariant::Ghost,
+                                theme,
+                                move |_, cx| {
+                                    e_clear_qemu.update(cx, |this, cx| {
+                                        this.update_draft(|s| s.manual_qemu_path = None, cx);
+                                    });
+                                },
+                            ))
+                        }),
+                    theme,
+                ))
+                .child(setting_row(
+                    t.t("settings.vm_storage_label").to_string(),
+                    t.t("settings.vm_storage_desc").to_string(),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(path_chip(draft.vm_storage_dir.display().to_string(), theme))
+                        .child(button(
+                            "settings-pick-storage",
+                            t.t("settings.action_choose_folder").to_string(),
+                            Some("icons/folder.svg"),
+                            ButtonVariant::Secondary,
+                            theme,
+                            move |_, cx| {
+                                e_pick_storage.update(cx, |this, cx| this.pick_vm_storage_dir(cx));
+                            },
+                        )),
+                    theme,
+                ))
+                .child(setting_row(
+                    t.t("settings.settings_file_label").to_string(),
+                    app.services
+                        .platform
+                        .directories()
+                        .settings_file
+                        .display()
+                        .to_string(),
+                    path_chip("TOML".to_string(), theme),
+                    theme,
+                )),
+        )
+        .child(
+            // 4. Default Hardware & Acceleration Resources
+            card(theme)
+                .p(px(22.0))
+                .flex()
+                .flex_col()
+                .child(section_title(t.t("settings.section_defaults"), theme))
+                .child(setting_row(
+                    t.t("settings.cpu_label").to_string(),
+                    t.t("settings.cpu_desc").to_string(),
+                    div()
+                        .flex()
+                        .gap(px(6.0))
+                        .children([2u16, 4, 6, 8, 12, 16].into_iter().map(|cores| {
+                            let ent = entity.clone();
+                            segmented_option(
+                                format!("cpu-{cores}"),
+                                format!("{cores} vCPU"),
+                                draft.default_cpu_cores == cores,
+                                theme,
+                                move |_, cx| {
+                                    ent.update(cx, |this, cx| {
+                                        this.update_draft(|s| s.default_cpu_cores = cores, cx);
+                                    });
+                                },
+                            )
+                        })),
+                    theme,
+                ))
+                .child(setting_row(
+                    t.t("settings.memory_label").to_string(),
+                    t.t("settings.memory_desc").to_string(),
+                    div().flex().gap(px(6.0)).children(
+                        [2048u32, 4096, 8192, 16384, 32768].into_iter().map(|mib| {
+                            let ent = entity.clone();
+                            segmented_option(
+                                format!("ram-{mib}"),
+                                format!("{} GiB", mib / 1024),
+                                draft.default_memory_mib == mib,
+                                theme,
+                                move |_, cx| {
+                                    ent.update(cx, |this, cx| {
+                                        this.update_draft(|s| s.default_memory_mib = mib, cx);
+                                    });
+                                },
+                            )
+                        }),
+                    ),
+                    theme,
+                ))
+                .child(setting_row(
+                    t.t("settings.disk_size_label").to_string(),
+                    t.t("settings.disk_size_desc").to_string(),
+                    div()
+                        .flex()
+                        .gap(px(6.0))
+                        .children([20u32, 40, 64, 128, 256].into_iter().map(|gib| {
+                            let ent = entity.clone();
+                            segmented_option(
+                                format!("disk-{gib}"),
+                                format!("{gib} GiB"),
+                                draft.default_disk_size_gib == gib,
+                                theme,
+                                move |_, cx| {
+                                    ent.update(cx, |this, cx| {
+                                        this.update_draft(|s| s.default_disk_size_gib = gib, cx);
+                                    });
+                                },
+                            )
+                        })),
+                    theme,
+                ))
+                .child(setting_row(
+                    t.t("settings.disk_format_label").to_string(),
+                    t.t("settings.disk_format_desc").to_string(),
+                    div()
+                        .flex()
+                        .gap(px(6.0))
+                        .children(DiskFormat::ALL.into_iter().map(|fmt| {
+                            let ent = entity.clone();
+                            segmented_option(
+                                format!("fmt-{}", fmt.as_str()),
+                                fmt.as_str().to_string(),
+                                draft.default_disk_format == fmt,
+                                theme,
+                                move |_, cx| {
+                                    ent.update(cx, |this, cx| {
+                                        this.update_draft(|s| s.default_disk_format = fmt, cx);
+                                    });
+                                },
+                            )
+                        })),
+                    theme,
+                ))
+                .child(setting_row(
+                    t.t("settings.accel_label").to_string(),
+                    t.t("settings.accel_desc").to_string(),
+                    div()
+                        .flex()
+                        .gap(px(6.0))
+                        .children(AcceleratorKind::ALL.into_iter().map(|accel| {
+                            let ent = entity.clone();
+                            let label = match accel {
+                                AcceleratorKind::Auto => t.t("settings.accel_auto"),
+                                AcceleratorKind::Whpx => t.t("settings.accel_whpx"),
+                                AcceleratorKind::Kvm => t.t("settings.accel_kvm"),
+                                AcceleratorKind::Hvf => t.t("settings.accel_hvf"),
+                                AcceleratorKind::Tcg => t.t("settings.accel_tcg"),
+                            };
+                            segmented_option(
+                                format!("accel-{accel:?}"),
+                                label.to_string(),
+                                draft.preferred_accelerator == accel,
+                                theme,
+                                move |_, cx| {
+                                    ent.update(cx, |this, cx| {
+                                        this.update_draft(|s| s.preferred_accelerator = accel, cx);
+                                    });
+                                },
+                            )
+                        })),
+                    theme,
+                )),
+        )
+}
+
+fn section_title(title: &str, theme: &ThemePalette) -> impl IntoElement {
+    div()
+        .pb(px(10.0))
+        .text_sm()
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(theme.text_primary)
+        .child(title.to_string())
+}
+
+fn path_chip(value: String, theme: &ThemePalette) -> impl IntoElement {
+    div()
+        .px(px(10.0))
+        .py(px(6.0))
+        .rounded(Tokens::RADIUS_SM)
+        .bg(theme.control_bg)
+        .border_1()
+        .border_color(theme.border)
+        .text_xs()
+        .text_color(theme.text_secondary)
+        .child(value)
+}

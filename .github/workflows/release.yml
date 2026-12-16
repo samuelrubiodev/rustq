@@ -1,0 +1,73 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-portable:
+    name: Package (${{ matrix.target_label }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target_label: windows-x64
+            os: windows-latest
+            archive_ext: zip
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run unit tests before packaging
+        run: cargo test --workspace --locked
+
+      - name: Build release binary
+        run: cargo build --release --locked --bin RustQ
+
+      - name: Assemble Windows portable package
+        if: ${{ matrix.os == 'windows-latest' }}
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $stage = "release-stage/RustQ"
+          New-Item -ItemType Directory -Force -Path "$stage/LICENSES" | Out-Null
+          New-Item -ItemType Directory -Force -Path "$stage/data/machines" | Out-Null
+          Copy-Item "target/release/RustQ.exe" "$stage/RustQ.exe"
+          New-Item -ItemType File -Force -Path "$stage/portable.flag" | Out-Null
+          Copy-Item -Recurse "resources" "$stage/resources"
+          if (Test-Path "LICENSE") { Copy-Item "LICENSE" "$stage/LICENSES/LICENSE" }
+          New-Item -ItemType Directory -Force -Path "release-out" | Out-Null
+          $zipName = "RustQ-$tag-${{ matrix.target_label }}-portable.zip"
+          $zipPath = "release-out/$zipName"
+          Compress-Archive -Path "$stage" -DestinationPath "$zipPath" -Force
+          $hash = (Get-FileHash -Algorithm SHA256 $zipPath).Hash.ToLower()
+          "$hash  $zipName" | Out-File -Encoding ascii "$zipPath.sha256"
+
+      - name: Upload Actions artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RustQ-${{ matrix.target_label }}-portable
+          path: release-out/*
+
+      - name: Publish to GitHub Releases
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-out/*
+          generate_release_notes: true

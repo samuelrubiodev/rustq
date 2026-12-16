@@ -1,0 +1,136 @@
+pub mod domain;
+pub mod error;
+pub mod ports;
+pub mod settings;
+
+pub use domain::{
+    AcceleratorKind, AppDirectories, AppLanguage, Architecture, CreateVmRequest, DiskFormat,
+    GUEST_RESOLUTION_PRESETS, HostCapabilities, QemuDetectionReport, QemuInstallation, QemuSource,
+    Resolution, RuntimeInstallPlan, RuntimeInstallStage, StorageMode, ThemeMode, VmProcessInfo,
+    VmSpec, VmStatus, WINDOW_RESOLUTION_PRESETS, slugify_vm_id,
+};
+pub use error::{CoreError, CoreResult};
+pub use ports::{
+    AppServices, DiskManager, MachineCatalog, PlatformProvider, QemuDetector, RuntimeManager,
+    SettingsRepository, VmProcessManager,
+};
+pub use settings::AppSettings;
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+
+    #[test]
+    fn default_settings_are_valid() {
+        let settings = AppSettings::default();
+        assert!(settings.validate().is_ok());
+        assert_ne!(settings.window_resolution, settings.guest_resolution);
+    }
+
+    #[test]
+    fn settings_reject_invalid_cpu_and_memory() {
+        let settings = AppSettings {
+            default_cpu_cores: 0,
+            ..Default::default()
+        };
+        assert!(settings.validate().is_err());
+
+        let settings = AppSettings {
+            default_memory_mib: 128,
+            ..Default::default()
+        };
+        assert!(settings.validate().is_err());
+    }
+
+    #[test]
+    fn settings_reject_too_small_window_resolution() {
+        let settings = AppSettings {
+            window_resolution: Resolution::new(400, 300),
+            ..Default::default()
+        };
+        assert!(settings.validate().is_err());
+    }
+
+    #[test]
+    fn settings_reject_empty_manual_qemu_path() {
+        let settings = AppSettings {
+            manual_qemu_path: Some(PathBuf::new()),
+            ..Default::default()
+        };
+        assert!(settings.validate().is_err());
+    }
+
+    #[test]
+    fn vm_spec_validation_works() {
+        let spec = VmSpec {
+            id: "vm-01".into(),
+            name: "Debian 12 Lab".into(),
+            architecture: Architecture::X86_64,
+            cpu_cores: 4,
+            memory_mib: 4096,
+            disk_path: PathBuf::from("data/machines/vm-01/disk.qcow2"),
+            disk_format: DiskFormat::Qcow2,
+            disk_size_gib: 32,
+            iso_path: None,
+            accelerator: AcceleratorKind::Auto,
+            guest_resolution: Resolution::new(1920, 1080),
+        };
+        assert!(spec.validate().is_ok());
+
+        let mut bad = spec.clone();
+        bad.name = "   ".into();
+        assert!(bad.validate().is_err());
+
+        let mut traversal = spec;
+        traversal.id = "../escape".into();
+        assert!(traversal.validate().is_err());
+    }
+
+    #[test]
+    fn slugify_and_create_vm_request_build_clean_spec() {
+        assert_eq!(slugify_vm_id("Debian 12 Server!"), "debian-12-server");
+        assert_eq!(slugify_vm_id("   "), "vm");
+
+        let req = CreateVmRequest {
+            name: "Windows 11 Lab".into(),
+            architecture: Architecture::X86_64,
+            cpu_cores: 4,
+            memory_mib: 8192,
+            disk_format: DiskFormat::Qcow2,
+            disk_size_gib: 64,
+            iso_path: None,
+            accelerator: AcceleratorKind::Auto,
+            guest_resolution: Resolution::new(1920, 1080),
+            storage_dir: PathBuf::from("data/machines"),
+        };
+
+        let spec = req.into_spec().expect("valid request");
+        assert_eq!(spec.id, "windows-11-lab");
+        assert_eq!(
+            spec.disk_path,
+            PathBuf::from("data/machines/windows-11-lab/disk.qcow2")
+        );
+    }
+
+    #[test]
+    fn accelerator_auto_resolves_to_best_host_backend() {
+        assert_eq!(
+            AcceleratorKind::Auto.resolve(&[
+                AcceleratorKind::Auto,
+                AcceleratorKind::Whpx,
+                AcceleratorKind::Tcg
+            ]),
+            AcceleratorKind::Whpx
+        );
+        assert_eq!(
+            AcceleratorKind::Auto.resolve(&[AcceleratorKind::Auto, AcceleratorKind::Tcg]),
+            AcceleratorKind::Tcg
+        );
+        assert_eq!(
+            AcceleratorKind::Tcg.resolve(&[AcceleratorKind::Whpx, AcceleratorKind::Tcg]),
+            AcceleratorKind::Tcg
+        );
+    }
+}

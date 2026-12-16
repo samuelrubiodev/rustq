@@ -1,0 +1,177 @@
+pub mod catalog;
+pub mod os;
+pub mod paths;
+pub mod storage;
+
+use std::path::PathBuf;
+
+use rustq_core::{AppDirectories, CoreError, CoreResult, HostCapabilities, PlatformProvider};
+
+pub use catalog::TomlMachineCatalog;
+pub use paths::{PORTABLE_FLAG_FILE, ensure_directories, resolve_directories};
+pub use storage::TomlSettingsRepository;
+
+/// Host OS implementation of [`PlatformProvider`].
+#[derive(Debug, Clone)]
+pub struct HostPlatform {
+    directories: AppDirectories,
+}
+
+impl HostPlatform {
+    /// Initializes the host platform layer, automatically detecting portable mode via `portable.flag`.
+    pub fn initialize() -> CoreResult<Self> {
+        let exe_dir = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(PathBuf::from))
+            .or_else(|| std::env::current_dir().ok())
+            .ok_or_else(|| {
+                CoreError::Platform("unable to determine executable directory".into())
+            })?;
+
+        let directories = resolve_directories(&exe_dir, None, None)?;
+        ensure_directories(&directories)?;
+
+        Ok(Self { directories })
+    }
+
+    /// Creates a `HostPlatform` rooted at an explicit directory (useful for tests).
+    pub fn with_directories(directories: AppDirectories) -> Self {
+        Self { directories }
+    }
+}
+
+impl PlatformProvider for HostPlatform {
+    fn directories(&self) -> &AppDirectories {
+        &self.directories
+    }
+
+    fn capabilities(&self) -> HostCapabilities {
+        let logical_cpus = std::thread::available_parallelism()
+            .map(|n| n.get().min(u16::MAX as usize) as u16)
+            .unwrap_or(4);
+
+        HostCapabilities {
+            os_name: os::os_display_name(),
+            arch: std::env::consts::ARCH.to_string(),
+            logical_cpus,
+            available_accelerators: os::available_accelerators(),
+        }
+    }
+
+    fn executable_name(&self, stem: &str) -> String {
+        os::executable_name(stem)
+    }
+
+    fn well_known_qemu_dirs(&self) -> Vec<PathBuf> {
+        os::well_known_qemu_dirs()
+    }
+
+    fn system_path_dirs(&self) -> Vec<PathBuf> {
+        std::env::var_os("PATH")
+            .map(|val| std::env::split_paths(&val).collect())
+            .unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use rustq_core::{
+        AcceleratorKind, AppLanguage, Architecture, DiskFormat, MachineCatalog, Resolution,
+        SettingsRepository, StorageMode, ThemeMode, VmSpec,
+    };
+    use tempfile::tempdir;
+
+    use super::*;
+
+    #[test]
+    fn detects_portable_mode_when_flag_is_present() {
+        let temp = tempdir().expect("tempdir");
+        fs::write(temp.path().join(PORTABLE_FLAG_FILE), "").expect("create portable.flag");
+
+        let dirs = resolve_directories(temp.path(), None, None).expect("resolve");
+        assert_eq!(dirs.mode, StorageMode::Portable);
+        assert_eq!(dirs.settings_file, temp.path().join("data/settings.toml"));
+        assert_eq!(dirs.machines_dir, temp.path().join("data/machines"));
+        assert_eq!(dirs.runtime_dir, temp.path().join("data/runtime/qemu"));
+    }
+
+    #[test]
+    fn uses_standard_directories_when_flag_is_absent() {
+        let temp = tempdir().expect("tempdir");
+        let cfg = temp.path().join("cfg");
+        let dat = temp.path().join("dat");
+
+        let dirs = resolve_directories(temp.path(), Some(cfg.clone()), Some(dat.clone()))
+            .expect("resolve");
+        assert_eq!(dirs.mode, StorageMode::Standard);
+        assert_eq!(dirs.settings_file, cfg.join("RustQ/settings.toml"));
+        assert_eq!(dirs.machines_dir, dat.join("RustQ/machines"));
+    }
+
+    #[test]
+    fn settings_toml_roundtrip_persists_all_fields() {
+        let temp = tempdir().expect("tempdir");
+        let settings_path = temp.path().join("data/settings.toml");
+        let repo = TomlSettingsRepository::new(settings_path, temp.path().join("data/machines"));
+
+        let mut settings = repo.load().expect("default load");
+        settings.language = AppLanguage::En;
+        settings.theme = ThemeMode::Dark;
+        settings.default_cpu_cores = 6;
+        settings.default_memory_mib = 8192;
+        settings.auto_detect_qemu = false;
+
+        repo.save(&settings).expect("save");
+        let reloaded = repo.load().expect("reload");
+        assert_eq!(reloaded, settings);
+    }
+
+    #[test]
+    fn machine_catalog_saves_lists_and_deletes_machines() {
+        let temp = tempdir().expect("tempdir");
+        let machines_dir = temp.path().join("machines");
+        let catalog = TomlMachineCatalog::new();
+
+        assert!(
+            catalog
+                .list_machines(&machines_dir)
+                .expect("empty list")
+                .is_empty()
+        );
+
+        let spec = VmSpec {
+            id: "debian-12".into(),
+            name: "Debian 12".into(),
+            architecture: Architecture::X86_64,
+            cpu_cores: 4,
+            memory_mib: 4096,
+            disk_path: machines_dir.join("debian-12/disk.qcow2"),
+            disk_format: DiskFormat::Qcow2,
+            disk_size_gib: 40,
+            iso_path: None,
+            accelerator: AcceleratorKind::Auto,
+            guest_resolution: Resolution::new(1920, 1080),
+        };
+
+        catalog
+            .save_machine(&machines_dir, &spec)
+            .expect("save machine");
+
+        let listed = catalog.list_machines(&machines_dir).expect("list");
+        assert_eq!(listed, vec![spec]);
+
+        assert!(catalog.delete_machine(&machines_dir, "../escape").is_err());
+
+        catalog
+            .delete_machine(&machines_dir, "debian-12")
+            .expect("delete");
+        assert!(
+            catalog
+                .list_machines(&machines_dir)
+                .expect("empty after delete")
+                .is_empty()
+        );
+    }
+}

@@ -1,0 +1,18 @@
+[package]
+name = "rustq-qemu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "QEMU detection, version verification, and command construction for RustQ."
+
+[dependencies]
+rustq-core = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

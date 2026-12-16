@@ -1,0 +1,24 @@
+[package]
+name = "rustq-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Version manifest, cryptographic integrity verification, and portable runtime installer for RustQ."
+
+[dependencies]
+hex = { workspace = true }
+reqwest = { workspace = true }
+rustq-core = { workspace = true }
+serde = { workspace = true }
+sha2 = { workspace = true }
+toml = { workspace = true }
+tracing = { workspace = true }
+zip = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

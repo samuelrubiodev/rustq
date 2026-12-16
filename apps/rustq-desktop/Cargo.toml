@@ -1,0 +1,25 @@
+[package]
+name = "rustq-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Desktop application entrypoint and dependency composition root for RustQ."
+
+[[bin]]
+name = "RustQ"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = { workspace = true }
+rustq-core = { workspace = true }
+rustq-platform = { workspace = true }
+rustq-qemu = { workspace = true }
+rustq-runtime = { workspace = true }
+rustq-ui = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[lints]
+workspace = true

@@ -536,6 +536,7 @@ fn render_general_tab(
     } else {
         "q35"
     };
+    let has_iso = vm.iso_path.is_some();
     let iso_display = vm
         .iso_path
         .as_ref()
@@ -543,233 +544,706 @@ fn render_general_tab(
         .and_then(|n| n.to_str())
         .map(str::to_string)
         .unwrap_or_else(|| t.t("dashboard.no_iso").to_string());
+    let iso_overview_text = if has_iso {
+        iso_display.clone()
+    } else {
+        t.t("dashboard.boot_media_none").to_string()
+    };
+    let iso_action_label = if has_iso {
+        t.t("dashboard.action_change_iso").to_string()
+    } else {
+        t.t("dashboard.action_attach_iso").to_string()
+    };
+    let boot_order_text = if has_iso {
+        t.t("dashboard.boot_order_iso_first").to_string()
+    } else {
+        t.t("dashboard.boot_order_disk_only").to_string()
+    };
     let res_display = format!(
         "{} × {} (virtio-vga)",
         vm.guest_resolution.width, vm.guest_resolution.height
     );
     let cmd_preview = build_qemu_preview(app, vm);
     let cmd_for_copy = cmd_preview.clone();
+    let cmd_for_overview_copy = cmd_preview.clone();
     let copied_notice = t.t("dashboard.cmd_copied_notice").to_string();
+    let copied_notice_overview = copied_notice.clone();
     let disk_path_for_folder = vm.disk_path.clone();
+    let disk_filename = vm
+        .disk_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("disk.qcow2")
+        .to_string();
     let hover_bg = theme.surface_hover;
     let qemu_ver = app
         .detected_qemu()
         .map(|i| i.version.clone())
         .unwrap_or_else(|| t.t("app.engine_missing").to_string());
 
+    let host_cpus = u32::from(app.capabilities.logical_cpus).max(1);
+    let cpu_ratio = (vm.cpu_cores as f32 / host_cpus as f32).clamp(0.06, 1.0);
+    let cpu_pct = ((vm.cpu_cores as f32 / host_cpus as f32) * 100.0)
+        .round()
+        .clamp(1.0, 100.0) as u32;
+
+    let ram_gib = vm.memory_mib as f32 / 1024.0;
+    let ram_value_text = if vm.memory_mib.is_multiple_of(1024) {
+        format!("{} GiB", vm.memory_mib / 1024)
+    } else {
+        format!("{ram_gib:.1} GiB")
+    };
+    let host_ram_gib = app.capabilities.total_memory_gib();
+    let ram_ratio = host_ram_gib
+        .map(|total| (ram_gib / total.max(1) as f32).clamp(0.06, 1.0))
+        .unwrap_or(0.28);
+    let ram_caption = host_ram_gib
+        .map(|total| {
+            format!(
+                "{} {} GiB {}",
+                t.t("create_vm.of_host"),
+                total,
+                t.t("create_vm.on_host")
+            )
+        })
+        .unwrap_or_else(|| {
+            format!(
+                "{} MiB {}",
+                vm.memory_mib,
+                t.t("dashboard.card_ram_assigned")
+            )
+        });
+
+    let vm_id_start = vm.id.clone();
+    let vm_id_restart = vm.id.clone();
+    let vm_id_stop = vm.id.clone();
+
     div()
         .flex_1()
         .min_h_0()
         .flex()
         .child(
-            // Left: Display / Terminal preview frame matching 1.jpg
+            // Left: Coherent VM Overview (Graphical Session, Resource Allocation, Launch Command)
             div()
+                .id("vm-overview-scroll")
                 .flex_1()
                 .min_w_0()
                 .h_full()
-                .p(px(20.0))
+                .overflow_y_scroll()
+                .p(px(22.0))
                 .flex()
                 .flex_col()
+                .gap(px(16.0))
                 .child(
+                    // 1. Graphical Session & Boot Card
                     div()
-                        .flex_1()
-                        .min_h_0()
+                        .w_full()
                         .rounded(Tokens::RADIUS_MD)
-                        .bg(theme.terminal_bg)
+                        .bg(theme.surface)
                         .border_1()
                         .border_color(theme.border)
+                        .overflow_hidden()
                         .flex()
                         .flex_col()
-                        .overflow_hidden()
                         .child(
-                            // Display header
+                            // Card header
                             div()
-                                .px(px(14.0))
-                                .py(px(9.0))
+                                .px(px(16.0))
+                                .py(px(11.0))
                                 .border_b_1()
                                 .border_color(theme.border_subtle)
                                 .flex()
                                 .items_center()
                                 .justify_between()
+                                .gap(px(12.0))
                                 .child(
                                     div()
                                         .flex()
                                         .items_center()
-                                        .gap(px(10.0))
+                                        .gap(px(9.0))
+                                        .child(icon(
+                                            "icons/monitor.svg",
+                                            px(14.0),
+                                            if is_running {
+                                                theme.success
+                                            } else {
+                                                theme.accent
+                                            },
+                                        ))
                                         .child(
                                             div()
-                                                .text_size(px(11.0))
-                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                .text_xs()
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(theme.text_primary)
+                                                .child(t.t("dashboard.session_title").to_string()),
+                                        )
+                                        .child(
+                                            div()
+                                                .px(px(7.0))
+                                                .py(px(2.0))
+                                                .rounded(px(999.0))
+                                                .bg(if is_running {
+                                                    theme.success_subtle
+                                                } else {
+                                                    theme.control_bg
+                                                })
+                                                .border_1()
+                                                .border_color(if is_running {
+                                                    theme.success
+                                                } else {
+                                                    theme.border
+                                                })
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(5.0))
+                                                .child(
+                                                    div()
+                                                        .size(px(5.0))
+                                                        .rounded(px(999.0))
+                                                        .bg(if is_running {
+                                                            theme.success
+                                                        } else {
+                                                            theme.text_muted
+                                                        }),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_size(px(10.0))
+                                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                                        .text_color(if is_running {
+                                                            theme.success
+                                                        } else {
+                                                            theme.text_secondary
+                                                        })
+                                                        .child(if is_running {
+                                                            t.t("dashboard.status_running")
+                                                                .to_string()
+                                                        } else {
+                                                            t.t("dashboard.status_stopped")
+                                                                .to_string()
+                                                        }),
+                                                ),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.0))
+                                        .text_color(theme.text_muted)
+                                        .child(format!(
+                                            "{}×{} · virtio-vga",
+                                            vm.guest_resolution.width, vm.guest_resolution.height
+                                        )),
+                                ),
+                        )
+                        .child(
+                            // Card body
+                            div()
+                                .p(px(16.0))
+                                .flex()
+                                .flex_col()
+                                .gap(px(14.0))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(4.0))
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(theme.text_primary)
+                                                .child(if is_running {
+                                                    t.t("dashboard.session_running_title")
+                                                        .to_string()
+                                                } else {
+                                                    t.t("dashboard.session_stopped_title")
+                                                        .to_string()
+                                                }),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
                                                 .text_color(theme.text_secondary)
-                                                .child("DISPLAY · tty1"),
+                                                .child(if is_running {
+                                                    t.t("dashboard.session_running_desc")
+                                                        .to_string()
+                                                } else {
+                                                    t.t("dashboard.session_stopped_desc")
+                                                        .to_string()
+                                                }),
+                                        ),
+                                )
+                                .child(
+                                    // Boot order & installation media strip
+                                    div()
+                                        .w_full()
+                                        .rounded(Tokens::RADIUS_SM)
+                                        .bg(theme.control_bg)
+                                        .border_1()
+                                        .border_color(theme.border_subtle)
+                                        .px(px(14.0))
+                                        .py(px(10.0))
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(8.0))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .justify_between()
+                                                .gap(px(12.0))
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(theme.text_muted)
+                                                        .child(
+                                                            t.t("dashboard.boot_order_label")
+                                                                .to_string(),
+                                                        ),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                                        .text_color(if has_iso {
+                                                            theme.accent
+                                                        } else {
+                                                            theme.text_primary
+                                                        })
+                                                        .child(boot_order_text),
+                                                ),
+                                        )
+                                        .child(div().w_full().h(px(1.0)).bg(theme.border_subtle))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .justify_between()
+                                                .gap(px(12.0))
+                                                .child(
+                                                    div()
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap(px(7.0))
+                                                        .min_w_0()
+                                                        .child(icon(
+                                                            "icons/disc.svg",
+                                                            px(13.0),
+                                                            if has_iso {
+                                                                theme.text_secondary
+                                                            } else {
+                                                                theme.text_muted
+                                                            },
+                                                        ))
+                                                        .child(
+                                                            div()
+                                                                .text_xs()
+                                                                .text_color(theme.text_muted)
+                                                                .child(
+                                                                    t.t("dashboard.boot_media_label")
+                                                                        .to_string(),
+                                                                ),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .text_xs()
+                                                                .font_weight(
+                                                                    gpui::FontWeight::MEDIUM,
+                                                                )
+                                                                .text_color(if has_iso {
+                                                                    theme.text_primary
+                                                                } else {
+                                                                    theme.text_secondary
+                                                                })
+                                                                .child(iso_overview_text),
+                                                        ),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .id("overview-manage-iso")
+                                                        .text_xs()
+                                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                                        .text_color(theme.accent)
+                                                        .cursor_pointer()
+                                                        .hover(|s| s.opacity(0.85))
+                                                        .child(iso_action_label)
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.set_vm_tab(
+                                                                VmDetailTab::Storage,
+                                                                cx,
+                                                            );
+                                                        })),
+                                                ),
+                                        ),
+                                )
+                                .child(
+                                    // Action row
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(8.0))
+                                        .when(!is_running, |row| {
+                                            row.child(button(
+                                                "overview-start-vm",
+                                                t.t("dashboard.action_start").to_string(),
+                                                Some("icons/play.svg"),
+                                                ButtonVariant::Primary,
+                                                theme,
+                                                on_app(cx, move |this, cx| {
+                                                    this.start_vm(vm_id_start.clone(), cx);
+                                                }),
+                                            ))
+                                        })
+                                        .when(is_running, |row| {
+                                            row.child(button(
+                                                "overview-restart-vm",
+                                                t.t("dashboard.action_restart").to_string(),
+                                                Some("icons/refresh-cw.svg"),
+                                                ButtonVariant::Secondary,
+                                                theme,
+                                                on_app(cx, move |this, cx| {
+                                                    this.restart_vm(vm_id_restart.clone(), cx);
+                                                }),
+                                            ))
+                                            .child(button(
+                                                "overview-stop-vm",
+                                                t.t("dashboard.action_stop").to_string(),
+                                                Some("icons/square.svg"),
+                                                ButtonVariant::Danger,
+                                                theme,
+                                                on_app(cx, move |this, cx| {
+                                                    this.stop_vm(vm_id_stop.clone(), cx);
+                                                }),
+                                            ))
+                                        })
+                                        .child(button(
+                                            "overview-edit-hardware",
+                                            t.t("dashboard.action_edit_hardware").to_string(),
+                                            Some("icons/cpu.svg"),
+                                            ButtonVariant::Secondary,
+                                            theme,
+                                            on_app(cx, |this, cx| {
+                                                this.set_vm_tab(VmDetailTab::Hardware, cx);
+                                            }),
+                                        ))
+                                        .child(button(
+                                            "overview-open-storage",
+                                            t.t("dashboard.action_manage_storage").to_string(),
+                                            Some("icons/hard-drive.svg"),
+                                            ButtonVariant::Secondary,
+                                            theme,
+                                            on_app(cx, |this, cx| {
+                                                this.set_vm_tab(VmDetailTab::Storage, cx);
+                                            }),
+                                        )),
+                                ),
+                        ),
+                )
+                .child(
+                    // 2. Resource Allocation Strip (3 industrial cards)
+                    div()
+                        .w_full()
+                        .flex()
+                        .gap(px(12.0))
+                        .child(
+                            // CPU Card
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .p(px(14.0))
+                                .rounded(Tokens::RADIUS_MD)
+                                .bg(theme.surface)
+                                .border_1()
+                                .border_color(theme.border)
+                                .flex()
+                                .flex_col()
+                                .gap(px(8.0))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .child(
+                                            div()
+                                                .text_size(px(10.0))
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(theme.text_muted)
+                                                .child(t.t("dashboard.card_cpu_label").to_string()),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(10.0))
+                                                .text_color(theme.text_muted)
+                                                .child(format!("{cpu_pct}%")),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_lg()
+                                        .font_weight(gpui::FontWeight::BOLD)
+                                        .text_color(theme.text_primary)
+                                        .child(format!("{} vCPU", vm.cpu_cores)),
+                                )
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .h(px(4.0))
+                                        .rounded(px(999.0))
+                                        .bg(theme.border)
+                                        .overflow_hidden()
+                                        .child(
+                                            div()
+                                                .h_full()
+                                                .w(gpui::relative(cpu_ratio))
+                                                .rounded(px(999.0))
+                                                .bg(theme.accent),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.0))
+                                        .text_color(theme.text_muted)
+                                        .child(format!(
+                                            "{} {} {}",
+                                            t.t("create_vm.of_host"),
+                                            host_cpus,
+                                            t.t("create_vm.on_host")
+                                        )),
+                                ),
+                        )
+                        .child(
+                            // RAM Card
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .p(px(14.0))
+                                .rounded(Tokens::RADIUS_MD)
+                                .bg(theme.surface)
+                                .border_1()
+                                .border_color(theme.border)
+                                .flex()
+                                .flex_col()
+                                .gap(px(8.0))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .child(
+                                            div()
+                                                .text_size(px(10.0))
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(theme.text_muted)
+                                                .child(t.t("dashboard.card_ram_label").to_string()),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(10.0))
+                                                .text_color(theme.text_muted)
+                                                .child(format!("{} MiB", vm.memory_mib)),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_lg()
+                                        .font_weight(gpui::FontWeight::BOLD)
+                                        .text_color(theme.text_primary)
+                                        .child(ram_value_text),
+                                )
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .h(px(4.0))
+                                        .rounded(px(999.0))
+                                        .bg(theme.border)
+                                        .overflow_hidden()
+                                        .child(
+                                            div()
+                                                .h_full()
+                                                .w(gpui::relative(ram_ratio))
+                                                .rounded(px(999.0))
+                                                .bg(theme.accent),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.0))
+                                        .text_color(theme.text_muted)
+                                        .child(ram_caption),
+                                ),
+                        )
+                        .child(
+                            // Disk Card
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .p(px(14.0))
+                                .rounded(Tokens::RADIUS_MD)
+                                .bg(theme.surface)
+                                .border_1()
+                                .border_color(theme.border)
+                                .flex()
+                                .flex_col()
+                                .gap(px(8.0))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .child(
+                                            div()
+                                                .text_size(px(10.0))
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(theme.text_muted)
+                                                .child(
+                                                    t.t("dashboard.card_disk_label").to_string(),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(10.0))
+                                                .text_color(theme.text_muted)
+                                                .child(vm.disk_format.as_str().to_string()),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_lg()
+                                        .font_weight(gpui::FontWeight::BOLD)
+                                        .text_color(theme.text_primary)
+                                        .child(format!("{} GiB", vm.disk_size_gib)),
+                                )
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .h(px(4.0))
+                                        .rounded(px(999.0))
+                                        .bg(theme.border)
+                                        .overflow_hidden()
+                                        .child(
+                                            div()
+                                                .h_full()
+                                                .w(gpui::relative(0.32))
+                                                .rounded(px(999.0))
+                                                .bg(theme.border_strong),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.0))
+                                        .text_color(theme.text_muted)
+                                        .child(format!("virtio · {disk_filename}")),
+                                ),
+                        ),
+                )
+                .child(
+                    // 3. QEMU Launch Command Card (honest, collapsible, no fake terminal)
+                    div()
+                        .w_full()
+                        .rounded(Tokens::RADIUS_MD)
+                        .bg(theme.surface)
+                        .border_1()
+                        .border_color(theme.border)
+                        .overflow_hidden()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .px(px(16.0))
+                                .py(px(11.0))
+                                .border_b_1()
+                                .border_color(theme.border_subtle)
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(12.0))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(8.0))
+                                        .child(icon("icons/terminal.svg", px(13.0), theme.accent))
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(theme.text_primary)
+                                                .child(
+                                                    t.t("dashboard.launch_cmd_title").to_string(),
+                                                ),
                                         )
                                         .child(
                                             div()
                                                 .text_size(px(11.0))
                                                 .text_color(theme.text_muted)
                                                 .child(format!(
-                                                    "{}×{}",
-                                                    vm.guest_resolution.width,
-                                                    vm.guest_resolution.height
+                                                    "QEMU {qemu_ver} · {machine_type} · {accel_text}"
                                                 )),
                                         ),
                                 )
                                 .child(
                                     div()
-                                        .id("display-toggle-cmd")
-                                        .text_size(px(11.0))
-                                        .text_color(theme.text_secondary)
-                                        .cursor_pointer()
-                                        .hover(|s| s.text_color(gpui::rgb(0xFFFFFF)))
-                                        .child(if app.show_vm_command {
-                                            t.t("dashboard.hide_command").to_string()
-                                        } else {
-                                            t.t("dashboard.view_command").to_string()
-                                        })
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.toggle_vm_command(cx);
-                                        })),
-                                ),
-                        )
-                        .child(
-                            // Terminal status / QEMU runtime view
-                            div()
-                                .id("vm-console-scroll")
-                                .flex_1()
-                                .min_h_0()
-                                .overflow_y_scroll()
-                                .p(px(18.0))
-                                .flex()
-                                .flex_col()
-                                .gap(px(8.0))
-                                .text_xs()
-                                .child(
-                                    div()
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(gpui::rgb(0xE4E4E7))
-                                        .child(format!(
-                                            "{} ({})",
-                                            vm.name,
-                                            arch_label(vm.architecture)
-                                        )),
-                                )
-                                .child(div().text_color(gpui::rgb(0x71717A)).child(format!(
-                                    "Engine: {} · Machine: {} · Accel: {}",
-                                    qemu_ver, machine_type, accel_text
-                                )))
-                                .child(
-                                    div()
                                         .flex()
                                         .items_center()
-                                        .gap(px(8.0))
-                                        .pt(px(6.0))
+                                        .gap(px(12.0))
                                         .child(
                                             div()
-                                                .text_color(if is_running {
-                                                    theme.success
+                                                .id("display-toggle-cmd")
+                                                .text_xs()
+                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                .text_color(theme.text_secondary)
+                                                .cursor_pointer()
+                                                .hover(|s| s.text_color(theme.text_primary))
+                                                .child(if app.show_vm_command {
+                                                    t.t("dashboard.action_hide").to_string()
                                                 } else {
-                                                    theme.text_muted
+                                                    t.t("dashboard.action_show").to_string()
                                                 })
-                                                .child(if is_running {
-                                                    "[ OK ]"
-                                                } else {
-                                                    "[ -- ]"
-                                                }),
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.toggle_vm_command(cx);
+                                                })),
                                         )
-                                        .child(div().text_color(gpui::rgb(0xD4D4D8)).child(
-                                            if is_running {
-                                                t.t("dashboard.console_running_line").to_string()
-                                            } else {
-                                                t.t("dashboard.console_stopped_line").to_string()
-                                            },
-                                        )),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(8.0))
-                                        .child(div().text_color(theme.success).child("[ OK ]"))
-                                        .child(div().text_color(gpui::rgb(0xA1A1AA)).child(
-                                            format!(
-                                                "Disk: {} ({} GiB {})",
-                                                vm.disk_path.display(),
-                                                vm.disk_size_gib,
-                                                vm.disk_format.as_str()
-                                            ),
-                                        )),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(8.0))
-                                        .child(div().text_color(theme.success).child("[ OK ]"))
                                         .child(
                                             div()
-                                                .text_color(gpui::rgb(0xA1A1AA))
-                                                .child(format!("ISO: {iso_display}")),
+                                                .id("overview-copy-qemu-cmd")
+                                                .text_xs()
+                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                .text_color(theme.accent)
+                                                .cursor_pointer()
+                                                .hover(|s| s.opacity(0.85))
+                                                .child(t.t("dashboard.action_copy").to_string())
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.copy_to_clipboard(
+                                                        cmd_for_overview_copy.clone(),
+                                                        copied_notice_overview.clone(),
+                                                        false,
+                                                        cx,
+                                                    );
+                                                })),
                                         ),
-                                )
-                                .when(app.show_vm_command, |el| {
-                                    el.child(
-                                        div()
-                                            .mt(px(12.0))
-                                            .p(px(12.0))
-                                            .rounded(Tokens::RADIUS_SM)
-                                            .bg(gpui::rgb(0x111111))
-                                            .border_1()
-                                            .border_color(theme.border)
-                                            .flex()
-                                            .flex_col()
-                                            .gap(px(6.0))
-                                            .child(
-                                                div()
-                                                    .text_size(px(11.0))
-                                                    .text_color(theme.success)
-                                                    .child("rustq@host:~$ qemu launch command"),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_size(px(11.0))
-                                                    .text_color(gpui::rgb(0xD4D4D8))
-                                                    .child(cmd_preview.clone()),
-                                            ),
-                                    )
-                                })
-                                .child(
-                                    div()
-                                        .pt(px(10.0))
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(6.0))
-                                        .child(
-                                            div()
-                                                .text_color(theme.success)
-                                                .child(format!("{}@rustq:~$", vm.id)),
-                                        )
-                                        .child(div().w(px(7.0)).h(px(13.0)).bg(theme.accent)),
                                 ),
                         )
-                        .child(
-                            // Display footer
+                        .child(if app.show_vm_command {
                             div()
-                                .px(px(14.0))
-                                .py(px(7.0))
-                                .border_t_1()
-                                .border_color(theme.border_subtle)
+                                .p(px(14.0))
+                                .bg(theme.control_bg)
                                 .text_size(px(11.0))
+                                .text_color(theme.text_secondary)
+                                .child(cmd_preview)
+                                .into_any_element()
+                        } else {
+                            div()
+                                .px(px(16.0))
+                                .py(px(11.0))
+                                .text_xs()
                                 .text_color(theme.text_muted)
-                                .child(format!(
-                                    "virtio-vga · {} · {}",
-                                    t.t("dashboard.console_footer_hint"),
-                                    accel_text
-                                )),
-                        ),
+                                .child(t.t("dashboard.launch_cmd_collapsed_hint").to_string())
+                                .into_any_element()
+                        }),
                 ),
         )
         .child(
-            // Right: Inspector column matching 1.jpg
+            // Right: Technical Inspector Column
             div()
                 .id("vm-inspector-scroll")
                 .w(Tokens::INSPECTOR_WIDTH)
@@ -930,7 +1404,7 @@ fn render_general_tab(
                                     div()
                                         .text_xs()
                                         .text_color(theme.text_muted)
-                                        .child(t.t("dashboard.action_copy").to_string()),
+                                        .child(t.t("dashboard.action_open").to_string()),
                                 )
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.open_vm_folder(disk_path_for_folder.clone(), cx);
@@ -1573,16 +2047,6 @@ pub fn render_dashboard(
                                 .flex_shrink_0()
                                 .when(is_running, |row| {
                                     row.child(button(
-                                        "vm-header-console",
-                                        t.t("dashboard.action_console").to_string(),
-                                        Some("icons/play.svg"),
-                                        ButtonVariant::Primary,
-                                        theme,
-                                        on_app(cx, |this, cx| {
-                                            this.set_vm_tab(VmDetailTab::General, cx);
-                                        }),
-                                    ))
-                                    .child(button(
                                         "vm-header-restart",
                                         t.t("dashboard.action_restart").to_string(),
                                         Some("icons/refresh-cw.svg"),

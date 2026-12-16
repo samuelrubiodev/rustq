@@ -436,8 +436,13 @@ impl HostCpuProfile {
     }
 
     /// Whether WHPX `kernel-irqchip=off` is recommended automatically for this host CPU.
+    ///
+    /// On Windows 11 and modern QEMU (10+/11+), WHPX's in-kernel Hyper-V APIC controller
+    /// is required for reliable OVMF/UEFI SMP boot; forcing `kernel-irqchip=off` stalls
+    /// TianoCore on multi-vCPU guests. Users on legacy Windows 10 hosts can still opt into
+    /// `WhpxIrqchipMode::Off` explicitly in Advanced settings.
     pub fn recommends_whpx_irqchip_off(self) -> bool {
-        matches!(self, Self::IntelHybrid | Self::AmdRyzen)
+        false
     }
 
     pub fn label(self) -> &'static str {
@@ -534,12 +539,12 @@ impl CpuModelPreset {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum WhpxIrqchipMode {
-    /// Disable `kernel-irqchip` automatically on hybrid Intel / AMD hosts where WHPX APIC bugs occur.
+    /// Keep WHPX in-kernel irqchip enabled by default (recommended for Windows 11 and QEMU 10+/11+).
     #[default]
     Auto,
-    /// Always pass `-accel whpx,kernel-irqchip=off`.
+    /// Force `-accel whpx,kernel-irqchip=off` (legacy Windows 10 / debugging fallback).
     Off,
-    /// Use default QEMU WHPX irqchip without overriding it.
+    /// Explicitly keep QEMU's default WHPX in-kernel irqchip enabled.
     On,
 }
 

@@ -397,7 +397,21 @@ mod tests {
         )
         .expect("build hybrid whpx args");
 
-        assert!(args.contains(&"whpx,kernel-irqchip=off".to_string()));
+        assert!(args.contains(&"whpx".to_string()));
+        assert!(!args.contains(&"whpx,kernel-irqchip=off".to_string()));
+
+        // Explicit legacy fallback still emits kernel-irqchip=off.
+        let mut legacy_spec = spec.clone();
+        legacy_spec.qemu_tuning.whpx_irqchip = WhpxIrqchipMode::Off;
+        let legacy_args = QemuCommandBuilder::build_run_args_for_host(
+            &legacy_spec,
+            AcceleratorKind::Whpx,
+            HostCpuProfile::IntelHybrid,
+            None,
+            None,
+        )
+        .expect("build legacy whpx args");
+        assert!(legacy_args.contains(&"whpx,kernel-irqchip=off".to_string()));
         assert!(args.contains(&"-cpu".to_string()));
         assert!(
             args.contains(

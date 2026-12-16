@@ -248,7 +248,9 @@ mod tests {
             HostCpuProfile::classify(Some("13th Gen Intel(R) Core(TM) i7-13620H"), "x86_64");
         assert_eq!(hybrid, HostCpuProfile::IntelHybrid);
         assert!(hybrid.is_hybrid());
-        assert!(hybrid.recommends_whpx_irqchip_off());
+        assert!(!hybrid.recommends_whpx_irqchip_off());
+        assert!(!WhpxIrqchipMode::Auto.should_disable_irqchip(hybrid));
+        assert!(WhpxIrqchipMode::Off.should_disable_irqchip(hybrid));
         assert_eq!(
             CpuModelPreset::Auto.resolve_x86_64(AcceleratorKind::Whpx, hybrid),
             "Westmere,-svm,-vmx,-tsc-deadline,-arat"

@@ -12,6 +12,7 @@ use rustq_core::{
 use crate::command::QemuCommandBuilder;
 use crate::firmware::OvmfLocator;
 use crate::qmp::QmpClient;
+use crate::tpm::{SwtpmLocator, SwtpmProcess};
 
 const MAX_LOG_LINES_PER_VM: usize = 500;
 
@@ -19,6 +20,7 @@ struct ManagedVmProcess {
     child: Child,
     qmp_port: Option<u16>,
     paused: bool,
+    swtpm: Option<SwtpmProcess>,
 }
 
 type LogStore = Arc<Mutex<HashMap<String, VecDeque<String>>>>;
@@ -95,6 +97,9 @@ impl LocalVmProcessManager {
         map.retain(|vm_id, proc| match proc.child.try_wait() {
             Ok(None) => true,
             Ok(Some(status)) => {
+                if let Some(mut tpm) = proc.swtpm.take() {
+                    tpm.stop();
+                }
                 Self::append_log(
                     logs,
                     vm_id,
@@ -102,7 +107,12 @@ impl LocalVmProcessManager {
                 );
                 false
             }
-            Err(_) => false,
+            Err(_) => {
+                if let Some(mut tpm) = proc.swtpm.take() {
+                    tpm.stop();
+                }
+                false
+            }
         });
     }
 
@@ -162,35 +172,93 @@ impl VmProcessManager for LocalVmProcessManager {
             }
         }
 
+        let vm_dir = spec
+            .disk_path
+            .parent()
+            .unwrap_or_else(|| self.platform.directories().machines_dir.as_path());
+
         let ovmf_resolved: Option<(PathBuf, Option<PathBuf>)> = if spec.firmware
             == FirmwareMode::Uefi
         {
-            let found = OvmfLocator::locate(Some(&installation.root_dir), spec.architecture)
-                    .ok_or_else(|| {
-                        CoreError::Qemu(format!(
-                            "UEFI (OVMF) firmware image not found for {} in '{}' or system firmware directories",
-                            spec.architecture.label(),
-                            installation.root_dir.display()
-                        ))
-                    })?;
-            let vm_dir = spec
-                .disk_path
-                .parent()
-                .unwrap_or_else(|| self.platform.directories().machines_dir.as_path());
+            let secure_boot = spec.security.secure_boot;
+            let found = OvmfLocator::locate_for_security(
+                Some(&installation.root_dir),
+                spec.architecture,
+                secure_boot,
+            )
+            .ok_or_else(|| {
+                if secure_boot {
+                    CoreError::Qemu(format!(
+                        "UEFI Secure Boot firmware (edk2-x86_64-secure-code.fd / OVMF_CODE.secboot.fd) not found for {} in '{}' or system firmware directories",
+                        spec.architecture.label(),
+                        installation.root_dir.display()
+                    ))
+                } else {
+                    CoreError::Qemu(format!(
+                        "UEFI (OVMF) firmware image not found for {} in '{}' or system firmware directories",
+                        spec.architecture.label(),
+                        installation.root_dir.display()
+                    ))
+                }
+            })?;
             if resolved_accelerator == AcceleratorKind::Whpx {
-                let combined = OvmfLocator::prepare_whpx_combined_bios(
+                if secure_boot {
+                    Self::append_log(
+                        &self.logs,
+                        &spec.id,
+                        format!(
+                            "[rustq] Secure Boot under WHPX: using combined UEFI firmware '{}'",
+                            found.code_path.display()
+                        ),
+                    );
+                }
+                let combined = OvmfLocator::prepare_whpx_combined_bios_for_security(
                     vm_dir,
                     &found.code_path,
                     found.vars_template_path.as_deref(),
+                    secure_boot,
                 )?;
                 Some((combined, None))
             } else {
                 let vars_path = match found.vars_template_path {
-                    Some(template) => Some(OvmfLocator::prepare_vm_nvram(vm_dir, &template)?),
+                    Some(template) => Some(OvmfLocator::prepare_vm_nvram_for_security(
+                        vm_dir,
+                        &template,
+                        secure_boot,
+                    )?),
                     None => None,
                 };
                 Some((found.code_path, vars_path))
             }
+        } else {
+            None
+        };
+
+        let swtpm_process = if spec.security.tpm_enabled {
+            let swtpm_exe = self.platform.executable_name("swtpm");
+            let swtpm_bin = SwtpmLocator::locate(
+                Some(&installation.root_dir),
+                &self.platform.well_known_qemu_dirs(),
+                &self.platform.system_path_dirs(),
+                &swtpm_exe,
+            )
+            .ok_or_else(|| {
+                CoreError::Qemu(format!(
+                    "TPM 2.0 emulator '{swtpm_exe}' was not found in '{}', well-known directories, or PATH. Install swtpm (or disable TPM 2.0 in Hardware settings) to start this VM.",
+                    installation.root_dir.display()
+                ))
+            })?;
+            let proc = SwtpmProcess::spawn(&swtpm_bin, vm_dir)?;
+            Self::append_log(
+                &self.logs,
+                &spec.id,
+                format!(
+                    "[rustq] started TPM 2.0 emulator '{}' (socket: {})",
+                    swtpm_bin.display(),
+                    proc.socket_path().display()
+                ),
+            );
+            Some(proc)
         } else {
             None
         };
@@ -200,13 +268,15 @@ impl VmProcessManager for LocalVmProcessManager {
         let ovmf_ref = ovmf_resolved
             .as_ref()
             .map(|(code, vars)| (code.as_path(), vars.as_deref()));
+        let tpm_sock_ref = swtpm_process.as_ref().map(SwtpmProcess::socket_path);
         let caps = self.platform.capabilities();
-        let args = QemuCommandBuilder::build_run_args_for_host(
+        let args = QemuCommandBuilder::build_run_args_with_options(
             spec,
             resolved_accelerator,
             caps.cpu_profile,
             qmp_port,
             ovmf_ref,
+            tpm_sock_ref,
         )?;
 
         if let Some(cpu_name) = &caps.cpu_model {
@@ -252,6 +322,7 @@ impl VmProcessManager for LocalVmProcessManager {
                 child,
                 qmp_port,
                 paused: false,
+                swtpm: swtpm_process,
             },
         );
 
@@ -268,16 +339,19 @@ impl VmProcessManager for LocalVmProcessManager {
             .lock()
             .map_err(|_| CoreError::Qemu("VM process table lock poisoned".into()))?;
 
-        if let Some(mut proc) = guard.remove(vm_id)
-            && let Ok(None) = proc.child.try_wait()
-        {
-            let _ = proc.child.kill();
-            let _ = proc.child.wait();
-            Self::append_log(
-                &self.logs,
-                vm_id,
-                "[rustq] QEMU process force-stopped".into(),
-            );
+        if let Some(mut proc) = guard.remove(vm_id) {
+            if let Ok(None) = proc.child.try_wait() {
+                let _ = proc.child.kill();
+                let _ = proc.child.wait();
+                Self::append_log(
+                    &self.logs,
+                    vm_id,
+                    "[rustq] QEMU process force-stopped".into(),
+                );
+            }
+            if let Some(mut tpm) = proc.swtpm.take() {
+                tpm.stop();
+            }
         }
 
         Ok(())
@@ -400,19 +474,21 @@ impl VmProcessManager for LocalVmProcessManager {
                 .executable_name(spec.architecture.qemu_binary_stem()),
         };
 
+        let vm_dir = spec
+            .disk_path
+            .parent()
+            .unwrap_or_else(|| self.platform.directories().machines_dir.as_path());
+        let secure_boot = spec.security.secure_boot;
         let ovmf_preview = if spec.firmware == FirmwareMode::Uefi {
-            OvmfLocator::locate(
+            OvmfLocator::locate_for_security(
                 installation.map(|i| i.root_dir.as_path()),
                 spec.architecture,
+                secure_boot,
             )
             .map(|found| {
-                let vm_dir = spec
-                    .disk_path
-                    .parent()
-                    .unwrap_or_else(|| self.platform.directories().machines_dir.as_path());
                 if resolved_accelerator == AcceleratorKind::Whpx {
                     let bios = if found.vars_template_path.is_some() {
-                        OvmfLocator::whpx_combined_bios_path(vm_dir)
+                        OvmfLocator::whpx_combined_bios_path_for_security(vm_dir, secure_boot)
                     } else {
                         found.code_path
                     };
@@ -420,7 +496,7 @@ impl VmProcessManager for LocalVmProcessManager {
                 } else {
                     let vars = found
                         .vars_template_path
-                        .map(|_| vm_dir.join("ovmf-vars.fd"));
+                        .map(|_| OvmfLocator::vm_nvram_path(vm_dir, secure_boot));
                     (found.code_path, vars)
                 }
             })
@@ -430,14 +506,19 @@ impl VmProcessManager for LocalVmProcessManager {
         let ovmf_ref = ovmf_preview
             .as_ref()
             .map(|(code, vars)| (code.as_path(), vars.as_deref()));
+        let tpm_preview_socket = spec
+            .security
+            .tpm_enabled
+            .then(|| SwtpmLocator::vm_socket_path(vm_dir));
 
         let host_profile = self.platform.capabilities().cpu_profile;
-        let args = QemuCommandBuilder::build_run_args_for_host(
+        let args = QemuCommandBuilder::build_run_args_with_options(
             spec,
             resolved_accelerator,
             host_profile,
             None,
             ovmf_ref,
+            tpm_preview_socket.as_deref(),
         )?;
         let formatted_args: Vec<String> = args
             .into_iter()

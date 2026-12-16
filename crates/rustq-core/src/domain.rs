@@ -335,6 +335,248 @@ impl NetworkConfig {
     }
 }
 
+/// Classification of the host processor architecture for automatic QEMU compatibility presets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum HostCpuProfile {
+    /// Intel 12th/13th/14th Gen or Core Ultra hybrid (P-core + E-core) CPU.
+    IntelHybrid,
+    /// Non-hybrid Intel x86_64 processor.
+    IntelStandard,
+    /// AMD Ryzen / EPYC / Threadripper x86_64 processor.
+    AmdRyzen,
+    /// ARM64 host processor (Apple Silicon or Linux ARM64).
+    Arm64,
+    /// Generic or undetected host processor.
+    #[default]
+    Generic,
+}
+
+impl HostCpuProfile {
+    /// Classifies a host CPU from its OS brand string and architecture.
+    pub fn classify(cpu_model: Option<&str>, arch: &str) -> Self {
+        if arch.eq_ignore_ascii_case("aarch64") || arch.eq_ignore_ascii_case("arm64") {
+            return Self::Arm64;
+        }
+        let Some(raw) = cpu_model else {
+            return Self::Generic;
+        };
+        let lower = raw.to_ascii_lowercase();
+        if lower.contains("apple") {
+            return Self::Arm64;
+        }
+
+        const HYBRID_MARKERS: &[&str] = &[
+            "12th gen",
+            "13th gen",
+            "14th gen",
+            "core(tm) ultra",
+            "core ultra",
+            "alder lake",
+            "raptor lake",
+            "meteor lake",
+            "arrow lake",
+            "lunar lake",
+            "i3-12",
+            "i5-12",
+            "i7-12",
+            "i9-12",
+            "i3-13",
+            "i5-13",
+            "i7-13",
+            "i9-13",
+            "i3-14",
+            "i5-14",
+            "i7-14",
+            "i9-14",
+            " n100",
+            " n200",
+            " n300",
+            " n305",
+        ];
+        if HYBRID_MARKERS.iter().any(|m| lower.contains(m)) {
+            return Self::IntelHybrid;
+        }
+        if lower.contains("intel") {
+            return Self::IntelStandard;
+        }
+        if lower.contains("amd")
+            || lower.contains("ryzen")
+            || lower.contains("epyc")
+            || lower.contains("threadripper")
+        {
+            return Self::AmdRyzen;
+        }
+        Self::Generic
+    }
+
+    pub fn is_hybrid(self) -> bool {
+        self == Self::IntelHybrid
+    }
+
+    /// Returns the recommended x86_64 `-cpu` value for the given host CPU and accelerator.
+    pub fn recommended_x86_64_cpu(self, accel: AcceleratorKind) -> &'static str {
+        match accel {
+            AcceleratorKind::Whpx => match self {
+                Self::IntelHybrid | Self::IntelStandard => "Skylake-Client,-svm,-vmx",
+                Self::AmdRyzen => "Haswell,-svm,-vmx",
+                Self::Arm64 => "max",
+                Self::Generic => "Nehalem,-svm,-vmx",
+            },
+            AcceleratorKind::Kvm | AcceleratorKind::Hvf => "host",
+            AcceleratorKind::Tcg | AcceleratorKind::Auto => "max",
+        }
+    }
+
+    /// Whether WHPX `kernel-irqchip=off` is recommended automatically for this host CPU.
+    pub fn recommends_whpx_irqchip_off(self) -> bool {
+        matches!(self, Self::IntelHybrid | Self::AmdRyzen)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::IntelHybrid => "Intel Hybrid (P+E)",
+            Self::IntelStandard => "Intel x86_64",
+            Self::AmdRyzen => "AMD Ryzen / EPYC",
+            Self::Arm64 => "ARM64",
+            Self::Generic => "Generic x86_64",
+        }
+    }
+}
+
+/// Guest CPU model preset passed to QEMU `-cpu`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum CpuModelPreset {
+    /// Automatically choose the safest compatible CPU model for the host CPU & accelerator.
+    #[default]
+    Auto,
+    /// Intel Skylake-Client without nested VMX/SVM (recommended for WHPX & Windows 11).
+    SkylakeClient,
+    /// Intel Haswell without nested VMX/SVM (high compatibility on WHPX & AMD/Intel hosts).
+    Haswell,
+    /// Intel Nehalem without nested VMX/SVM (broad legacy compatibility).
+    Nehalem,
+    /// All features supported by the accelerator (`max`).
+    Max,
+    /// Direct host passthrough (`host`, best on KVM/HVF).
+    Host,
+    /// QEMU default generic x86_64 (`qemu64`).
+    Qemu64,
+}
+
+impl CpuModelPreset {
+    pub const ALL: [CpuModelPreset; 7] = [
+        CpuModelPreset::Auto,
+        CpuModelPreset::SkylakeClient,
+        CpuModelPreset::Haswell,
+        CpuModelPreset::Nehalem,
+        CpuModelPreset::Max,
+        CpuModelPreset::Host,
+        CpuModelPreset::Qemu64,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::SkylakeClient => "Skylake-Client",
+            Self::Haswell => "Haswell",
+            Self::Nehalem => "Nehalem",
+            Self::Max => "max",
+            Self::Host => "host",
+            Self::Qemu64 => "qemu64",
+        }
+    }
+
+    /// Resolves this preset to the base QEMU `-cpu` argument string for `x86_64`.
+    pub fn resolve_x86_64(
+        self,
+        accel: AcceleratorKind,
+        host_profile: HostCpuProfile,
+    ) -> &'static str {
+        match self {
+            Self::Auto => host_profile.recommended_x86_64_cpu(accel),
+            Self::SkylakeClient => "Skylake-Client,-svm,-vmx",
+            Self::Haswell => "Haswell,-svm,-vmx",
+            Self::Nehalem => "Nehalem,-svm,-vmx",
+            Self::Max => "max",
+            Self::Host => "host",
+            Self::Qemu64 => "qemu64",
+        }
+    }
+}
+
+/// Controls WHPX `kernel-irqchip` behavior on Windows hosts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum WhpxIrqchipMode {
+    /// Disable `kernel-irqchip` automatically on hybrid Intel / AMD hosts where WHPX APIC bugs occur.
+    #[default]
+    Auto,
+    /// Always pass `-accel whpx,kernel-irqchip=off`.
+    Off,
+    /// Use default QEMU WHPX irqchip without overriding it.
+    On,
+}
+
+impl WhpxIrqchipMode {
+    pub const ALL: [WhpxIrqchipMode; 3] = [
+        WhpxIrqchipMode::Auto,
+        WhpxIrqchipMode::Off,
+        WhpxIrqchipMode::On,
+    ];
+
+    pub fn should_disable_irqchip(self, host_profile: HostCpuProfile) -> bool {
+        match self {
+            Self::Auto => host_profile.recommends_whpx_irqchip_off(),
+            Self::Off => true,
+            Self::On => false,
+        }
+    }
+}
+
+/// Per-VM advanced QEMU execution tuning persisted in `vm.toml`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct QemuTuningConfig {
+    #[serde(default)]
+    pub cpu_model: CpuModelPreset,
+    #[serde(default)]
+    pub whpx_irqchip: WhpxIrqchipMode,
+    #[serde(default)]
+    pub hyperv_enlightenments: bool,
+    #[serde(default)]
+    pub extra_args: Vec<String>,
+}
+
+/// Splits a raw QEMU argument string into tokens while honoring single and double quotes.
+pub fn split_qemu_args(raw: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+
+    for ch in raw.chars() {
+        match quote {
+            Some(q) if ch == q => {
+                quote = None;
+            }
+            Some(_) => current.push(ch),
+            None if ch == '"' || ch == '\'' => {
+                quote = Some(ch);
+            }
+            None if ch.is_whitespace() => {
+                if !current.is_empty() {
+                    args.push(std::mem::take(&mut current));
+                }
+            }
+            None => current.push(ch),
+        }
+    }
+    if !current.is_empty() {
+        args.push(current);
+    }
+    args
+}
+
 /// Quick creation profile that pre-populates recommended VM hardware defaults.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum VmPreset {
@@ -353,6 +595,7 @@ pub struct VmPresetValues {
     pub firmware: FirmwareMode,
     pub nic_model: NicModel,
     pub guest_resolution: Resolution,
+    pub hyperv_enlightenments: bool,
 }
 
 impl VmPreset {
@@ -376,6 +619,7 @@ impl VmPreset {
                 firmware: FirmwareMode::Uefi,
                 nic_model: NicModel::VirtioNet,
                 guest_resolution: Resolution::new(1920, 1080),
+                hyperv_enlightenments: false,
             },
             VmPreset::LinuxServer => VmPresetValues {
                 cpu_cores: 2.min(max_cpus),
@@ -384,6 +628,7 @@ impl VmPreset {
                 firmware: FirmwareMode::Bios,
                 nic_model: NicModel::VirtioNet,
                 guest_resolution: Resolution::new(1280, 720),
+                hyperv_enlightenments: false,
             },
             VmPreset::Windows => VmPresetValues {
                 cpu_cores: 4.min(max_cpus),
@@ -392,6 +637,7 @@ impl VmPreset {
                 firmware: FirmwareMode::Uefi,
                 nic_model: NicModel::E1000,
                 guest_resolution: Resolution::new(1920, 1080),
+                hyperv_enlightenments: true,
             },
             VmPreset::LightLab => VmPresetValues {
                 cpu_cores: 2.min(max_cpus),
@@ -400,6 +646,7 @@ impl VmPreset {
                 firmware: FirmwareMode::Bios,
                 nic_model: NicModel::E1000,
                 guest_resolution: Resolution::new(1280, 720),
+                hyperv_enlightenments: false,
             },
         }
     }
@@ -602,6 +849,7 @@ impl CreateVmRequest {
             firmware: self.firmware,
             boot_order: self.boot_order,
             network: self.network.clone(),
+            qemu_tuning: QemuTuningConfig::default(),
         };
         spec.validate()?;
         Ok(spec)
@@ -630,6 +878,8 @@ pub struct VmSpec {
     pub boot_order: BootOrder,
     #[serde(default)]
     pub network: NetworkConfig,
+    #[serde(default)]
+    pub qemu_tuning: QemuTuningConfig,
 }
 
 impl VmSpec {
@@ -738,6 +988,8 @@ pub struct HostCapabilities {
     pub logical_cpus: u16,
     pub total_memory_mib: Option<u64>,
     pub available_accelerators: Vec<AcceleratorKind>,
+    pub cpu_model: Option<String>,
+    pub cpu_profile: HostCpuProfile,
 }
 
 impl HostCapabilities {

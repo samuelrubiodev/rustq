@@ -21,10 +21,11 @@ mod tests {
     use std::sync::Arc;
 
     use rustq_core::{
-        AcceleratorKind, AppDirectories, AppSettings, Architecture, BootOrder, DiskFormat,
-        FirmwareMode, HostCapabilities, NetworkConfig, NetworkMode, NicModel, PlatformProvider,
-        PortForwardRule, PortProtocol, QemuDetectionReport, QemuDetector, QemuSource, Resolution,
-        StorageMode, VmProcessManager, VmSpec,
+        AcceleratorKind, AppDirectories, AppSettings, Architecture, BootOrder, CpuModelPreset,
+        DiskFormat, FirmwareMode, HostCapabilities, HostCpuProfile, NetworkConfig, NetworkMode,
+        NicModel, PlatformProvider, PortForwardRule, PortProtocol, QemuDetectionReport,
+        QemuDetector, QemuSource, QemuTuningConfig, Resolution, StorageMode, VmProcessManager,
+        VmSpec, WhpxIrqchipMode,
     };
     use tempfile::tempdir;
 
@@ -48,6 +49,8 @@ mod tests {
                 logical_cpus: 8,
                 total_memory_mib: Some(16_384),
                 available_accelerators: vec![AcceleratorKind::Auto, AcceleratorKind::Tcg],
+                cpu_model: Some("Test CPU".into()),
+                cpu_profile: HostCpuProfile::Generic,
             }
         }
 
@@ -97,6 +100,7 @@ mod tests {
             firmware: FirmwareMode::Bios,
             boot_order: BootOrder::DiskThenIso,
             network: NetworkConfig::default(),
+            qemu_tuning: QemuTuningConfig::default(),
         }
     }
 
@@ -372,5 +376,34 @@ mod tests {
         let prober = ProcessBinaryProber;
         let version = prober.probe_version(Path::new("qemu-system-x86_64"));
         assert!(version.is_some(), "expected qemu-system-x86_64 on PATH");
+    }
+
+    #[test]
+    fn hybrid_intel_cpu_on_whpx_applies_safe_cpu_irqchip_hyperv_and_extra_args() {
+        let mut spec = sample_spec();
+        spec.qemu_tuning = QemuTuningConfig {
+            cpu_model: CpuModelPreset::Auto,
+            whpx_irqchip: WhpxIrqchipMode::Auto,
+            hyperv_enlightenments: true,
+            extra_args: vec!["-rtc".into(), "base=localtime".into(), "-no-reboot".into()],
+        };
+
+        let args = QemuCommandBuilder::build_run_args_for_host(
+            &spec,
+            AcceleratorKind::Whpx,
+            HostCpuProfile::IntelHybrid,
+            None,
+            None,
+        )
+        .expect("build hybrid whpx args");
+
+        assert!(args.contains(&"whpx,kernel-irqchip=off".to_string()));
+        assert!(args.contains(&"-cpu".to_string()));
+        assert!(args.contains(
+            &"Skylake-Client,-svm,-vmx,hv_relaxed,hv_vapic,hv_spinlocks=0x1fff".to_string()
+        ));
+        assert!(args.contains(&"-rtc".to_string()));
+        assert!(args.contains(&"base=localtime".to_string()));
+        assert!(args.contains(&"-no-reboot".to_string()));
     }
 }

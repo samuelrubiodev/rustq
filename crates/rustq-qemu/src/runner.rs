@@ -193,12 +193,25 @@ impl VmProcessManager for LocalVmProcessManager {
         let ovmf_ref = ovmf_resolved
             .as_ref()
             .map(|(code, vars)| (code.as_path(), vars.as_deref()));
-        let args = QemuCommandBuilder::build_run_args_full(
+        let caps = self.platform.capabilities();
+        let args = QemuCommandBuilder::build_run_args_for_host(
             spec,
             resolved_accelerator,
+            caps.cpu_profile,
             qmp_port,
             ovmf_ref,
         )?;
+
+        if let Some(cpu_name) = &caps.cpu_model {
+            Self::append_log(
+                &self.logs,
+                &spec.id,
+                format!(
+                    "[rustq] host CPU: {cpu_name} (profile: {})",
+                    caps.cpu_profile.label()
+                ),
+            );
+        }
 
         Self::append_log(
             &self.logs,
@@ -401,8 +414,14 @@ impl VmProcessManager for LocalVmProcessManager {
             .as_ref()
             .map(|(code, vars)| (code.as_path(), vars.as_deref()));
 
-        let args =
-            QemuCommandBuilder::build_run_args_full(spec, resolved_accelerator, None, ovmf_ref)?;
+        let host_profile = self.platform.capabilities().cpu_profile;
+        let args = QemuCommandBuilder::build_run_args_for_host(
+            spec,
+            resolved_accelerator,
+            host_profile,
+            None,
+            ovmf_ref,
+        )?;
         let formatted_args: Vec<String> = args
             .into_iter()
             .map(|arg| {

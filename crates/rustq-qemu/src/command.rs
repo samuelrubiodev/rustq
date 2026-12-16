@@ -1,7 +1,8 @@
 use std::path::Path;
 
 use rustq_core::{
-    AcceleratorKind, Architecture, BootOrder, CoreResult, FirmwareMode, NetworkMode, VmSpec,
+    AcceleratorKind, Architecture, BootOrder, CoreResult, FirmwareMode, HostCpuProfile,
+    NetworkMode, VmSpec,
 };
 
 /// Builds deterministic argument lists for `qemu-system-*` and `qemu-img` without executing them.
@@ -27,11 +28,29 @@ impl QemuCommandBuilder {
         Self::build_run_args_full(spec, resolved_accelerator, qmp_port, None)
     }
 
-    /// Builds complete QEMU launch arguments including optional QMP and resolved UEFI/OVMF
-    /// pflash firmware paths `(code_path, optional_nvram_vars_path)`.
+    /// Builds complete QEMU launch arguments using a generic host CPU profile.
     pub fn build_run_args_full(
         spec: &VmSpec,
         resolved_accelerator: AcceleratorKind,
+        qmp_port: Option<u16>,
+        ovmf: Option<(&Path, Option<&Path>)>,
+    ) -> CoreResult<Vec<String>> {
+        Self::build_run_args_for_host(
+            spec,
+            resolved_accelerator,
+            HostCpuProfile::Generic,
+            qmp_port,
+            ovmf,
+        )
+    }
+
+    /// Builds complete QEMU launch arguments tailored to the detected `host_cpu_profile`,
+    /// including `-cpu`, WHPX `kernel-irqchip`, Hyper-V enlightenments, UEFI/OVMF pflash,
+    /// custom user `extra_args`, and optional QMP endpoint.
+    pub fn build_run_args_for_host(
+        spec: &VmSpec,
+        resolved_accelerator: AcceleratorKind,
+        host_cpu_profile: HostCpuProfile,
         qmp_port: Option<u16>,
         ovmf: Option<(&Path, Option<&Path>)>,
     ) -> CoreResult<Vec<String>> {
@@ -49,8 +68,36 @@ impl QemuCommandBuilder {
 
         if let Some(accel_flag) = resolved_accelerator.qemu_flag() {
             args.push("-accel".to_string());
-            args.push(accel_flag.to_string());
+            if resolved_accelerator == AcceleratorKind::Whpx
+                && spec
+                    .qemu_tuning
+                    .whpx_irqchip
+                    .should_disable_irqchip(host_cpu_profile)
+            {
+                args.push(format!("{accel_flag},kernel-irqchip=off"));
+            } else {
+                args.push(accel_flag.to_string());
+            }
         }
+
+        // Emit an explicit, host-compatible `-cpu` model so hybrid Intel CPUs (12th–14th Gen /
+        // Core Ultra) and AMD Ryzen under WHPX avoid `svm` warnings and VP exit code 4 faults.
+        let mut cpu_arg = match spec.architecture {
+            Architecture::X86_64 => spec
+                .qemu_tuning
+                .cpu_model
+                .resolve_x86_64(resolved_accelerator, host_cpu_profile)
+                .to_string(),
+            Architecture::Aarch64 => match resolved_accelerator {
+                AcceleratorKind::Kvm | AcceleratorKind::Hvf => "host".to_string(),
+                _ => "cortex-a72".to_string(),
+            },
+        };
+        if spec.architecture == Architecture::X86_64 && spec.qemu_tuning.hyperv_enlightenments {
+            cpu_arg.push_str(",hv_relaxed,hv_vapic,hv_spinlocks=0x1fff");
+        }
+        args.push("-cpu".to_string());
+        args.push(cpu_arg);
 
         if spec.firmware == FirmwareMode::Uefi
             && let Some((code_path, vars_path)) = ovmf
@@ -146,6 +193,13 @@ impl QemuCommandBuilder {
                 args.push(netdev);
                 args.push("-device".to_string());
                 args.push(format!("{},netdev=net0", spec.network.model.qemu_device()));
+            }
+        }
+
+        for extra_arg in &spec.qemu_tuning.extra_args {
+            let trimmed = extra_arg.trim();
+            if !trimmed.is_empty() {
+                args.push(trimmed.to_string());
             }
         }
 

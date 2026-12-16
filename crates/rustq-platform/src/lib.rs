@@ -5,7 +5,9 @@ pub mod storage;
 
 use std::path::PathBuf;
 
-use rustq_core::{AppDirectories, CoreError, CoreResult, HostCapabilities, PlatformProvider};
+use rustq_core::{
+    AppDirectories, CoreError, CoreResult, HostCapabilities, HostCpuProfile, PlatformProvider,
+};
 
 pub use catalog::TomlMachineCatalog;
 pub use paths::{PORTABLE_FLAG_FILE, ensure_directories, resolve_directories};
@@ -50,12 +52,16 @@ impl PlatformProvider for HostPlatform {
             .map(|n| n.get().min(u16::MAX as usize) as u16)
             .unwrap_or(4);
 
+        let cpu_model = os::host_cpu_model();
+        let cpu_profile = HostCpuProfile::classify(cpu_model.as_deref(), std::env::consts::ARCH);
         HostCapabilities {
             os_name: os::os_display_name(),
             arch: std::env::consts::ARCH.to_string(),
             logical_cpus,
             total_memory_mib: os::total_memory_mib(),
             available_accelerators: os::available_accelerators(),
+            cpu_model,
+            cpu_profile,
         }
     }
 
@@ -80,8 +86,8 @@ mod tests {
 
     use rustq_core::{
         AcceleratorKind, AppLanguage, Architecture, BootOrder, DiskFormat, FirmwareMode,
-        MachineCatalog, NetworkConfig, Resolution, SettingsRepository, StorageMode, ThemeMode,
-        VmSpec,
+        MachineCatalog, NetworkConfig, QemuTuningConfig, Resolution, SettingsRepository,
+        StorageMode, ThemeMode, VmSpec,
     };
     use tempfile::tempdir;
 
@@ -159,6 +165,7 @@ mod tests {
             firmware: FirmwareMode::Uefi,
             boot_order: BootOrder::DiskThenIso,
             network: NetworkConfig::default(),
+            qemu_tuning: QemuTuningConfig::default(),
         };
 
         catalog

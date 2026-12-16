@@ -54,6 +54,7 @@ impl PlatformProvider for HostPlatform {
             os_name: os::os_display_name(),
             arch: std::env::consts::ARCH.to_string(),
             logical_cpus,
+            total_memory_mib: os::total_memory_mib(),
             available_accelerators: os::available_accelerators(),
         }
     }

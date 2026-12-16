@@ -386,7 +386,65 @@ pub struct HostCapabilities {
     pub os_name: String,
     pub arch: String,
     pub logical_cpus: u16,
+    pub total_memory_mib: Option<u64>,
     pub available_accelerators: Vec<AcceleratorKind>,
+}
+
+impl HostCapabilities {
+    /// Returns detected host RAM rounded to the nearest whole GiB (minimum 1 GiB).
+    pub fn total_memory_gib(&self) -> Option<u32> {
+        self.total_memory_mib
+            .map(|mib| ((mib + 512) / 1024).max(1).min(u32::MAX as u64) as u32)
+    }
+
+    /// Returns quick vCPU preset stops tailored to this host's logical CPU count.
+    pub fn cpu_presets(&self) -> Vec<u32> {
+        let max_cpu = u32::from(self.logical_cpus).clamp(1, 128);
+        if max_cpu <= 4 {
+            return (1..=max_cpu).collect();
+        }
+        let candidates: &[u32] = if max_cpu <= 16 {
+            &[1, 2, 4, 6, 8, 12, 16]
+        } else if max_cpu <= 32 {
+            &[1, 2, 4, 8, 12, 16, 24, 32]
+        } else {
+            &[1, 2, 4, 8, 16, 32, 64, 96, 128]
+        };
+        let mut stops: Vec<u32> = candidates
+            .iter()
+            .copied()
+            .filter(|&c| c <= max_cpu)
+            .collect();
+        if stops.last().copied() != Some(max_cpu) {
+            stops.push(max_cpu);
+        }
+        stops
+    }
+
+    /// Returns quick RAM preset stops (in GiB) tailored to this host's installed memory.
+    pub fn ram_presets_gib(&self) -> Vec<u32> {
+        let max_gib = self.total_memory_gib().unwrap_or(32).clamp(2, 256);
+        let candidates: &[u32] = if max_gib <= 8 {
+            &[1, 2, 4, 6, 8]
+        } else if max_gib <= 16 {
+            &[1, 2, 4, 8, 12, 16]
+        } else if max_gib <= 32 {
+            &[1, 2, 4, 8, 16, 24, 32]
+        } else if max_gib <= 64 {
+            &[2, 4, 8, 16, 32, 48, 64]
+        } else {
+            &[4, 8, 16, 32, 64, 128, 256]
+        };
+        let mut stops: Vec<u32> = candidates
+            .iter()
+            .copied()
+            .filter(|&g| g <= max_gib)
+            .collect();
+        if stops.last().copied() != Some(max_gib) {
+            stops.push(max_gib);
+        }
+        stops
+    }
 }
 
 /// Transparent plan describing a QEMU runtime download before execution.

@@ -14,6 +14,9 @@ impl EmbeddedAssets {
             "icons/plus-circle.svg" => {
                 Some(include_bytes!("../../../resources/icons/plus-circle.svg"))
             }
+            "icons/plus-square.svg" => {
+                Some(include_bytes!("../../../resources/icons/plus-square.svg"))
+            }
             "icons/download.svg" => Some(include_bytes!("../../../resources/icons/download.svg")),
             "icons/settings.svg" => Some(include_bytes!("../../../resources/icons/settings.svg")),
             "icons/cpu.svg" => Some(include_bytes!("../../../resources/icons/cpu.svg")),
@@ -42,6 +45,8 @@ impl EmbeddedAssets {
             "icons/play.svg" => Some(include_bytes!("../../../resources/icons/play.svg")),
             "icons/trash.svg" => Some(include_bytes!("../../../resources/icons/trash.svg")),
             "icons/disc.svg" => Some(include_bytes!("../../../resources/icons/disc.svg")),
+            "icons/search.svg" => Some(include_bytes!("../../../resources/icons/search.svg")),
+            "icons/terminal.svg" => Some(include_bytes!("../../../resources/icons/terminal.svg")),
             _ => None,
         }
     }
@@ -58,6 +63,7 @@ impl AssetSource for EmbeddedAssets {
                 "icons/logo.svg".into(),
                 "icons/dashboard.svg".into(),
                 "icons/plus-circle.svg".into(),
+                "icons/plus-square.svg".into(),
                 "icons/download.svg".into(),
                 "icons/settings.svg".into(),
                 "icons/cpu.svg".into(),
@@ -76,6 +82,8 @@ impl AssetSource for EmbeddedAssets {
                 "icons/play.svg".into(),
                 "icons/trash.svg".into(),
                 "icons/disc.svg".into(),
+                "icons/search.svg".into(),
+                "icons/terminal.svg".into(),
             ])
         } else {
             Ok(Vec::new())

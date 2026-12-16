@@ -41,6 +41,7 @@ mod tests {
                 os_name: "TestOS".into(),
                 arch: "x86_64".into(),
                 logical_cpus: 8,
+                total_memory_mib: Some(16_384),
                 available_accelerators: vec![AcceleratorKind::Auto, AcceleratorKind::Tcg],
             }
         }

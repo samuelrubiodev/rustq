@@ -1,14 +1,92 @@
-use gpui::{Context, IntoElement, div, prelude::*, px};
-use rustq_core::{
-    AcceleratorKind, Architecture, DiskFormat, GUEST_RESOLUTION_PRESETS, slugify_vm_id,
-};
+use gpui::{Context, IntoElement, SharedString, div, prelude::*, px};
+use rustq_core::{AcceleratorKind, Architecture, DiskFormat, Resolution};
 
-use crate::app::RustQApp;
+use crate::app::{RustQApp, slugify_preview};
 use crate::components::{
-    ButtonVariant, Tone, badge, banner, button, card, key_value_row, page_header, segmented_option,
+    Tone, banner, command_preview_row, icon, inspector_row, numeric_stepper, on_app,
+    segmented_option, step_slider,
 };
 use crate::theme::{ThemePalette, Tokens};
-use crate::views::NavRoute;
+
+const DISK_SIZES_GIB: &[u32] = &[20, 40, 64, 128, 256];
+
+fn arch_label(arch: Architecture) -> &'static str {
+    match arch {
+        Architecture::X86_64 => "x86_64",
+        Architecture::Aarch64 => "aarch64",
+    }
+}
+
+fn section_step_header(
+    number: &'static str,
+    title: SharedString,
+    theme: &ThemePalette,
+) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .child(
+            div()
+                .text_xs()
+                .font_weight(gpui::FontWeight::BOLD)
+                .text_color(theme.accent)
+                .child(number),
+        )
+        .child(
+            div()
+                .text_xs()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(theme.text_primary)
+                .child(title),
+        )
+}
+
+fn build_draft_command_preview(app: &RustQApp, slug: &str) -> String {
+    let draft = &app.vm_draft;
+    let resolved_accel = draft
+        .accelerator
+        .resolve(&app.capabilities.available_accelerators);
+    let binary = app
+        .detected_qemu()
+        .map(|i| i.system_x86_64.display().to_string())
+        .unwrap_or_else(|| "qemu-system-x86_64".to_string());
+    let disk_path = format!("data/machines/{slug}/disk.{}", draft.disk_format.as_str());
+    let mut parts = vec![
+        binary,
+        "-machine".into(),
+        if draft.architecture == Architecture::Aarch64 {
+            "virt".into()
+        } else {
+            "q35".into()
+        },
+        "-accel".into(),
+        resolved_accel.qemu_flag().unwrap_or("tcg").into(),
+        "-smp".into(),
+        draft.cpu_cores.to_string(),
+        "-m".into(),
+        draft.memory_mib.to_string(),
+        "-drive".into(),
+        format!(
+            "file={disk_path},format={},if=virtio",
+            draft.disk_format.as_str()
+        ),
+        "-device".into(),
+        format!(
+            "virtio-vga,xres={},yres={}",
+            draft.guest_resolution.width, draft.guest_resolution.height
+        ),
+        "-nic".into(),
+        "user,model=e1000".into(),
+    ];
+    if let Some(iso) = &draft.iso_path {
+        parts.push("-cdrom".into());
+        parts.push(iso.display().to_string());
+        parts.push("-boot".into());
+        parts.push("d".into());
+    }
+    parts.join(" ")
+}
 
 pub fn render_create_vm(
     app: &RustQApp,
@@ -16,551 +94,917 @@ pub fn render_create_vm(
     cx: &mut Context<RustQApp>,
 ) -> impl IntoElement {
     let t = &app.translator;
-    let entity = cx.entity().clone();
     let draft = &app.vm_draft;
-    let qemu_detected = app.detected_qemu().is_some();
-
-    let raw_name = app.vm_name_input.read(cx).value().trim().to_string();
-    let preview_name = if raw_name.is_empty() {
-        "debian-lab".to_string()
+    let vm_name_raw = app.vm_name_input.read(cx).value().trim().to_string();
+    let display_name = if vm_name_raw.is_empty() {
+        t.t("create_vm.default_name_preview").to_string()
     } else {
-        raw_name
+        vm_name_raw.clone()
     };
-    let preview_id = slugify_vm_id(&preview_name);
-    let resolved_accel = draft
-        .accelerator
-        .resolve(&app.capabilities.available_accelerators);
+    let slug = slugify_preview(&display_name);
+    let ram_gib = (draft.memory_mib / 1024).max(1);
+    let host_cpus = app.capabilities.logical_cpus;
+    let host_ram_gib = app.capabilities.total_memory_gib();
+    let cpu_stops = app.capabilities.cpu_presets();
+    let ram_stops = app.capabilities.ram_presets_gib();
 
-    let mut preview_req = app.build_create_vm_request(cx);
-    if preview_req.name.trim().is_empty() {
-        preview_req.name = preview_name;
-    }
-    let command_preview = preview_req
-        .into_spec()
-        .ok()
-        .and_then(|spec| {
-            app.services
-                .vm_runner
-                .command_preview(app.detected_qemu(), &spec, resolved_accel)
-                .ok()
-        })
-        .unwrap_or_else(|| "—".to_string());
-
-    let accel_label = match draft.accelerator {
-        AcceleratorKind::Auto => t.t("settings.accel_auto"),
-        AcceleratorKind::Whpx => t.t("settings.accel_whpx"),
-        AcceleratorKind::Kvm => t.t("settings.accel_kvm"),
-        AcceleratorKind::Hvf => t.t("settings.accel_hvf"),
-        AcceleratorKind::Tcg => t.t("settings.accel_tcg"),
+    let accel_text = match draft.accelerator {
+        AcceleratorKind::Auto => {
+            let resolved = draft
+                .accelerator
+                .resolve(&app.capabilities.available_accelerators);
+            format!(
+                "{} ({})",
+                resolved.qemu_flag().unwrap_or("tcg").to_uppercase(),
+                t.t("create_vm.auto_suffix")
+            )
+        }
+        other => other.qemu_flag().unwrap_or("tcg").to_uppercase(),
     };
 
-    let e_create = entity.clone();
-    let e_iso = entity.clone();
-    let e_iso_clear = entity.clone();
-    let e_settings = entity.clone();
+    let iso_filename = draft
+        .iso_path
+        .as_ref()
+        .and_then(|p| p.file_name())
+        .and_then(|n| n.to_str())
+        .map(str::to_string);
+
+    let cmd_preview = build_draft_command_preview(app, &slug);
+    let cmd_for_copy = cmd_preview.clone();
+    let copied_notice = t.t("dashboard.cmd_copied_notice").to_string();
+
+    let accent = theme.accent;
+    let accent_hover = theme.accent_hover;
+    let text_on_accent = theme.text_on_accent;
+    let hover_bg = theme.surface_hover;
+    let hover_fg = theme.text_primary;
 
     div()
-        .flex()
-        .flex_col()
-        .gap(px(22.0))
-        .p(px(28.0))
-        .max_w(px(1120.0))
+        .w_full()
+        .px(px(40.0))
+        .py(px(30.0))
         .child(
             div()
+                .max_w(px(1080.0))
+                .w_full()
+                .mx_auto()
                 .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(16.0))
-                .child(page_header(
-                    t.t("create_vm.title").to_string(),
-                    t.t("create_vm.subtitle").to_string(),
-                    theme,
-                ))
-                .child(badge(
-                    t.t("create_vm.phase_badge").to_string(),
-                    if qemu_detected {
-                        Tone::Success
-                    } else {
-                        Tone::Warning
-                    },
-                    theme,
-                )),
-        )
-        .when(!qemu_detected, |this| {
-            this.child(banner(
-                t.t("create_vm.no_qemu_warning").to_string(),
-                Tone::Warning,
-                "icons/alert-triangle.svg",
-                theme,
-            ))
-        })
-        .when_some(app.create_vm_notice.as_ref(), |this, notice| {
-            let icon_path = match notice.tone {
-                Tone::Success => "icons/check-circle.svg",
-                Tone::Danger | Tone::Warning => "icons/alert-triangle.svg",
-                _ => "icons/shield-check.svg",
-            };
-            this.child(banner(
-                notice.message.clone(),
-                notice.tone,
-                icon_path,
-                theme,
-            ))
-        })
-        .child(
-            div()
-                .flex()
-                .items_start()
-                .gap(px(20.0))
+                .flex_col()
+                .gap(px(24.0))
                 .child(
-                    // Left column: interactive creation form
+                    // Header: "Nueva máquina" + concise subtitle matching 2.jpg
                     div()
-                        .flex_1()
-                        .min_w_0()
                         .flex()
                         .flex_col()
-                        .gap(px(16.0))
+                        .gap(px(5.0))
                         .child(
-                            // Section 1: Identity & ISO
-                            card(theme)
-                                .p(px(22.0))
+                            div()
+                                .text_2xl()
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(theme.text_primary)
+                                .child(t.t("create_vm.title").to_string()),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.text_muted)
+                                .child(t.t("create_vm.subtitle").to_string()),
+                        ),
+                )
+                .when_some(app.create_vm_notice.clone(), |el, notice| {
+                    el.child(banner(
+                        notice.message,
+                        notice.tone,
+                        "icons/alert-triangle.svg",
+                        theme,
+                    ))
+                })
+                .when(app.detected_qemu().is_none(), |el| {
+                    el.child(banner(
+                        t.t("create_vm.no_qemu_warning").to_string(),
+                        Tone::Warning,
+                        "icons/alert-triangle.svg",
+                        theme,
+                    ))
+                })
+                .child(
+                    // Two-column main body matching 2.jpg
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap(px(36.0))
+                        .child(
+                            // Left Column: 3 numbered steps
+                            div()
+                                .flex_1()
+                                .min_w_0()
                                 .flex()
                                 .flex_col()
-                                .gap(px(16.0))
-                                .child(section_heading(t.t("create_vm.section_identity"), theme))
+                                .gap(px(26.0))
                                 .child(
+                                    // Step 1: Sistema
                                     div()
                                         .flex()
                                         .flex_col()
-                                        .gap(px(6.0))
-                                        .child(field_label(t.t("create_vm.name_label"), theme))
-                                        .child(app.vm_name_input.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .gap(px(6.0))
-                                        .child(field_label(t.t("create_vm.arch_label"), theme))
-                                        .child(div().flex().gap(px(6.0)).children(
-                                            Architecture::ALL.into_iter().map(|arch| {
-                                                let ent = entity.clone();
-                                                segmented_option(
-                                                    format!("vm-arch-{}", arch.label()),
-                                                    arch.label().to_string(),
-                                                    draft.architecture == arch,
-                                                    theme,
-                                                    move |_, cx| {
-                                                        ent.update(cx, |this, cx| {
-                                                            this.update_vm_draft(
-                                                                |d| d.architecture = arch,
-                                                                cx,
-                                                            );
-                                                        });
-                                                    },
-                                                )
-                                            }),
-                                        )),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .gap(px(6.0))
-                                        .child(field_label(t.t("create_vm.iso_label"), theme))
+                                        .gap(px(12.0))
+                                        .child(section_step_header(
+                                            "1",
+                                            t.t("create_vm.step_system").to_string().into(),
+                                            theme,
+                                        ))
+                                        .child(app.vm_name_input.clone())
                                         .child(
                                             div()
                                                 .flex()
                                                 .items_center()
-                                                .justify_between()
-                                                .gap(px(10.0))
-                                                .p(px(10.0))
-                                                .rounded(Tokens::RADIUS_SM)
-                                                .bg(theme.control_bg)
-                                                .border_1()
-                                                .border_color(theme.border)
+                                                .gap(px(12.0))
                                                 .child(
+                                                    // Architecture segmented toggle
+                                                    div()
+                                                        .p(px(3.0))
+                                                        .rounded(Tokens::RADIUS_MD)
+                                                        .bg(theme.control_bg)
+                                                        .border_1()
+                                                        .border_color(theme.border)
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap(px(3.0))
+                                                        .flex_shrink_0()
+                                                        .child(segmented_option(
+                                                            "create-arch-x86_64",
+                                                            "x86_64",
+                                                            draft.architecture
+                                                                == Architecture::X86_64,
+                                                            theme,
+                                                            on_app(cx, |this, cx| {
+                                                                this.update_vm_draft(
+                                                                    |d| {
+                                                                        d.architecture =
+                                                                            Architecture::X86_64
+                                                                    },
+                                                                    cx,
+                                                                );
+                                                            }),
+                                                        ))
+                                                        .child(segmented_option(
+                                                            "create-arch-aarch64",
+                                                            "aarch64",
+                                                            draft.architecture
+                                                                == Architecture::Aarch64,
+                                                            theme,
+                                                            on_app(cx, |this, cx| {
+                                                                this.update_vm_draft(
+                                                                    |d| {
+                                                                        d.architecture =
+                                                                            Architecture::Aarch64
+                                                                    },
+                                                                    cx,
+                                                                );
+                                                            }),
+                                                        )),
+                                                )
+                                                .child(
+                                                    // ISO bar matching 2.jpg
                                                     div()
                                                         .flex_1()
                                                         .min_w_0()
-                                                        .text_xs()
-                                                        .text_color(if draft.iso_path.is_some() {
-                                                            theme.text_primary
-                                                        } else {
-                                                            theme.text_muted
-                                                        })
+                                                        .h(px(38.0))
+                                                        .px(px(12.0))
+                                                        .rounded(Tokens::RADIUS_MD)
+                                                        .bg(theme.control_bg)
+                                                        .border_1()
+                                                        .border_color(theme.border)
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_between()
+                                                        .gap(px(10.0))
                                                         .child(
-                                                            draft
-                                                                .iso_path
-                                                                .as_ref()
-                                                                .map(|p| p.display().to_string())
-                                                                .unwrap_or_else(|| {
-                                                                    t.t("create_vm.iso_none")
-                                                                        .to_string()
-                                                                }),
+                                                            div()
+                                                                .flex()
+                                                                .items_center()
+                                                                .gap(px(8.0))
+                                                                .min_w_0()
+                                                                .overflow_hidden()
+                                                                .child(icon(
+                                                                    "icons/disc.svg",
+                                                                    px(14.0),
+                                                                    theme.text_muted,
+                                                                ))
+                                                                .child(
+                                                                    div()
+                                                                        .text_xs()
+                                                                        .text_color(
+                                                                            if iso_filename
+                                                                                .is_some()
+                                                                            {
+                                                                                theme.text_primary
+                                                                            } else {
+                                                                                theme.text_muted
+                                                                            },
+                                                                        )
+                                                                        .min_w_0()
+                                                                        .overflow_hidden()
+                                                                        .child(
+                                                                            iso_filename
+                                                                                .clone()
+                                                                                .unwrap_or_else(
+                                                                                    || {
+                                                                                        t.t("create_vm.iso_none")
+                                                                                            .to_string()
+                                                                                    },
+                                                                                ),
+                                                                        ),
+                                                                ),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .flex()
+                                                                .items_center()
+                                                                .gap(px(8.0))
+                                                                .flex_shrink_0()
+                                                                .when(
+                                                                    iso_filename.is_some(),
+                                                                    |el| {
+                                                                        el.child(
+                                                                            div()
+                                                                                .id("create-iso-clear")
+                                                                                .text_xs()
+                                                                                .text_color(
+                                                                                    theme
+                                                                                        .text_muted,
+                                                                                )
+                                                                                .cursor_pointer()
+                                                                                .hover(move |s| {
+                                                                                    s.text_color(
+                                                                                        hover_fg,
+                                                                                    )
+                                                                                })
+                                                                                .child("×")
+                                                                                .on_click(
+                                                                                    cx.listener(|this, _, _, cx| {
+                                                                                            this.update_vm_draft(
+                                                                                                |d| d.iso_path = None,
+                                                                                                cx,
+                                                                                            );
+                                                                                        },
+                                                                                    ),
+                                                                                ),
+                                                                        )
+                                                                    },
+                                                                )
+                                                                .child(
+                                                                    div()
+                                                                        .id("create-iso-pick")
+                                                                        .text_xs()
+                                                                        .text_color(
+                                                                            theme.text_secondary,
+                                                                        )
+                                                                        .underline()
+                                                                        .cursor_pointer()
+                                                                        .hover(move |s| {
+                                                                            s.text_color(hover_fg)
+                                                                        })
+                                                                        .child(
+                                                                            if iso_filename
+                                                                                .is_some()
+                                                                            {
+                                                                                t.t("create_vm.iso_change")
+                                                                                    .to_string()
+                                                                            } else {
+                                                                                t.t("create_vm.iso_select")
+                                                                                    .to_string()
+                                                                            },
+                                                                        )
+                                                                        .on_click(cx.listener(
+                                                                            |this, _, _, cx| {
+                                                                                this.pick_iso_file(
+                                                                                    cx,
+                                                                                );
+                                                                            },
+                                                                        )),
+                                                                ),
                                                         ),
-                                                )
+                                                ),
+                                        ),
+                                )
+                                .child(
+                                    // Step 2: Recursos (interactive orange sliders)
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(18.0))
+                                        .child(section_step_header(
+                                            "2",
+                                            t.t("create_vm.step_resources").to_string().into(),
+                                            theme,
+                                        ))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_col()
+                                                .gap(px(10.0))
                                                 .child(
                                                     div()
                                                         .flex()
                                                         .items_center()
-                                                        .gap(px(6.0))
-                                                        .child(button(
-                                                            "vm-pick-iso",
-                                                            t.t("create_vm.iso_choose").to_string(),
-                                                            Some("icons/disc.svg"),
-                                                            ButtonVariant::Secondary,
-                                                            theme,
-                                                            move |_, cx| {
-                                                                e_iso.update(cx, |this, cx| {
-                                                                    this.pick_iso_file(cx)
-                                                                });
-                                                            },
-                                                        ))
-                                                        .when(draft.iso_path.is_some(), |el| {
-                                                            el.child(button(
-                                                                "vm-clear-iso",
-                                                                t.t("create_vm.iso_clear")
-                                                                    .to_string(),
-                                                                None,
-                                                                ButtonVariant::Ghost,
-                                                                theme,
-                                                                move |_, cx| {
-                                                                    e_iso_clear.update(
-                                                                        cx,
-                                                                        |this, cx| {
-                                                                            this.update_vm_draft(
-                                                                                |d| {
-                                                                                    d.iso_path =
-                                                                                        None
-                                                                                },
-                                                                                cx,
-                                                                            );
-                                                                        },
-                                                                    );
-                                                                },
-                                                            ))
-                                                        }),
-                                                ),
-                                        ),
-                                ),
-                        )
-                        .child(
-                            // Section 2: Hardware & Acceleration
-                            card(theme)
-                                .p(px(22.0))
-                                .flex()
-                                .flex_col()
-                                .gap(px(14.0))
-                                .child(section_heading(t.t("create_vm.section_hardware"), theme))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .gap(px(6.0))
-                                        .child(field_label(t.t("create_vm.field_cpu"), theme))
-                                        .child(div().flex().gap(px(6.0)).children(
-                                            [2u16, 4, 6, 8, 12, 16].into_iter().map(|cores| {
-                                                let ent = entity.clone();
-                                                segmented_option(
-                                                    format!("vm-cpu-{cores}"),
-                                                    format!("{cores} vCPU"),
-                                                    draft.cpu_cores == cores,
-                                                    theme,
-                                                    move |_, cx| {
-                                                        ent.update(cx, |this, cx| {
-                                                            this.update_vm_draft(
-                                                                |d| d.cpu_cores = cores,
-                                                                cx,
-                                                            );
-                                                        });
-                                                    },
+                                                        .justify_between()
+                                                        .child(
+                                                            div()
+                                                                .text_xs()
+                                                                .text_color(theme.text_secondary)
+                                                                .child(
+                                                                    t.t("create_vm.cpu_label")
+                                                                        .to_string(),
+                                                                ),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .flex()
+                                                                .items_center()
+                                                                .gap(px(8.0))
+                                                                .text_xs()
+                                                                .child(numeric_stepper(
+                                                                    "create-cpu-step",
+                                                                    app.create_cpu_input.clone(),
+                                                                    px(92.0),
+                                                                    theme,
+                                                                    on_app(cx, |this, cx| {
+                                                                        let next = this
+                                                                            .vm_draft
+                                                                            .cpu_cores
+                                                                            .saturating_sub(1);
+                                                                        this.set_vm_draft_cpu(
+                                                                            next, cx,
+                                                                        );
+                                                                    }),
+                                                                    on_app(cx, |this, cx| {
+                                                                        let next = this
+                                                                            .vm_draft
+                                                                            .cpu_cores
+                                                                            .saturating_add(1);
+                                                                        this.set_vm_draft_cpu(
+                                                                            next, cx,
+                                                                        );
+                                                                    }),
+                                                                ))
+                                                                .child(
+                                                                    div()
+                                                                        .text_color(
+                                                                            theme.text_muted,
+                                                                        )
+                                                                        .child(format!(
+                                                                            "{} {host_cpus} {}",
+                                                                            t.t("create_vm.of_host"),
+                                                                            t.t("create_vm.on_host")
+                                                                        )),
+                                                                ),
+                                                        ),
                                                 )
-                                            }),
-                                        )),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .gap(px(6.0))
-                                        .child(field_label(t.t("create_vm.field_memory"), theme))
-                                        .child(div().flex().gap(px(6.0)).children(
-                                            [2048u32, 4096, 8192, 16384, 32768].into_iter().map(
-                                                |mib| {
-                                                    let ent = entity.clone();
-                                                    segmented_option(
-                                                        format!("vm-ram-{mib}"),
-                                                        format!("{} GiB", mib / 1024),
-                                                        draft.memory_mib == mib,
-                                                        theme,
-                                                        move |_, cx| {
-                                                            ent.update(cx, |this, cx| {
-                                                                this.update_vm_draft(
-                                                                    |d| d.memory_mib = mib,
-                                                                    cx,
+                                                .child(step_slider(
+                                                    "create-cpu",
+                                                    &cpu_stops,
+                                                    u32::from(draft.cpu_cores),
+                                                    theme,
+                                                    {
+                                                        let entity = cx.entity().clone();
+                                                        move |val, _, cx| {
+                                                            entity.update(cx, |this, cx| {
+                                                                this.set_vm_draft_cpu(
+                                                                    val as u16, cx,
                                                                 );
                                                             });
-                                                        },
-                                                    )
-                                                },
-                                            ),
-                                        )),
+                                                        }
+                                                    },
+                                                )),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_col()
+                                                .gap(px(10.0))
+                                                .child(
+                                                    div()
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_between()
+                                                        .child(
+                                                            div()
+                                                                .text_xs()
+                                                                .text_color(theme.text_secondary)
+                                                                .child(
+                                                                    t.t("create_vm.ram_label")
+                                                                        .to_string(),
+                                                                ),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .flex()
+                                                                .items_center()
+                                                                .gap(px(8.0))
+                                                                .text_xs()
+                                                                .child(numeric_stepper(
+                                                                    "create-ram-step",
+                                                                    app.create_ram_input.clone(),
+                                                                    px(92.0),
+                                                                    theme,
+                                                                    on_app(cx, |this, cx| {
+                                                                        let cur = (this
+                                                                            .vm_draft
+                                                                            .memory_mib
+                                                                            / 1024)
+                                                                            .max(1);
+                                                                        this.set_vm_draft_ram_gib(
+                                                                            cur.saturating_sub(1),
+                                                                            cx,
+                                                                        );
+                                                                    }),
+                                                                    on_app(cx, |this, cx| {
+                                                                        let cur = (this
+                                                                            .vm_draft
+                                                                            .memory_mib
+                                                                            / 1024)
+                                                                            .max(1);
+                                                                        this.set_vm_draft_ram_gib(
+                                                                            cur.saturating_add(1),
+                                                                            cx,
+                                                                        );
+                                                                    }),
+                                                                ))
+                                                                .when_some(
+                                                                    host_ram_gib,
+                                                                    |row, total_gib| {
+                                                                        row.child(
+                                                                            div()
+                                                                                .text_color(
+                                                                                    theme
+                                                                                        .text_muted,
+                                                                                )
+                                                                                .child(format!(
+                                                                                    "{} {total_gib} GiB {}",
+                                                                                    t.t("create_vm.of_host"),
+                                                                                    t.t("create_vm.on_host")
+                                                                                )),
+                                                                        )
+                                                                    },
+                                                                ),
+                                                        ),
+                                                )
+                                                .child(step_slider(
+                                                    "create-ram",
+                                                    &ram_stops,
+                                                    ram_gib,
+                                                    theme,
+                                                    {
+                                                        let entity = cx.entity().clone();
+                                                        move |val, _, cx| {
+                                                            entity.update(cx, |this, cx| {
+                                                                this.set_vm_draft_ram_gib(val, cx);
+                                                            });
+                                                        }
+                                                    },
+                                                )),
+                                        ),
                                 )
                                 .child(
+                                    // Step 3: Disco
                                     div()
                                         .flex()
                                         .flex_col()
-                                        .gap(px(6.0))
-                                        .child(field_label(
-                                            t.t("create_vm.field_accelerator"),
+                                        .gap(px(12.0))
+                                        .child(section_step_header(
+                                            "3",
+                                            t.t("create_vm.step_disk").to_string().into(),
                                             theme,
                                         ))
-                                        .child(div().flex().gap(px(6.0)).children(
-                                            AcceleratorKind::ALL.into_iter().map(|accel| {
-                                                let ent = entity.clone();
-                                                let label = match accel {
-                                                    AcceleratorKind::Auto => {
-                                                        t.t("settings.accel_auto")
-                                                    }
-                                                    AcceleratorKind::Whpx => {
-                                                        t.t("settings.accel_whpx")
-                                                    }
-                                                    AcceleratorKind::Kvm => {
-                                                        t.t("settings.accel_kvm")
-                                                    }
-                                                    AcceleratorKind::Hvf => {
-                                                        t.t("settings.accel_hvf")
-                                                    }
-                                                    AcceleratorKind::Tcg => {
-                                                        t.t("settings.accel_tcg")
-                                                    }
-                                                };
-                                                segmented_option(
-                                                    format!("vm-accel-{accel:?}"),
-                                                    label.to_string(),
-                                                    draft.accelerator == accel,
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(12.0))
+                                                .child(numeric_stepper(
+                                                    "create-disk-step",
+                                                    app.create_disk_input.clone(),
+                                                    px(102.0),
                                                     theme,
-                                                    move |_, cx| {
-                                                        ent.update(cx, |this, cx| {
-                                                            this.update_vm_draft(
-                                                                |d| d.accelerator = accel,
-                                                                cx,
-                                                            );
-                                                        });
-                                                    },
+                                                    on_app(cx, |this, cx| {
+                                                        let next = this
+                                                            .vm_draft
+                                                            .disk_size_gib
+                                                            .saturating_sub(1);
+                                                        this.set_vm_draft_disk_gib(next, cx);
+                                                    }),
+                                                    on_app(cx, |this, cx| {
+                                                        let next = this
+                                                            .vm_draft
+                                                            .disk_size_gib
+                                                            .saturating_add(1);
+                                                        this.set_vm_draft_disk_gib(next, cx);
+                                                    }),
+                                                ))
+                                                .child(
+                                                    // Format segmented toggle (qcow2 | raw)
+                                                    div()
+                                                        .p(px(3.0))
+                                                        .rounded(Tokens::RADIUS_MD)
+                                                        .bg(theme.control_bg)
+                                                        .border_1()
+                                                        .border_color(theme.border)
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap(px(3.0))
+                                                        .child(segmented_option(
+                                                            "create-fmt-qcow2",
+                                                            "qcow2",
+                                                            draft.disk_format == DiskFormat::Qcow2,
+                                                            theme,
+                                                            on_app(cx, |this, cx| {
+                                                                this.update_vm_draft(
+                                                                    |d| {
+                                                                        d.disk_format =
+                                                                            DiskFormat::Qcow2
+                                                                    },
+                                                                    cx,
+                                                                );
+                                                            }),
+                                                        ))
+                                                        .child(segmented_option(
+                                                            "create-fmt-raw",
+                                                            "raw",
+                                                            draft.disk_format == DiskFormat::Raw,
+                                                            theme,
+                                                            on_app(cx, |this, cx| {
+                                                                this.update_vm_draft(
+                                                                    |d| {
+                                                                        d.disk_format =
+                                                                            DiskFormat::Raw
+                                                                    },
+                                                                    cx,
+                                                                );
+                                                            }),
+                                                        )),
                                                 )
-                                            }),
-                                        )),
+                                                .child(
+                                                    div()
+                                                        .flex()
+                                                        .flex_col()
+                                                        .text_size(px(11.0))
+                                                        .text_color(theme.text_muted)
+                                                        .child(
+                                                            t.t("create_vm.disk_hint_line1")
+                                                                .to_string(),
+                                                        )
+                                                        .child(
+                                                            t.t("create_vm.disk_hint_line2")
+                                                                .to_string(),
+                                                        ),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_wrap()
+                                                .items_center()
+                                                .gap(px(6.0))
+                                                .children(DISK_SIZES_GIB.iter().copied().map(
+                                                    |gib| {
+                                                        segmented_option(
+                                                            SharedString::from(format!(
+                                                                "create-disk-preset-{gib}"
+                                                            )),
+                                                            format!("{gib} GiB"),
+                                                            draft.disk_size_gib == gib,
+                                                            theme,
+                                                            on_app(cx, move |this, cx| {
+                                                                this.set_vm_draft_disk_gib(gib, cx);
+                                                            }),
+                                                        )
+                                                    },
+                                                )),
+                                        ),
+                                )
+                                .child(
+                                    // Collapsible advanced options matching 2.jpg
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(12.0))
+                                        .child(
+                                            div()
+                                                .id("toggle-create-advanced")
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(6.0))
+                                                .cursor_pointer()
+                                                .text_xs()
+                                                .text_color(theme.text_muted)
+                                                .hover(move |s| s.text_color(hover_fg))
+                                                .child(if app.show_create_advanced {
+                                                    "▾"
+                                                } else {
+                                                    "▸"
+                                                })
+                                                .child(
+                                                    div()
+                                                        .underline()
+                                                        .child(
+                                                            t.t("create_vm.advanced_toggle")
+                                                                .to_string(),
+                                                        ),
+                                                )
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.toggle_create_advanced(cx);
+                                                })),
+                                        )
+                                        .when(app.show_create_advanced, |el| {
+                                            el.child(
+                                                div()
+                                                    .p(px(16.0))
+                                                    .rounded(Tokens::RADIUS_MD)
+                                                    .bg(theme.surface)
+                                                    .border_1()
+                                                    .border_color(theme.border)
+                                                    .flex()
+                                                    .flex_col()
+                                                    .gap(px(14.0))
+                                                    .child(
+                                                        div()
+                                                            .flex()
+                                                            .flex_col()
+                                                            .gap(px(6.0))
+                                                            .child(
+                                                                div()
+                                                                    .text_xs()
+                                                                    .text_color(
+                                                                        theme.text_secondary,
+                                                                    )
+                                                                    .child(
+                                                                        t.t("dashboard.field_accel")
+                                                                            .to_string(),
+                                                                    ),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .flex()
+                                                                    .flex_wrap()
+                                                                    .gap(px(6.0))
+                                                                    .children(
+                                                                        [
+                                                                            (
+                                                                                AcceleratorKind::Auto,
+                                                                                "Auto",
+                                                                            ),
+                                                                            (
+                                                                                AcceleratorKind::Whpx,
+                                                                                "WHPX",
+                                                                            ),
+                                                                            (
+                                                                                AcceleratorKind::Kvm,
+                                                                                "KVM",
+                                                                            ),
+                                                                            (
+                                                                                AcceleratorKind::Hvf,
+                                                                                "HVF",
+                                                                            ),
+                                                                            (
+                                                                                AcceleratorKind::Tcg,
+                                                                                "TCG",
+                                                                            ),
+                                                                        ]
+                                                                        .into_iter()
+                                                                        .map(|(accel, label)| {
+                                                                            segmented_option(
+                                                                                SharedString::from(
+                                                                                    format!(
+                                                                                        "create-accel-{label}"
+                                                                                    ),
+                                                                                ),
+                                                                                label,
+                                                                                draft.accelerator
+                                                                                    == accel,
+                                                                                theme,
+                                                                                on_app(cx, move |this, cx| {
+                                                                                        this.update_vm_draft(
+                                                                                            |d| d.accelerator = accel,
+                                                                                            cx,
+                                                                                        );
+                                                                                    },
+                                                                                ),
+                                                                            )
+                                                                        }),
+                                                                    ),
+                                                            ),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .flex()
+                                                            .flex_col()
+                                                            .gap(px(6.0))
+                                                            .child(
+                                                                div()
+                                                                    .text_xs()
+                                                                    .text_color(
+                                                                        theme.text_secondary,
+                                                                    )
+                                                                    .child(
+                                                                        t.t("dashboard.field_resolution")
+                                                                            .to_string(),
+                                                                    ),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .flex()
+                                                                    .flex_wrap()
+                                                                    .gap(px(6.0))
+                                                                    .children(
+                                                                        [
+                                                                            Resolution::new(
+                                                                                1280, 720,
+                                                                            ),
+                                                                            Resolution::new(
+                                                                                1600, 900,
+                                                                            ),
+                                                                            Resolution::new(
+                                                                                1920, 1080,
+                                                                            ),
+                                                                            Resolution::new(
+                                                                                2560, 1440,
+                                                                            ),
+                                                                        ]
+                                                                        .into_iter()
+                                                                        .map(|res| {
+                                                                            let label = format!(
+                                                                                "{}×{}",
+                                                                                res.width,
+                                                                                res.height
+                                                                            );
+                                                                            segmented_option(
+                                                                                SharedString::from(
+                                                                                    format!(
+                                                                                        "create-res-{label}"
+                                                                                    ),
+                                                                                ),
+                                                                                label,
+                                                                                draft
+                                                                                    .guest_resolution
+                                                                                    == res,
+                                                                                theme,
+                                                                                on_app(cx, move |this, cx| {
+                                                                                        this.update_vm_draft(
+                                                                                            |d| d.guest_resolution = res,
+                                                                                            cx,
+                                                                                        );
+                                                                                    },
+                                                                                ),
+                                                                            )
+                                                                        }),
+                                                                    ),
+                                                            ),
+                                                    ),
+                                            )
+                                        }),
                                 ),
                         )
                         .child(
-                            // Section 3: Storage & Guest Display
-                            card(theme)
-                                .p(px(22.0))
+                            // Right Column: Summary Panel matching 2.jpg
+                            div()
+                                .w(px(330.0))
+                                .flex_shrink_0()
+                                .p(px(20.0))
+                                .rounded(Tokens::RADIUS_LG)
+                                .bg(theme.surface)
+                                .border_1()
+                                .border_color(theme.border)
                                 .flex()
                                 .flex_col()
                                 .gap(px(14.0))
-                                .child(section_heading(t.t("create_vm.section_storage"), theme))
                                 .child(
                                     div()
-                                        .flex()
-                                        .flex_col()
-                                        .gap(px(6.0))
-                                        .child(field_label(t.t("create_vm.field_disk"), theme))
-                                        .child(div().flex().gap(px(6.0)).children(
-                                            [20u32, 40, 64, 128, 256].into_iter().map(|gib| {
-                                                let ent = entity.clone();
-                                                segmented_option(
-                                                    format!("vm-disk-{gib}"),
-                                                    format!("{gib} GiB"),
-                                                    draft.disk_size_gib == gib,
-                                                    theme,
-                                                    move |_, cx| {
-                                                        ent.update(cx, |this, cx| {
-                                                            this.update_vm_draft(
-                                                                |d| d.disk_size_gib = gib,
-                                                                cx,
-                                                            );
-                                                        });
-                                                    },
-                                                )
-                                            }),
-                                        )),
+                                        .text_sm()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(theme.text_primary)
+                                        .child(t.t("create_vm.summary_title").to_string()),
                                 )
                                 .child(
                                     div()
                                         .flex()
                                         .flex_col()
-                                        .gap(px(6.0))
-                                        .child(field_label(
-                                            t.t("settings.disk_format_label"),
+                                        .child(inspector_row(
+                                            t.t("create_vm.step_system").to_string(),
+                                            format!(
+                                                "{display_name} · {}",
+                                                arch_label(draft.architecture)
+                                            ),
+                                            None,
                                             theme,
                                         ))
-                                        .child(div().flex().gap(px(6.0)).children(
-                                            DiskFormat::ALL.into_iter().map(|fmt| {
-                                                let ent = entity.clone();
-                                                segmented_option(
-                                                    format!("vm-fmt-{}", fmt.as_str()),
-                                                    fmt.as_str().to_string(),
-                                                    draft.disk_format == fmt,
-                                                    theme,
-                                                    move |_, cx| {
-                                                        ent.update(cx, |this, cx| {
-                                                            this.update_vm_draft(
-                                                                |d| d.disk_format = fmt,
-                                                                cx,
-                                                            );
-                                                        });
-                                                    },
-                                                )
-                                            }),
+                                        .child(inspector_row(
+                                            t.t("create_vm.step_resources").to_string(),
+                                            format!("{} vCPU · {} GiB", draft.cpu_cores, ram_gib),
+                                            None,
+                                            theme,
+                                        ))
+                                        .child(inspector_row(
+                                            t.t("create_vm.step_disk").to_string(),
+                                            format!(
+                                                "{} GiB {}",
+                                                draft.disk_size_gib,
+                                                draft.disk_format.as_str()
+                                            ),
+                                            None,
+                                            theme,
+                                        ))
+                                        .child(inspector_row(
+                                            t.t("dashboard.field_accel").to_string(),
+                                            accel_text,
+                                            Some(theme.success),
+                                            theme,
+                                        ))
+                                        .child(inspector_row(
+                                            t.t("create_vm.summary_display_net").to_string(),
+                                            format!(
+                                                "{}×{} · user/e1000",
+                                                draft.guest_resolution.width,
+                                                draft.guest_resolution.height
+                                            ),
+                                            None,
+                                            theme,
                                         )),
+                                )
+                                .child(command_preview_row(
+                                    "create-copy-qemu-cmd",
+                                    t.t("dashboard.view_command").to_string(),
+                                    t.t("dashboard.action_copy").to_string(),
+                                    theme,
+                                    on_app(cx, move |this, cx| {
+                                        this.toggle_create_vm_command(cx);
+                                        this.copy_to_clipboard(
+                                            cmd_for_copy.clone(),
+                                            copied_notice.clone(),
+                                            true,
+                                            cx,
+                                        );
+                                    }),
+                                ))
+                                .when(app.create_vm_show_command, |el| {
+                                    el.child(
+                                        div()
+                                            .p(px(10.0))
+                                            .rounded(Tokens::RADIUS_SM)
+                                            .bg(theme.terminal_bg)
+                                            .border_1()
+                                            .border_color(theme.border_subtle)
+                                            .text_size(px(10.5))
+                                            .text_color(theme.text_secondary)
+                                            .child(cmd_preview),
+                                    )
+                                })
+                                .child(
+                                    div()
+                                        .id("create-vm-submit")
+                                        .w_full()
+                                        .h(px(40.0))
+                                        .rounded(Tokens::RADIUS_MD)
+                                        .bg(if app.create_vm_busy {
+                                            theme.surface_active
+                                        } else {
+                                            accent
+                                        })
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_xs()
+                                        .font_weight(gpui::FontWeight::BOLD)
+                                        .text_color(text_on_accent)
+                                        .cursor_pointer()
+                                        .hover(move |s| {
+                                            if app.create_vm_busy {
+                                                s.bg(hover_bg)
+                                            } else {
+                                                s.bg(accent_hover)
+                                            }
+                                        })
+                                        .child(if app.create_vm_busy {
+                                            t.t("create_vm.creating_button").to_string()
+                                        } else {
+                                            t.t("create_vm.submit_button").to_string()
+                                        })
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.create_virtual_machine(cx);
+                                        })),
                                 )
                                 .child(
                                     div()
+                                        .w_full()
                                         .flex()
-                                        .flex_col()
-                                        .gap(px(6.0))
-                                        .child(field_label(
-                                            t.t("create_vm.field_guest_resolution"),
-                                            theme,
-                                        ))
-                                        .child(div().flex().gap(px(6.0)).children(
-                                            GUEST_RESOLUTION_PRESETS.into_iter().map(|res| {
-                                                let ent = entity.clone();
-                                                segmented_option(
-                                                    format!("vm-res-{}x{}", res.width, res.height),
-                                                    res.label(),
-                                                    draft.guest_resolution == res,
-                                                    theme,
-                                                    move |_, cx| {
-                                                        ent.update(cx, |this, cx| {
-                                                            this.update_vm_draft(
-                                                                |d| d.guest_resolution = res,
-                                                                cx,
-                                                            );
-                                                        });
-                                                    },
-                                                )
-                                            }),
+                                        .justify_center()
+                                        .text_size(px(11.0))
+                                        .text_color(theme.text_muted)
+                                        .child(format!(
+                                            "{} data/machines/{slug}",
+                                            t.t("create_vm.saved_in_prefix")
                                         )),
                                 ),
                         ),
-                )
-                .child(
-                    // Right column: live summary & create button
-                    card(theme)
-                        .w(px(360.0))
-                        .flex_shrink_0()
-                        .p(px(22.0))
-                        .flex()
-                        .flex_col()
-                        .gap(px(16.0))
-                        .child(section_heading(t.t("create_vm.section_summary"), theme))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .child(key_value_row(
-                                    t.t("create_vm.field_id").to_string(),
-                                    preview_id,
-                                    theme,
-                                ))
-                                .child(key_value_row(
-                                    t.t("create_vm.field_cpu").to_string(),
-                                    format!("{} vCPUs", draft.cpu_cores),
-                                    theme,
-                                ))
-                                .child(key_value_row(
-                                    t.t("create_vm.field_memory").to_string(),
-                                    format!("{} GiB", draft.memory_mib / 1024),
-                                    theme,
-                                ))
-                                .child(key_value_row(
-                                    t.t("create_vm.field_disk").to_string(),
-                                    format!(
-                                        "{} GiB ({})",
-                                        draft.disk_size_gib,
-                                        draft.disk_format.as_str()
-                                    ),
-                                    theme,
-                                ))
-                                .child(key_value_row(
-                                    t.t("create_vm.field_accelerator").to_string(),
-                                    accel_label.to_string(),
-                                    theme,
-                                ))
-                                .child(key_value_row(
-                                    t.t("create_vm.field_guest_resolution").to_string(),
-                                    draft.guest_resolution.label(),
-                                    theme,
-                                ))
-                                .child(key_value_row(
-                                    t.t("create_vm.field_storage_dir").to_string(),
-                                    app.saved_settings.vm_storage_dir.display().to_string(),
-                                    theme,
-                                )),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(6.0))
-                                .child(field_label(t.t("create_vm.field_command"), theme))
-                                .child(
-                                    div()
-                                        .p(px(10.0))
-                                        .rounded(Tokens::RADIUS_SM)
-                                        .bg(theme.control_bg)
-                                        .border_1()
-                                        .border_color(theme.border_subtle)
-                                        .text_xs()
-                                        .text_color(theme.text_secondary)
-                                        .child(command_preview),
-                                ),
-                        )
-                        .child(button(
-                            "create-vm-submit",
-                            if app.create_vm_busy {
-                                t.t("create_vm.action_creating").to_string()
-                            } else {
-                                t.t("create_vm.action_create").to_string()
-                            },
-                            Some("icons/plus-circle.svg"),
-                            ButtonVariant::Primary,
-                            theme,
-                            move |_, cx| {
-                                e_create.update(cx, |this, cx| this.create_virtual_machine(cx));
-                            },
-                        ))
-                        .child(button(
-                            "create-vm-open-settings",
-                            t.t("create_vm.edit_defaults").to_string(),
-                            Some("icons/settings.svg"),
-                            ButtonVariant::Secondary,
-                            theme,
-                            move |_, cx| {
-                                e_settings
-                                    .update(cx, |this, cx| this.navigate(NavRoute::Settings, cx));
-                            },
-                        )),
                 ),
         )
-}
-
-fn section_heading(title: &str, theme: &ThemePalette) -> impl IntoElement {
-    div()
-        .text_sm()
-        .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(theme.text_primary)
-        .child(title.to_string())
-}
-
-fn field_label(label: &str, theme: &ThemePalette) -> impl IntoElement {
-    div()
-        .text_xs()
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .text_color(theme.text_muted)
-        .child(label.to_string())
 }

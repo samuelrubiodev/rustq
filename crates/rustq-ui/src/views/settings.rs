@@ -6,7 +6,8 @@ use rustq_core::{
 
 use crate::app::RustQApp;
 use crate::components::{
-    ButtonVariant, Tone, banner, button, card, page_header, segmented_option, setting_row,
+    ButtonVariant, Tone, banner, button, card, numeric_stepper, on_app, page_header,
+    segmented_option, setting_row,
 };
 use crate::theme::{ThemePalette, Tokens};
 
@@ -326,42 +327,73 @@ pub fn render_settings(
                     t.t("settings.cpu_desc").to_string(),
                     div()
                         .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_end()
                         .gap(px(6.0))
-                        .children([2u16, 4, 6, 8, 12, 16].into_iter().map(|cores| {
-                            let ent = entity.clone();
+                        .children(app.capabilities.cpu_presets().into_iter().map(|cores| {
+                            let cores_u16 = cores as u16;
                             segmented_option(
                                 format!("cpu-{cores}"),
-                                format!("{cores} vCPU"),
-                                draft.default_cpu_cores == cores,
+                                format!("{cores}"),
+                                draft.default_cpu_cores == cores_u16,
                                 theme,
-                                move |_, cx| {
-                                    ent.update(cx, |this, cx| {
-                                        this.update_draft(|s| s.default_cpu_cores = cores, cx);
-                                    });
-                                },
+                                on_app(cx, move |this, cx| {
+                                    this.set_settings_cpu(cores_u16, cx);
+                                }),
                             )
-                        })),
+                        }))
+                        .child(numeric_stepper(
+                            "settings-cpu",
+                            app.settings_cpu_input.clone(),
+                            px(92.0),
+                            theme,
+                            on_app(cx, |this, cx| {
+                                let next = this.draft_settings.default_cpu_cores.saturating_sub(1);
+                                this.set_settings_cpu(next, cx);
+                            }),
+                            on_app(cx, |this, cx| {
+                                let next = this.draft_settings.default_cpu_cores.saturating_add(1);
+                                this.set_settings_cpu(next, cx);
+                            }),
+                        )),
                     theme,
                 ))
                 .child(setting_row(
                     t.t("settings.memory_label").to_string(),
                     t.t("settings.memory_desc").to_string(),
-                    div().flex().gap(px(6.0)).children(
-                        [2048u32, 4096, 8192, 16384, 32768].into_iter().map(|mib| {
-                            let ent = entity.clone();
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_end()
+                        .gap(px(6.0))
+                        .children(app.capabilities.ram_presets_gib().into_iter().map(|gib| {
+                            let mib = gib * 1024;
                             segmented_option(
-                                format!("ram-{mib}"),
-                                format!("{} GiB", mib / 1024),
+                                format!("ram-{gib}"),
+                                format!("{gib}G"),
                                 draft.default_memory_mib == mib,
                                 theme,
-                                move |_, cx| {
-                                    ent.update(cx, |this, cx| {
-                                        this.update_draft(|s| s.default_memory_mib = mib, cx);
-                                    });
-                                },
+                                on_app(cx, move |this, cx| {
+                                    this.set_settings_ram_gib(gib, cx);
+                                }),
                             )
-                        }),
-                    ),
+                        }))
+                        .child(numeric_stepper(
+                            "settings-ram",
+                            app.settings_ram_input.clone(),
+                            px(92.0),
+                            theme,
+                            on_app(cx, |this, cx| {
+                                let cur = (this.draft_settings.default_memory_mib / 1024).max(1);
+                                this.set_settings_ram_gib(cur.saturating_sub(1), cx);
+                            }),
+                            on_app(cx, |this, cx| {
+                                let cur = (this.draft_settings.default_memory_mib / 1024).max(1);
+                                this.set_settings_ram_gib(cur.saturating_add(1), cx);
+                            }),
+                        )),
                     theme,
                 ))
                 .child(setting_row(
@@ -369,21 +401,37 @@ pub fn render_settings(
                     t.t("settings.disk_size_desc").to_string(),
                     div()
                         .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_end()
                         .gap(px(6.0))
                         .children([20u32, 40, 64, 128, 256].into_iter().map(|gib| {
-                            let ent = entity.clone();
                             segmented_option(
                                 format!("disk-{gib}"),
-                                format!("{gib} GiB"),
+                                format!("{gib}G"),
                                 draft.default_disk_size_gib == gib,
                                 theme,
-                                move |_, cx| {
-                                    ent.update(cx, |this, cx| {
-                                        this.update_draft(|s| s.default_disk_size_gib = gib, cx);
-                                    });
-                                },
+                                on_app(cx, move |this, cx| {
+                                    this.set_settings_disk_gib(gib, cx);
+                                }),
                             )
-                        })),
+                        }))
+                        .child(numeric_stepper(
+                            "settings-disk",
+                            app.settings_disk_input.clone(),
+                            px(96.0),
+                            theme,
+                            on_app(cx, |this, cx| {
+                                let next =
+                                    this.draft_settings.default_disk_size_gib.saturating_sub(1);
+                                this.set_settings_disk_gib(next, cx);
+                            }),
+                            on_app(cx, |this, cx| {
+                                let next =
+                                    this.draft_settings.default_disk_size_gib.saturating_add(1);
+                                this.set_settings_disk_gib(next, cx);
+                            }),
+                        )),
                     theme,
                 ))
                 .child(setting_row(

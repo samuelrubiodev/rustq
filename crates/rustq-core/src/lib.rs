@@ -4,10 +4,13 @@ pub mod ports;
 pub mod settings;
 
 pub use domain::{
-    AcceleratorKind, AppDirectories, AppLanguage, Architecture, CreateVmRequest, DiskFormat,
-    GUEST_RESOLUTION_PRESETS, HostCapabilities, QemuDetectionReport, QemuInstallation, QemuSource,
-    Resolution, RuntimeInstallPlan, RuntimeInstallStage, StorageMode, ThemeMode, VmProcessInfo,
-    VmSpec, VmStatus, WINDOW_RESOLUTION_PRESETS, slugify_vm_id,
+    AcceleratorKind, AppDirectories, AppLanguage, Architecture, BootOrder, CpuModelPreset,
+    CreateVmRequest, DiskFormat, DiskInfo, ExtraDiskSpec, FirmwareMode, GUEST_RESOLUTION_PRESETS,
+    HostCapabilities, HostCpuProfile, NetworkConfig, NetworkMode, NicModel, OvmfFirmwarePaths,
+    PortForwardRule, PortProtocol, QemuDetectionReport, QemuInstallation, QemuSource,
+    QemuTuningConfig, Resolution, RuntimeInstallPlan, RuntimeInstallStage, StorageMode, ThemeMode,
+    VmPreset, VmPresetValues, VmProcessInfo, VmRunState, VmSnapshot, VmSpec, VmStatus,
+    WINDOW_RESOLUTION_PRESETS, WhpxIrqchipMode, format_bytes_human, slugify_vm_id, split_qemu_args,
 };
 pub use error::{CoreError, CoreResult};
 pub use ports::{
@@ -76,6 +79,11 @@ mod tests {
             iso_path: None,
             accelerator: AcceleratorKind::Auto,
             guest_resolution: Resolution::new(1920, 1080),
+            extra_disks: Vec::new(),
+            firmware: FirmwareMode::Bios,
+            boot_order: BootOrder::DiskThenIso,
+            network: NetworkConfig::default(),
+            qemu_tuning: QemuTuningConfig::default(),
         };
         assert!(spec.validate().is_ok());
 
@@ -104,14 +112,86 @@ mod tests {
             accelerator: AcceleratorKind::Auto,
             guest_resolution: Resolution::new(1920, 1080),
             storage_dir: PathBuf::from("data/machines"),
+            firmware: FirmwareMode::Uefi,
+            boot_order: BootOrder::DiskThenIso,
+            network: NetworkConfig::default(),
         };
 
         let spec = req.into_spec().expect("valid request");
         assert_eq!(spec.id, "windows-11-lab");
+        assert_eq!(spec.firmware, FirmwareMode::Uefi);
         assert_eq!(
             spec.disk_path,
             PathBuf::from("data/machines/windows-11-lab/disk.qcow2")
         );
+    }
+
+    #[test]
+    fn network_config_validates_port_forwards_and_rejects_duplicates() {
+        let valid = NetworkConfig {
+            mode: NetworkMode::UserNat,
+            model: NicModel::VirtioNet,
+            port_forwards: vec![
+                PortForwardRule {
+                    protocol: PortProtocol::Tcp,
+                    host_port: 2222,
+                    guest_port: 22,
+                    label: "SSH".into(),
+                },
+                PortForwardRule {
+                    protocol: PortProtocol::Udp,
+                    host_port: 2222,
+                    guest_port: 22,
+                    label: "UDP same port ok".into(),
+                },
+            ],
+        };
+        assert!(valid.validate().is_ok());
+
+        let duplicate = NetworkConfig {
+            mode: NetworkMode::UserNat,
+            model: NicModel::E1000,
+            port_forwards: vec![
+                PortForwardRule {
+                    protocol: PortProtocol::Tcp,
+                    host_port: 8080,
+                    guest_port: 80,
+                    label: "HTTP".into(),
+                },
+                PortForwardRule {
+                    protocol: PortProtocol::Tcp,
+                    host_port: 8080,
+                    guest_port: 8000,
+                    label: "Duplicate TCP".into(),
+                },
+            ],
+        };
+        assert!(duplicate.validate().is_err());
+
+        let zero_port = NetworkConfig {
+            mode: NetworkMode::UserNat,
+            model: NicModel::E1000,
+            port_forwards: vec![PortForwardRule {
+                protocol: PortProtocol::Tcp,
+                host_port: 0,
+                guest_port: 22,
+                label: "Invalid".into(),
+            }],
+        };
+        assert!(zero_port.validate().is_err());
+    }
+
+    #[test]
+    fn vm_presets_clamp_to_host_capabilities() {
+        let win = VmPreset::Windows.defaults_for_host(2, Some(4));
+        assert_eq!(win.cpu_cores, 2);
+        assert_eq!(win.memory_mib, 4096);
+        assert_eq!(win.firmware, FirmwareMode::Uefi);
+
+        let desktop = VmPreset::LinuxDesktop.defaults_for_host(16, Some(32));
+        assert_eq!(desktop.cpu_cores, 4);
+        assert_eq!(desktop.memory_mib, 4096);
+        assert_eq!(desktop.nic_model, NicModel::VirtioNet);
     }
 
     #[test]
@@ -131,6 +211,69 @@ mod tests {
         assert_eq!(
             AcceleratorKind::Tcg.resolve(&[AcceleratorKind::Whpx, AcceleratorKind::Tcg]),
             AcceleratorKind::Tcg
+        );
+    }
+
+    #[test]
+    fn host_capabilities_compute_adaptive_cpu_and_ram_presets() {
+        let caps_16 = HostCapabilities {
+            os_name: "Windows".into(),
+            arch: "x86_64".into(),
+            logical_cpus: 16,
+            total_memory_mib: Some(16_384),
+            available_accelerators: vec![AcceleratorKind::Whpx],
+            cpu_model: None,
+            cpu_profile: HostCpuProfile::Generic,
+        };
+        assert_eq!(caps_16.total_memory_gib(), Some(16));
+        assert_eq!(caps_16.cpu_presets(), vec![1, 2, 4, 6, 8, 12, 16]);
+        assert_eq!(caps_16.ram_presets_gib(), vec![1, 2, 4, 8, 12, 16]);
+
+        let caps_4 = HostCapabilities {
+            os_name: "Linux".into(),
+            arch: "x86_64".into(),
+            logical_cpus: 4,
+            total_memory_mib: Some(32_768),
+            available_accelerators: vec![AcceleratorKind::Kvm],
+            cpu_model: None,
+            cpu_profile: HostCpuProfile::Generic,
+        };
+        assert_eq!(caps_4.cpu_presets(), vec![1, 2, 3, 4]);
+        assert_eq!(caps_4.ram_presets_gib(), vec![1, 2, 4, 8, 16, 24, 32]);
+    }
+
+    #[test]
+    fn host_cpu_profile_detects_intel_hybrid_and_recommends_safe_whpx_defaults() {
+        let hybrid =
+            HostCpuProfile::classify(Some("13th Gen Intel(R) Core(TM) i7-13620H"), "x86_64");
+        assert_eq!(hybrid, HostCpuProfile::IntelHybrid);
+        assert!(hybrid.is_hybrid());
+        assert!(hybrid.recommends_whpx_irqchip_off());
+        assert_eq!(
+            CpuModelPreset::Auto.resolve_x86_64(AcceleratorKind::Whpx, hybrid),
+            "Skylake-Client,-svm,-vmx,-hle,-rtm,-tsc-deadline,-arat"
+        );
+        assert_eq!(
+            CpuModelPreset::Auto.resolve_x86_64(AcceleratorKind::Kvm, hybrid),
+            "host"
+        );
+
+        let ryzen = HostCpuProfile::classify(Some("AMD Ryzen 7 7840HS"), "x86_64");
+        assert_eq!(ryzen, HostCpuProfile::AmdRyzen);
+        assert_eq!(
+            CpuModelPreset::Auto.resolve_x86_64(AcceleratorKind::Whpx, ryzen),
+            "Haswell,-svm,-vmx,-hle,-rtm,-tsc-deadline,-arat"
+        );
+
+        assert_eq!(
+            split_qemu_args(r#"-rtc base=localtime -name "Win 11 Lab" -no-reboot"#),
+            vec![
+                "-rtc",
+                "base=localtime",
+                "-name",
+                "Win 11 Lab",
+                "-no-reboot"
+            ]
         );
     }
 }

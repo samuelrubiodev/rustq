@@ -3,11 +3,15 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use gpui::{Context, Entity, PathPromptOptions, Render, Window, div, prelude::*};
+use gpui::{
+    ClipboardItem, Context, Entity, KeyDownEvent, PathPromptOptions, Render, Window, div,
+    prelude::*,
+};
 use rustq_core::{
-    AcceleratorKind, AppServices, AppSettings, Architecture, CreateVmRequest, DiskFormat,
-    HostCapabilities, QemuDetectionReport, QemuInstallation, Resolution, RuntimeInstallPlan,
-    RuntimeInstallStage, VmSpec,
+    AcceleratorKind, AppServices, AppSettings, Architecture, BootOrder, CreateVmRequest,
+    DiskFormat, DiskInfo, FirmwareMode, HostCapabilities, NetworkConfig, PortProtocol,
+    QemuDetectionReport, QemuInstallation, Resolution, RuntimeInstallPlan, RuntimeInstallStage,
+    VmPreset, VmRunState, VmSnapshot, VmSpec,
 };
 use tracing::{error, info};
 
@@ -31,6 +35,25 @@ pub enum RuntimeActionState {
     Failed(String),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VmDetailTab {
+    General,
+    Hardware,
+    Storage,
+    Snapshots,
+    Network,
+    Logs,
+    Advanced,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum InventoryStatusFilter {
+    #[default]
+    All,
+    Running,
+    Stopped,
+}
+
 #[derive(Debug, Clone)]
 pub struct FeedbackNotice {
     pub message: String,
@@ -47,6 +70,10 @@ pub struct VmDraft {
     pub iso_path: Option<PathBuf>,
     pub accelerator: AcceleratorKind,
     pub guest_resolution: Resolution,
+    pub firmware: FirmwareMode,
+    pub boot_order: BootOrder,
+    pub network: NetworkConfig,
+    pub active_preset: Option<VmPreset>,
 }
 
 impl VmDraft {
@@ -60,7 +87,32 @@ impl VmDraft {
             iso_path: None,
             accelerator: s.preferred_accelerator,
             guest_resolution: s.guest_resolution,
+            firmware: FirmwareMode::Bios,
+            boot_order: BootOrder::DiskThenIso,
+            network: NetworkConfig::default(),
+            active_preset: None,
         }
+    }
+}
+
+/// Computes a clean lowercase kebab-case slug for live preview in the Create VM input.
+pub fn slugify_preview(name: &str) -> String {
+    let mut slug = String::new();
+    let mut last_dash = false;
+    for ch in name.trim().chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+            last_dash = false;
+        } else if !last_dash && !slug.is_empty() {
+            slug.push('-');
+            last_dash = true;
+        }
+    }
+    let trimmed = slug.trim_matches('-').to_string();
+    if trimmed.is_empty() {
+        "vm-slug".to_string()
+    } else {
+        trimmed
     }
 }
 
@@ -78,13 +130,43 @@ pub struct RustQApp {
     pub settings_notice: Option<FeedbackNotice>,
     pub machines: Vec<VmSpec>,
     pub running_vm_ids: HashSet<String>,
+    pub paused_vm_ids: HashSet<String>,
+    pub selected_vm_id: Option<String>,
+    pub active_vm_tab: VmDetailTab,
+    pub inventory_filter_input: Entity<TextInput>,
+    pub inventory_status_filter: InventoryStatusFilter,
+    pub vm_logs_cache: Vec<String>,
+    pub fwd_protocol: PortProtocol,
+    pub fwd_host_port_input: Entity<TextInput>,
+    pub fwd_guest_port_input: Entity<TextInput>,
+    pub fwd_label_input: Entity<TextInput>,
+    pub qemu_arg_input: Entity<TextInput>,
+    pub show_vm_command: bool,
     pub editing_vm: Option<VmSpec>,
     pub confirm_delete_vm_id: Option<String>,
     pub dashboard_notice: Option<FeedbackNotice>,
+    pub selected_disk_info: Option<DiskInfo>,
+    pub selected_snapshots: Vec<VmSnapshot>,
+    pub storage_inspect_busy: bool,
+    pub disk_op_busy: bool,
+    pub snapshot_name_input: Entity<TextInput>,
+    pub resize_disk_input: Entity<TextInput>,
+    pub extra_disk_size_input: Entity<TextInput>,
+    pub clone_vm_name_input: Entity<TextInput>,
     pub vm_draft: VmDraft,
     pub vm_name_input: Entity<TextInput>,
+    pub show_create_advanced: bool,
+    pub create_vm_show_command: bool,
     pub create_vm_busy: bool,
     pub create_vm_notice: Option<FeedbackNotice>,
+    pub create_cpu_input: Entity<TextInput>,
+    pub create_ram_input: Entity<TextInput>,
+    pub create_disk_input: Entity<TextInput>,
+    pub edit_cpu_input: Entity<TextInput>,
+    pub edit_ram_input: Entity<TextInput>,
+    pub settings_cpu_input: Entity<TextInput>,
+    pub settings_ram_input: Entity<TextInput>,
+    pub settings_disk_input: Entity<TextInput>,
 }
 
 impl RustQApp {
@@ -100,8 +182,237 @@ impl RustQApp {
         let install_plan = services.runtime_manager.current_install_plan().ok();
         let vm_draft = VmDraft::from_settings(&saved_settings);
         let initial_placeholder = translator.t("create_vm.name_placeholder").to_string();
-        let vm_name_input =
-            cx.new(|cx| TextInput::new("", initial_placeholder, ThemePalette::dark(), cx));
+        let filter_placeholder = translator.t("dashboard.filter_placeholder").to_string();
+
+        let vm_name_input = cx.new(|cx| {
+            TextInput::new(
+                "create-vm-name-input",
+                "",
+                initial_placeholder,
+                ThemePalette::dark(),
+                cx,
+            )
+        });
+        let inventory_filter_input = cx.new(|cx| {
+            TextInput::new(
+                "inventory-filter-input",
+                "",
+                filter_placeholder,
+                ThemePalette::dark(),
+                cx,
+            )
+            .with_compact(true)
+        });
+
+        let app_weak = cx.entity().downgrade();
+
+        let create_cpu_input = {
+            let weak = app_weak.clone();
+            let initial = vm_draft.cpu_cores.to_string();
+            cx.new(|cx| {
+                TextInput::new("create-cpu-input", initial, "4", ThemePalette::dark(), cx)
+                    .with_numeric_pill("vCPU")
+                    .with_on_change(move |text, _, cx| {
+                        if let Ok(val) = text.parse::<u16>()
+                            && (1..=128).contains(&val)
+                        {
+                            let _ = weak.update(cx, |app, cx| {
+                                app.update_vm_draft(|d| d.cpu_cores = val, cx);
+                            });
+                        }
+                    })
+            })
+        };
+
+        let create_ram_input = {
+            let weak = app_weak.clone();
+            let initial = (vm_draft.memory_mib / 1024).max(1).to_string();
+            cx.new(|cx| {
+                TextInput::new("create-ram-input", initial, "4", ThemePalette::dark(), cx)
+                    .with_numeric_pill("GiB")
+                    .with_on_change(move |text, _, cx| {
+                        if let Ok(gib) = text.parse::<u32>()
+                            && (1..=256).contains(&gib)
+                        {
+                            let _ = weak.update(cx, |app, cx| {
+                                app.update_vm_draft(|d| d.memory_mib = gib * 1024, cx);
+                            });
+                        }
+                    })
+            })
+        };
+
+        let create_disk_input = {
+            let weak = app_weak.clone();
+            let initial = vm_draft.disk_size_gib.to_string();
+            cx.new(|cx| {
+                TextInput::new("create-disk-input", initial, "40", ThemePalette::dark(), cx)
+                    .with_numeric_pill("GiB")
+                    .with_on_change(move |text, _, cx| {
+                        if let Ok(gib) = text.parse::<u32>()
+                            && (1..=16_384).contains(&gib)
+                        {
+                            let _ = weak.update(cx, |app, cx| {
+                                app.update_vm_draft(|d| d.disk_size_gib = gib, cx);
+                            });
+                        }
+                    })
+            })
+        };
+
+        let edit_cpu_input = {
+            let weak = app_weak.clone();
+            cx.new(|cx| {
+                TextInput::new("edit-cpu-input", "4", "4", ThemePalette::dark(), cx)
+                    .with_numeric_pill("vCPU")
+                    .with_on_change(move |text, _, cx| {
+                        if let Ok(val) = text.parse::<u16>()
+                            && (1..=128).contains(&val)
+                        {
+                            let _ = weak.update(cx, |app, cx| {
+                                app.update_editing_vm(|s| s.cpu_cores = val, cx);
+                            });
+                        }
+                    })
+            })
+        };
+
+        let edit_ram_input = {
+            let weak = app_weak.clone();
+            cx.new(|cx| {
+                TextInput::new("edit-ram-input", "4", "4", ThemePalette::dark(), cx)
+                    .with_numeric_pill("GiB")
+                    .with_on_change(move |text, _, cx| {
+                        if let Ok(gib) = text.parse::<u32>()
+                            && (1..=256).contains(&gib)
+                        {
+                            let _ = weak.update(cx, |app, cx| {
+                                app.update_editing_vm(|s| s.memory_mib = gib * 1024, cx);
+                            });
+                        }
+                    })
+            })
+        };
+
+        let settings_cpu_input = {
+            let weak = app_weak.clone();
+            let initial = saved_settings.default_cpu_cores.to_string();
+            cx.new(|cx| {
+                TextInput::new("settings-cpu-input", initial, "4", ThemePalette::dark(), cx)
+                    .with_numeric_pill("vCPU")
+                    .with_on_change(move |text, _, cx| {
+                        if let Ok(val) = text.parse::<u16>()
+                            && (1..=128).contains(&val)
+                        {
+                            let _ = weak.update(cx, |app, cx| {
+                                app.update_draft(|s| s.default_cpu_cores = val, cx);
+                            });
+                        }
+                    })
+            })
+        };
+
+        let settings_ram_input = {
+            let weak = app_weak.clone();
+            let initial = (saved_settings.default_memory_mib / 1024)
+                .max(1)
+                .to_string();
+            cx.new(|cx| {
+                TextInput::new("settings-ram-input", initial, "4", ThemePalette::dark(), cx)
+                    .with_numeric_pill("GiB")
+                    .with_on_change(move |text, _, cx| {
+                        if let Ok(gib) = text.parse::<u32>()
+                            && (1..=256).contains(&gib)
+                        {
+                            let _ = weak.update(cx, |app, cx| {
+                                app.update_draft(|s| s.default_memory_mib = gib * 1024, cx);
+                            });
+                        }
+                    })
+            })
+        };
+
+        let snapshot_placeholder = translator.t("dashboard.snapshots_placeholder").to_string();
+        let snapshot_name_input = cx.new(|cx| {
+            TextInput::new(
+                "snapshot-name-input",
+                "",
+                snapshot_placeholder,
+                ThemePalette::dark(),
+                cx,
+            )
+        });
+        let resize_disk_input = cx.new(|cx| {
+            TextInput::new("resize-disk-input", "50", "50", ThemePalette::dark(), cx)
+                .with_numeric_pill("GiB")
+        });
+        let extra_disk_size_input = cx.new(|cx| {
+            TextInput::new(
+                "extra-disk-size-input",
+                "20",
+                "20",
+                ThemePalette::dark(),
+                cx,
+            )
+            .with_numeric_pill("GiB")
+        });
+        let clone_placeholder = translator.t("dashboard.clone_vm_placeholder").to_string();
+        let fwd_host_port_input = cx.new(|cx| {
+            TextInput::new("fwd-host-port", "", "2222", ThemePalette::dark(), cx).with_compact(true)
+        });
+        let fwd_guest_port_input = cx.new(|cx| {
+            TextInput::new("fwd-guest-port", "", "22", ThemePalette::dark(), cx).with_compact(true)
+        });
+        let fwd_label_input = cx.new(|cx| {
+            TextInput::new("fwd-label", "", "SSH", ThemePalette::dark(), cx).with_compact(true)
+        });
+        let qemu_arg_placeholder = translator
+            .t("dashboard.adv_extra_args_placeholder")
+            .to_string();
+        let qemu_arg_input = cx.new(|cx| {
+            TextInput::new(
+                "qemu-extra-arg-input",
+                "",
+                qemu_arg_placeholder,
+                ThemePalette::dark(),
+                cx,
+            )
+            .with_compact(true)
+        });
+
+        let clone_vm_name_input = cx.new(|cx| {
+            TextInput::new(
+                "clone-vm-name-input",
+                "",
+                clone_placeholder,
+                ThemePalette::dark(),
+                cx,
+            )
+        });
+
+        let settings_disk_input = {
+            let weak = app_weak;
+            let initial = saved_settings.default_disk_size_gib.to_string();
+            cx.new(|cx| {
+                TextInput::new(
+                    "settings-disk-input",
+                    initial,
+                    "40",
+                    ThemePalette::dark(),
+                    cx,
+                )
+                .with_numeric_pill("GiB")
+                .with_on_change(move |text, _, cx| {
+                    if let Ok(gib) = text.parse::<u32>()
+                        && (4..=16_384).contains(&gib)
+                    {
+                        let _ = weak.update(cx, |app, cx| {
+                            app.update_draft(|s| s.default_disk_size_gib = gib, cx);
+                        });
+                    }
+                })
+            })
+        };
 
         let mut app = Self {
             services,
@@ -116,13 +427,43 @@ impl RustQApp {
             settings_notice: None,
             machines: Vec::new(),
             running_vm_ids: HashSet::new(),
+            paused_vm_ids: HashSet::new(),
+            selected_vm_id: None,
+            active_vm_tab: VmDetailTab::General,
+            inventory_filter_input,
+            inventory_status_filter: InventoryStatusFilter::All,
+            vm_logs_cache: Vec::new(),
+            fwd_protocol: PortProtocol::Tcp,
+            fwd_host_port_input,
+            fwd_guest_port_input,
+            fwd_label_input,
+            qemu_arg_input,
+            show_vm_command: false,
             editing_vm: None,
             confirm_delete_vm_id: None,
             dashboard_notice: None,
+            selected_disk_info: None,
+            selected_snapshots: Vec::new(),
+            storage_inspect_busy: false,
+            disk_op_busy: false,
+            snapshot_name_input,
+            resize_disk_input,
+            extra_disk_size_input,
+            clone_vm_name_input,
             vm_draft,
             vm_name_input,
+            show_create_advanced: false,
+            create_vm_show_command: false,
             create_vm_busy: false,
             create_vm_notice: None,
+            create_cpu_input,
+            create_ram_input,
+            create_disk_input,
+            edit_cpu_input,
+            edit_ram_input,
+            settings_cpu_input,
+            settings_ram_input,
+            settings_disk_input,
         };
 
         app.trigger_qemu_scan(cx);
@@ -139,9 +480,27 @@ impl RustQApp {
             loop {
                 cx.background_executor().timer(Duration::from_secs(2)).await;
                 let live_ids: HashSet<String> = runner.running_vm_ids().into_iter().collect();
+                let mut paused_ids = HashSet::new();
+                for id in &live_ids {
+                    if runner.vm_run_state(id) == VmRunState::Paused {
+                        paused_ids.insert(id.clone());
+                    }
+                }
                 let updated = this.update(cx, |app, cx| {
-                    if app.running_vm_ids != live_ids {
+                    let mut changed = false;
+                    if app.running_vm_ids != live_ids || app.paused_vm_ids != paused_ids {
                         app.running_vm_ids = live_ids;
+                        app.paused_vm_ids = paused_ids;
+                        changed = true;
+                    }
+                    if let Some(vm) = app.selected_vm() {
+                        let fresh_logs = app.services.vm_runner.vm_logs(&vm.id);
+                        if app.vm_logs_cache != fresh_logs {
+                            app.vm_logs_cache = fresh_logs;
+                            changed = true;
+                        }
+                    }
+                    if changed {
                         cx.notify();
                     }
                 });
@@ -158,6 +517,129 @@ impl RustQApp {
             EngineScanState::Completed(QemuDetectionReport::Found(inst)) => Some(inst),
             _ => None,
         }
+    }
+
+    pub fn selected_vm(&self) -> Option<&VmSpec> {
+        if let Some(id) = &self.selected_vm_id
+            && let Some(vm) = self.machines.iter().find(|m| &m.id == id)
+        {
+            return Some(vm);
+        }
+        self.machines.first()
+    }
+
+    pub fn select_vm(&mut self, vm_id: String, cx: &mut Context<Self>) {
+        if self.selected_vm_id.as_deref() != Some(vm_id.as_str()) {
+            self.selected_vm_id = Some(vm_id);
+            self.editing_vm = None;
+            self.confirm_delete_vm_id = None;
+            self.show_vm_command = false;
+            self.dashboard_notice = None;
+            self.selected_disk_info = None;
+            self.selected_snapshots.clear();
+            self.refresh_selected_vm_logs(cx);
+            if matches!(
+                self.active_vm_tab,
+                VmDetailTab::Hardware | VmDetailTab::Storage
+            ) {
+                self.ensure_editing_selected_vm();
+            }
+            self.sync_edit_vm_inputs(cx);
+            self.sync_storage_and_clone_inputs(cx);
+            self.refresh_selected_storage_metadata(cx);
+            cx.notify();
+        }
+    }
+
+    pub fn set_vm_tab(&mut self, tab: VmDetailTab, cx: &mut Context<Self>) {
+        self.active_vm_tab = tab;
+        self.confirm_delete_vm_id = None;
+        if matches!(tab, VmDetailTab::Hardware | VmDetailTab::Storage) {
+            self.ensure_editing_selected_vm();
+            self.sync_edit_vm_inputs(cx);
+        }
+        if matches!(
+            tab,
+            VmDetailTab::General | VmDetailTab::Storage | VmDetailTab::Snapshots
+        ) {
+            self.refresh_selected_storage_metadata(cx);
+        }
+        if tab == VmDetailTab::Advanced {
+            self.sync_storage_and_clone_inputs(cx);
+        }
+        cx.notify();
+    }
+
+    pub fn sync_storage_and_clone_inputs(&self, cx: &mut Context<Self>) {
+        if let Some(vm) = self.selected_vm() {
+            let next_size = (vm.disk_size_gib.saturating_add(10)).to_string();
+            let clone_name = format!("{} Clone", vm.name);
+            self.resize_disk_input
+                .update(cx, |input, cx| input.set_value(next_size, cx));
+            self.clone_vm_name_input
+                .update(cx, |input, cx| input.set_value(clone_name, cx));
+        }
+    }
+
+    fn ensure_editing_selected_vm(&mut self) {
+        if let Some(vm) = self.selected_vm().cloned()
+            && !self.running_vm_ids.contains(&vm.id)
+            && self.editing_vm.as_ref().map(|e| e.id.as_str()) != Some(vm.id.as_str())
+        {
+            self.editing_vm = Some(vm);
+        }
+    }
+
+    pub fn toggle_vm_command(&mut self, cx: &mut Context<Self>) {
+        self.show_vm_command = !self.show_vm_command;
+        cx.notify();
+    }
+
+    pub fn toggle_create_advanced(&mut self, cx: &mut Context<Self>) {
+        self.show_create_advanced = !self.show_create_advanced;
+        cx.notify();
+    }
+
+    pub fn toggle_create_vm_command(&mut self, cx: &mut Context<Self>) {
+        self.create_vm_show_command = !self.create_vm_show_command;
+        cx.notify();
+    }
+
+    pub fn copy_to_clipboard(
+        &mut self,
+        text: String,
+        notice: String,
+        for_create_vm: bool,
+        cx: &mut Context<Self>,
+    ) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        let fb = Some(FeedbackNotice {
+            message: notice,
+            tone: Tone::Info,
+        });
+        if for_create_vm {
+            self.create_vm_notice = fb;
+        } else {
+            self.dashboard_notice = fb;
+        }
+        cx.notify();
+    }
+
+    pub fn open_vm_folder(&mut self, vm_disk_path: PathBuf, cx: &mut Context<Self>) {
+        let folder = vm_disk_path
+            .parent()
+            .map(PathBuf::from)
+            .unwrap_or(vm_disk_path);
+        let folder_str = folder.display().to_string();
+        cx.write_to_clipboard(ClipboardItem::new_string(folder_str.clone()));
+        self.dashboard_notice = Some(FeedbackNotice {
+            message: format!(
+                "{}: {folder_str}",
+                self.translator.t("dashboard.folder_copied_notice")
+            ),
+            tone: Tone::Info,
+        });
+        cx.notify();
     }
 
     pub fn navigate(&mut self, route: NavRoute, cx: &mut Context<Self>) {
@@ -183,8 +665,27 @@ impl RustQApp {
         if self.draft_settings.language != self.translator.language() {
             self.translator = Translator::new(self.draft_settings.language);
             let placeholder = self.translator.t("create_vm.name_placeholder").to_string();
+            let filter_placeholder = self
+                .translator
+                .t("dashboard.filter_placeholder")
+                .to_string();
             self.vm_name_input
                 .update(cx, |input, cx| input.set_placeholder(placeholder, cx));
+            self.inventory_filter_input.update(cx, |input, cx| {
+                input.set_placeholder(filter_placeholder, cx)
+            });
+            let snap_ph = self
+                .translator
+                .t("dashboard.snapshots_placeholder")
+                .to_string();
+            let clone_ph = self
+                .translator
+                .t("dashboard.clone_vm_placeholder")
+                .to_string();
+            self.snapshot_name_input
+                .update(cx, |input, cx| input.set_placeholder(snap_ph, cx));
+            self.clone_vm_name_input
+                .update(cx, |input, cx| input.set_placeholder(clone_ph, cx));
         }
         self.settings_notice = None;
         cx.notify();
@@ -197,6 +698,105 @@ impl RustQApp {
         mutate(&mut self.vm_draft);
         self.create_vm_notice = None;
         cx.notify();
+    }
+
+    pub fn set_vm_draft_cpu(&mut self, cores: u16, cx: &mut Context<Self>) {
+        let clamped = cores.clamp(1, 128);
+        self.vm_draft.cpu_cores = clamped;
+        self.create_cpu_input
+            .update(cx, |input, cx| input.set_value(clamped.to_string(), cx));
+        self.create_vm_notice = None;
+        cx.notify();
+    }
+
+    pub fn set_vm_draft_ram_gib(&mut self, gib: u32, cx: &mut Context<Self>) {
+        let clamped = gib.clamp(1, 256);
+        self.vm_draft.memory_mib = clamped * 1024;
+        self.create_ram_input
+            .update(cx, |input, cx| input.set_value(clamped.to_string(), cx));
+        self.create_vm_notice = None;
+        cx.notify();
+    }
+
+    pub fn set_vm_draft_disk_gib(&mut self, gib: u32, cx: &mut Context<Self>) {
+        let clamped = gib.clamp(1, 16_384);
+        self.vm_draft.disk_size_gib = clamped;
+        self.create_disk_input
+            .update(cx, |input, cx| input.set_value(clamped.to_string(), cx));
+        self.create_vm_notice = None;
+        cx.notify();
+    }
+
+    pub fn set_edit_vm_cpu(&mut self, cores: u16, cx: &mut Context<Self>) {
+        let clamped = cores.clamp(1, 128);
+        self.update_editing_vm(|s| s.cpu_cores = clamped, cx);
+        self.edit_cpu_input
+            .update(cx, |input, cx| input.set_value(clamped.to_string(), cx));
+    }
+
+    pub fn set_edit_vm_ram_gib(&mut self, gib: u32, cx: &mut Context<Self>) {
+        let clamped = gib.clamp(1, 256);
+        self.update_editing_vm(|s| s.memory_mib = clamped * 1024, cx);
+        self.edit_ram_input
+            .update(cx, |input, cx| input.set_value(clamped.to_string(), cx));
+    }
+
+    pub fn set_settings_cpu(&mut self, cores: u16, cx: &mut Context<Self>) {
+        let clamped = cores.clamp(1, 128);
+        self.update_draft(|s| s.default_cpu_cores = clamped, cx);
+        self.settings_cpu_input
+            .update(cx, |input, cx| input.set_value(clamped.to_string(), cx));
+    }
+
+    pub fn set_settings_ram_gib(&mut self, gib: u32, cx: &mut Context<Self>) {
+        let clamped = gib.clamp(1, 256);
+        self.update_draft(|s| s.default_memory_mib = clamped * 1024, cx);
+        self.settings_ram_input
+            .update(cx, |input, cx| input.set_value(clamped.to_string(), cx));
+    }
+
+    pub fn set_settings_disk_gib(&mut self, gib: u32, cx: &mut Context<Self>) {
+        let clamped = gib.clamp(4, 16_384);
+        self.update_draft(|s| s.default_disk_size_gib = clamped, cx);
+        self.settings_disk_input
+            .update(cx, |input, cx| input.set_value(clamped.to_string(), cx));
+    }
+
+    pub fn sync_create_vm_inputs(&self, cx: &mut Context<Self>) {
+        let cpu = self.vm_draft.cpu_cores.to_string();
+        let ram = (self.vm_draft.memory_mib / 1024).max(1).to_string();
+        let disk = self.vm_draft.disk_size_gib.to_string();
+        self.create_cpu_input
+            .update(cx, |input, cx| input.set_value(cpu, cx));
+        self.create_ram_input
+            .update(cx, |input, cx| input.set_value(ram, cx));
+        self.create_disk_input
+            .update(cx, |input, cx| input.set_value(disk, cx));
+    }
+
+    pub fn sync_edit_vm_inputs(&self, cx: &mut Context<Self>) {
+        if let Some(vm) = self.editing_vm.as_ref().or_else(|| self.selected_vm()) {
+            let cpu = vm.cpu_cores.to_string();
+            let ram = (vm.memory_mib / 1024).max(1).to_string();
+            self.edit_cpu_input
+                .update(cx, |input, cx| input.set_value(cpu, cx));
+            self.edit_ram_input
+                .update(cx, |input, cx| input.set_value(ram, cx));
+        }
+    }
+
+    pub fn sync_settings_inputs(&self, cx: &mut Context<Self>) {
+        let cpu = self.draft_settings.default_cpu_cores.to_string();
+        let ram = (self.draft_settings.default_memory_mib / 1024)
+            .max(1)
+            .to_string();
+        let disk = self.draft_settings.default_disk_size_gib.to_string();
+        self.settings_cpu_input
+            .update(cx, |input, cx| input.set_value(cpu, cx));
+        self.settings_ram_input
+            .update(cx, |input, cx| input.set_value(ram, cx));
+        self.settings_disk_input
+            .update(cx, |input, cx| input.set_value(disk, cx));
     }
 
     pub fn build_create_vm_request(&self, cx: &Context<Self>) -> CreateVmRequest {
@@ -212,6 +812,9 @@ impl RustQApp {
             accelerator: self.vm_draft.accelerator,
             guest_resolution: self.vm_draft.guest_resolution,
             storage_dir: self.saved_settings.vm_storage_dir.clone(),
+            firmware: self.vm_draft.firmware,
+            boot_order: self.vm_draft.boot_order,
+            network: self.vm_draft.network.clone(),
         }
     }
 
@@ -225,6 +828,7 @@ impl RustQApp {
                     self.saved_settings.vm_storage_dir != self.draft_settings.vm_storage_dir;
                 self.saved_settings = self.draft_settings.clone();
                 self.vm_draft = VmDraft::from_settings(&self.saved_settings);
+                self.sync_create_vm_inputs(cx);
                 self.settings_notice = Some(FeedbackNotice {
                     message: self.translator.t("settings.saved_notice").to_string(),
                     tone: Tone::Success,
@@ -251,6 +855,7 @@ impl RustQApp {
         let default_machines = self.services.platform.directories().machines_dir.clone();
         self.draft_settings = AppSettings::with_default_machines_dir(default_machines);
         self.translator = Translator::new(self.draft_settings.language);
+        self.sync_settings_inputs(cx);
         self.settings_notice = Some(FeedbackNotice {
             message: self.translator.t("settings.reset_notice").to_string(),
             tone: Tone::Info,
@@ -328,33 +933,10 @@ impl RustQApp {
         .detach();
     }
 
-    pub fn begin_edit_vm(&mut self, vm_id: String, cx: &mut Context<Self>) {
-        if self.running_vm_ids.contains(&vm_id) {
-            self.dashboard_notice = Some(FeedbackNotice {
-                message: self
-                    .translator
-                    .t("dashboard.edit_running_warning")
-                    .to_string(),
-                tone: Tone::Warning,
-            });
-            cx.notify();
-            return;
-        }
-        if self.editing_vm.as_ref().map(|v| v.id.as_str()) == Some(vm_id.as_str()) {
-            self.editing_vm = None;
-            cx.notify();
-            return;
-        }
-        if let Some(spec) = self.machines.iter().find(|m| m.id == vm_id).cloned() {
-            self.confirm_delete_vm_id = None;
-            self.dashboard_notice = None;
-            self.editing_vm = Some(spec);
-            cx.notify();
-        }
-    }
-
     pub fn cancel_edit_vm(&mut self, cx: &mut Context<Self>) {
         self.editing_vm = None;
+        self.ensure_editing_selected_vm();
+        self.sync_edit_vm_inputs(cx);
         cx.notify();
     }
 
@@ -362,6 +944,7 @@ impl RustQApp {
     where
         F: FnOnce(&mut VmSpec),
     {
+        self.ensure_editing_selected_vm();
         if let Some(spec) = &mut self.editing_vm {
             mutate(spec);
             cx.notify();
@@ -417,7 +1000,7 @@ impl RustQApp {
                 match result {
                     Ok(saved) => {
                         info!(id = %saved.id, "updated VM configuration");
-                        app.editing_vm = None;
+                        app.editing_vm = Some(saved);
                         app.dashboard_notice = Some(FeedbackNotice {
                             message: app.translator.t("dashboard.vm_updated_notice").to_string(),
                             tone: Tone::Success,
@@ -450,7 +1033,18 @@ impl RustQApp {
 
             let _ = this.update(cx, |app, cx| {
                 match result {
-                    Ok(list) => app.machines = list,
+                    Ok(list) => {
+                        app.machines = list;
+                        let selection_valid = app
+                            .selected_vm_id
+                            .as_ref()
+                            .is_some_and(|id| app.machines.iter().any(|m| &m.id == id));
+                        if !selection_valid {
+                            app.selected_vm_id = app.machines.first().map(|m| m.id.clone());
+                        }
+                        app.sync_storage_and_clone_inputs(cx);
+                        app.refresh_selected_storage_metadata(cx);
+                    }
                     Err(err) => {
                         app.dashboard_notice = Some(FeedbackNotice {
                             message: err.to_string(),
@@ -471,6 +1065,8 @@ impl RustQApp {
             .running_vm_ids()
             .into_iter()
             .collect();
+        self.paused_vm_ids
+            .retain(|id| self.running_vm_ids.contains(id));
     }
 
     pub fn create_virtual_machine(&mut self, cx: &mut Context<Self>) {
@@ -527,9 +1123,12 @@ impl RustQApp {
                 match result {
                     Ok(created) => {
                         info!(id = %created.id, name = %created.name, "created VM and virtual disk");
+                        app.selected_vm_id = Some(created.id.clone());
+                        app.active_vm_tab = VmDetailTab::General;
                         app.vm_name_input
                             .update(cx, |input, cx| input.set_value("", cx));
                         app.vm_draft = VmDraft::from_settings(&app.saved_settings);
+                        app.sync_create_vm_inputs(cx);
                         app.dashboard_notice = Some(FeedbackNotice {
                             message: app.translator.t("dashboard.vm_created_notice").to_string(),
                             tone: Tone::Success,
@@ -633,6 +1232,49 @@ impl RustQApp {
         .detach();
     }
 
+    pub fn restart_vm(&mut self, vm_id: String, cx: &mut Context<Self>) {
+        let Some(installation) = self.detected_qemu().cloned() else {
+            return;
+        };
+        let Some(spec) = self.machines.iter().find(|m| m.id == vm_id).cloned() else {
+            return;
+        };
+        let resolved_accel = spec
+            .accelerator
+            .resolve(&self.capabilities.available_accelerators);
+        let runner = self.services.vm_runner.clone();
+
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let _ = runner.stop_vm(&vm_id);
+                    runner.start_vm(&installation, &spec, resolved_accel)
+                })
+                .await;
+
+            let _ = this.update(cx, |app, cx| {
+                app.sync_running_vms();
+                match result {
+                    Ok(_) => {
+                        app.dashboard_notice = Some(FeedbackNotice {
+                            message: app.translator.t("dashboard.vm_started_notice").to_string(),
+                            tone: Tone::Success,
+                        });
+                    }
+                    Err(err) => {
+                        app.dashboard_notice = Some(FeedbackNotice {
+                            message: err.to_string(),
+                            tone: Tone::Danger,
+                        });
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub fn request_delete_vm(&mut self, vm_id: String, cx: &mut Context<Self>) {
         self.editing_vm = None;
         self.confirm_delete_vm_id = Some(vm_id);
@@ -698,6 +1340,7 @@ impl RustQApp {
 
             let _ = this.update(cx, |app, cx| {
                 app.engine_state = EngineScanState::Completed(report);
+                app.refresh_selected_storage_metadata(cx);
                 cx.notify();
             });
         })
@@ -871,8 +1514,33 @@ impl RustQApp {
 impl Render for RustQApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = ThemePalette::resolve(self.draft_settings.theme, window.appearance());
-        self.vm_name_input
+        let name_slug = slugify_preview(self.vm_name_input.read(cx).value());
+        self.vm_name_input.update(cx, |input, _| {
+            input.set_theme(theme);
+            input.set_right_suffix(Some(name_slug));
+        });
+        self.inventory_filter_input
             .update(cx, |input, _| input.set_theme(theme));
+        for input in [
+            &self.create_cpu_input,
+            &self.create_ram_input,
+            &self.create_disk_input,
+            &self.edit_cpu_input,
+            &self.edit_ram_input,
+            &self.settings_cpu_input,
+            &self.settings_ram_input,
+            &self.settings_disk_input,
+            &self.snapshot_name_input,
+            &self.resize_disk_input,
+            &self.extra_disk_size_input,
+            &self.clone_vm_name_input,
+            &self.fwd_host_port_input,
+            &self.fwd_guest_port_input,
+            &self.fwd_label_input,
+            &self.qemu_arg_input,
+        ] {
+            input.update(cx, |inp, _| inp.set_theme(theme));
+        }
 
         div()
             .flex()
@@ -880,6 +1548,19 @@ impl Render for RustQApp {
             .size_full()
             .bg(theme.app_bg)
             .text_color(theme.text_primary)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+                let mods = event.keystroke.modifiers;
+                if mods.control || mods.platform {
+                    match event.keystroke.key.as_str() {
+                        "n" => this.navigate(NavRoute::CreateVm, cx),
+                        "," => this.navigate(NavRoute::Settings, cx),
+                        "1" => this.navigate(NavRoute::Dashboard, cx),
+                        "2" => this.navigate(NavRoute::CreateVm, cx),
+                        "3" => this.navigate(NavRoute::Downloads, cx),
+                        _ => {}
+                    }
+                }
+            }))
             .child(views::titlebar::render_titlebar(self, &theme, window, cx))
             .child(
                 div()
@@ -887,7 +1568,15 @@ impl Render for RustQApp {
                     .flex_1()
                     .min_h_0()
                     .child(views::sidebar::render_sidebar(self, &theme, cx))
-                    .child(
+                    .child(if self.route == NavRoute::Dashboard {
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .bg(theme.app_bg)
+                            .child(views::dashboard::render_dashboard(self, &theme, cx))
+                            .into_any_element()
+                    } else {
                         div()
                             .id("main-content-scroll")
                             .flex_1()
@@ -896,10 +1585,6 @@ impl Render for RustQApp {
                             .overflow_y_scroll()
                             .bg(theme.app_bg)
                             .child(match self.route {
-                                NavRoute::Dashboard => {
-                                    views::dashboard::render_dashboard(self, &theme, cx)
-                                        .into_any_element()
-                                }
                                 NavRoute::CreateVm => {
                                     views::create_vm::render_create_vm(self, &theme, cx)
                                         .into_any_element()
@@ -912,8 +1597,11 @@ impl Render for RustQApp {
                                     views::settings::render_settings(self, &theme, cx)
                                         .into_any_element()
                                 }
-                            }),
-                    ),
+                                NavRoute::Dashboard => div().into_any_element(),
+                            })
+                            .into_any_element()
+                    }),
             )
+            .child(views::sidebar::render_statusbar(self, &theme))
     }
 }

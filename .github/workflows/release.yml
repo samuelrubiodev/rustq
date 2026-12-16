@@ -5,6 +5,16 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0). Defaults to v<Cargo.toml version>."
+        required: false
+        type: string
+      draft:
+        description: "Publish as draft release"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -13,20 +23,38 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  build-portable:
-    name: Package (${{ matrix.target_label }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target_label: windows-x64
-            os: windows-latest
-            archive_ext: zip
+  build-windows:
+    name: Build Windows x64 Portable
+    runs-on: windows-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      zip_name: ${{ steps.meta.outputs.zip_name }}
+      sha256: ${{ steps.package.outputs.sha256 }}
+      size_mib: ${{ steps.package.outputs.size_mib }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Resolve release tag
+        id: meta
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "push") {
+            $tag = "${{ github.ref_name }}"
+          } elseif ("${{ inputs.tag }}" -ne "") {
+            $tag = "${{ inputs.tag }}"
+          } else {
+            $cargoToml = Get-Content -Raw "Cargo.toml"
+            if ($cargoToml -match '(?m)^version\s*=\s*"([^"]+)"') {
+              $tag = "v$($Matches[1])"
+            } else {
+              throw "Could not determine version from Cargo.toml"
+            }
+          }
+          $zipName = "RustQ-$tag-windows-x64-portable.zip"
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "zip_name=$zipName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Install Rust stable toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -34,40 +62,155 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
 
-      - name: Run unit tests before packaging
+      - name: Run workspace unit tests
         run: cargo test --workspace --locked
 
       - name: Build release binary
         run: cargo build --release --locked --bin RustQ
 
-      - name: Assemble Windows portable package
-        if: ${{ matrix.os == 'windows-latest' }}
+      - name: Package portable ZIP and SHA-256 checksum
+        id: package
         shell: pwsh
         run: |
-          $tag = "${{ github.ref_name }}"
-          $stage = "release-stage/RustQ"
+          $zipName = "${{ steps.meta.outputs.zip_name }}"
+          $stage = "dist/RustQ"
+          $zipPath = "dist/$zipName"
+          $shaPath = "dist/$zipName.sha256"
+
           New-Item -ItemType Directory -Force -Path "$stage/LICENSES" | Out-Null
           New-Item -ItemType Directory -Force -Path "$stage/data/machines" | Out-Null
           Copy-Item "target/release/RustQ.exe" "$stage/RustQ.exe"
           New-Item -ItemType File -Force -Path "$stage/portable.flag" | Out-Null
           Copy-Item -Recurse "resources" "$stage/resources"
           if (Test-Path "LICENSE") { Copy-Item "LICENSE" "$stage/LICENSES/LICENSE" }
-          New-Item -ItemType Directory -Force -Path "release-out" | Out-Null
-          $zipName = "RustQ-$tag-${{ matrix.target_label }}-portable.zip"
-          $zipPath = "release-out/$zipName"
-          Compress-Archive -Path "$stage" -DestinationPath "$zipPath" -Force
-          $hash = (Get-FileHash -Algorithm SHA256 $zipPath).Hash.ToLower()
-          "$hash  $zipName" | Out-File -Encoding ascii "$zipPath.sha256"
+          if (Test-Path "README.md") { Copy-Item "README.md" "$stage/README.md" }
 
-      - name: Upload Actions artifact
+          Compress-Archive -Path "$stage" -DestinationPath $zipPath -Force
+
+          $hash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $zipName" | Out-File -FilePath $shaPath -NoNewline -Encoding ascii
+
+          $sizeBytes = (Get-Item $zipPath).Length
+          $sizeMib = [math]::Round($sizeBytes / 1MB, 2)
+
+          "sha256=$hash" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "size_mib=$sizeMib" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Upload release assets
         uses: actions/upload-artifact@v4
         with:
-          name: RustQ-${{ matrix.target_label }}-portable
-          path: release-out/*
+          name: release-assets
+          path: |
+            dist/${{ steps.meta.outputs.zip_name }}
+            dist/${{ steps.meta.outputs.zip_name }}.sha256
+          retention-days: 7
 
-      - name: Publish to GitHub Releases
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+  publish-release:
+    name: Publish GitHub Release
+    runs-on: ubuntu-24.04
+    needs: [build-windows]
+
+    steps:
+      - name: Checkout full git history
+        uses: actions/checkout@v4
         with:
-          files: release-out/*
-          generate_release_notes: true
+          fetch-depth: 0
+
+      - name: Download release assets
+        uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+          path: release-assets
+
+      - name: Generate release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.build-windows.outputs.tag }}
+          ZIP_NAME: ${{ needs.build-windows.outputs.zip_name }}
+          ZIP_SHA256: ${{ needs.build-windows.outputs.sha256 }}
+          ZIP_SIZE_MIB: ${{ needs.build-windows.outputs.size_mib }}
+        run: |
+          set -euo pipefail
+
+          PREV_TAG=$(git tag --sort=-v:refname | grep -v "^${RELEASE_TAG}$" | head -n 1 || true)
+
+          cat <<EOF > release-notes.md
+          ## Downloads
+
+          | File | Platform | Size | SHA-256 |
+          | --- | --- | --- | --- |
+          | \`${ZIP_NAME}\` | Windows x64 (Portable) | ${ZIP_SIZE_MIB} MiB | \`${ZIP_SHA256}\` |
+
+          ### Quick Start (Windows x64)
+          1. Download and extract \`${ZIP_NAME}\`.
+          2. Run \`RustQ.exe\` (portable mode is pre-enabled via \`portable.flag\`).
+          3. RustQ automatically detects an existing QEMU installation, or you can import a portable QEMU ZIP from **Downloads & Engine**.
+
+          EOF
+
+          # Try GitHub's native categorized release notes (based on merged PRs and .github/release.yml)
+          API_ARGS=(-f "tag_name=${RELEASE_TAG}" -f "target_commitish=${GITHUB_SHA}")
+          if [ -n "${PREV_TAG}" ]; then
+            API_ARGS+=(-f "previous_tag_name=${PREV_TAG}")
+          fi
+
+          GH_NOTES=$(gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" "${API_ARGS[@]}" --jq '.body' 2>/dev/null || true)
+
+          if [ -n "${GH_NOTES}" ]; then
+            echo "${GH_NOTES}" >> release-notes.md
+            echo "" >> release-notes.md
+          fi
+
+          # Append categorized commit summary since previous tag for direct commits
+          if [ -n "${PREV_TAG}" ]; then
+            RANGE="${PREV_TAG}..HEAD"
+          else
+            RANGE="HEAD"
+          fi
+
+          FEATS=$(git log "${RANGE}" --no-merges --grep='^feat' --pretty=format:'- %s (`%h`)' || true)
+          FIXES=$(git log "${RANGE}" --no-merges --grep='^fix' --pretty=format:'- %s (`%h`)' || true)
+          OTHER=$(git log "${RANGE}" --no-merges --invert-grep --grep='^feat' --grep='^fix' --pretty=format:'- %s (`%h`)' || true)
+
+          if [ -n "${FEATS}${FIXES}${OTHER}" ]; then
+            echo "## Commit Summary" >> release-notes.md
+            echo "" >> release-notes.md
+            if [ -n "${FEATS}" ]; then
+              echo "### Features" >> release-notes.md
+              echo "${FEATS}" >> release-notes.md
+              echo "" >> release-notes.md
+            fi
+            if [ -n "${FIXES}" ]; then
+              echo "### Fixes" >> release-notes.md
+              echo "${FIXES}" >> release-notes.md
+              echo "" >> release-notes.md
+            fi
+            if [ -n "${OTHER}" ]; then
+              echo "### Maintenance & Docs" >> release-notes.md
+              echo "${OTHER}" >> release-notes.md
+              echo "" >> release-notes.md
+            fi
+          fi
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.build-windows.outputs.tag }}
+          IS_DRAFT: ${{ inputs.draft == true }}
+        run: |
+          set -euo pipefail
+
+          FLAGS=(--title "RustQ ${RELEASE_TAG}" --notes-file release-notes.md)
+          if [[ "${RELEASE_TAG}" == *-* ]]; then
+            FLAGS+=(--prerelease)
+          fi
+          if [ "${IS_DRAFT}" = "true" ]; then
+            FLAGS+=(--draft)
+          fi
+
+          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            gh release edit "${RELEASE_TAG}" "${FLAGS[@]}"
+            gh release upload "${RELEASE_TAG}" release-assets/* --clobber
+          else
+            gh release create "${RELEASE_TAG}" release-assets/* --target "${GITHUB_SHA}" "${FLAGS[@]}"
+          fi

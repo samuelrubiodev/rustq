@@ -47,6 +47,10 @@ impl EmbeddedAssets {
             "icons/disc.svg" => Some(include_bytes!("../../../resources/icons/disc.svg")),
             "icons/search.svg" => Some(include_bytes!("../../../resources/icons/search.svg")),
             "icons/terminal.svg" => Some(include_bytes!("../../../resources/icons/terminal.svg")),
+            "icons/copy.svg" => Some(include_bytes!("../../../resources/icons/copy.svg")),
+            "icons/info.svg" => Some(include_bytes!("../../../resources/icons/info.svg")),
+            "icons/plus.svg" => Some(include_bytes!("../../../resources/icons/plus.svg")),
+            "icons/sliders.svg" => Some(include_bytes!("../../../resources/icons/sliders.svg")),
             _ => None,
         }
     }
@@ -84,6 +88,10 @@ impl AssetSource for EmbeddedAssets {
                 "icons/disc.svg".into(),
                 "icons/search.svg".into(),
                 "icons/terminal.svg".into(),
+                "icons/copy.svg".into(),
+                "icons/info.svg".into(),
+                "icons/plus.svg".into(),
+                "icons/sliders.svg".into(),
             ])
         } else {
             Ok(Vec::new())

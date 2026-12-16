@@ -68,7 +68,7 @@ pub trait DiskManager: Send + Sync {
     fn delete_snapshot(&self, qemu_img: &Path, disk_path: &Path, name: &str) -> CoreResult<()>;
 }
 
-/// QEMU VM process lifecycle and QMP control port implemented by `rustq-qemu`.
+/// QEMU VM process lifecycle, QMP control, and live log capture port implemented by `rustq-qemu`.
 pub trait VmProcessManager: Send + Sync {
     fn start_vm(
         &self,
@@ -89,6 +89,10 @@ pub trait VmProcessManager: Send + Sync {
     /// Returns the live state (`Stopped`, `Running`, or `Paused`) for a VM.
     fn vm_run_state(&self, vm_id: &str) -> VmRunState;
     fn running_vm_ids(&self) -> Vec<String>;
+    /// Returns captured QEMU stdout/stderr diagnostic lines for a VM.
+    fn vm_logs(&self, vm_id: &str) -> Vec<String>;
+    /// Clears the captured diagnostic log buffer for a VM.
+    fn clear_vm_logs(&self, vm_id: &str);
     fn command_preview(
         &self,
         installation: Option<&QemuInstallation>,

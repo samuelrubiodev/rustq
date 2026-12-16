@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -144,6 +145,547 @@ impl DiskFormat {
             DiskFormat::Raw => "raw",
         }
     }
+}
+
+/// Firmware type used to boot a virtual machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum FirmwareMode {
+    /// Legacy SeaBIOS firmware (default for maximum compatibility).
+    #[default]
+    Bios,
+    /// Modern UEFI firmware backed by OVMF / EDK2 pflash images.
+    Uefi,
+}
+
+impl FirmwareMode {
+    pub const ALL: [FirmwareMode; 2] = [FirmwareMode::Bios, FirmwareMode::Uefi];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            FirmwareMode::Bios => "BIOS",
+            FirmwareMode::Uefi => "UEFI (OVMF)",
+        }
+    }
+}
+
+/// Boot device priority order passed to QEMU `-boot`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum BootOrder {
+    /// Try primary disk first, then ISO/CD-ROM (`order=dc`).
+    #[default]
+    DiskThenIso,
+    /// Try ISO/CD-ROM first, then primary disk (`order=cd`).
+    IsoThenDisk,
+    /// Enable interactive firmware boot menu (`order=dc,menu=on`).
+    BootMenu,
+}
+
+impl BootOrder {
+    pub const ALL: [BootOrder; 3] = [
+        BootOrder::DiskThenIso,
+        BootOrder::IsoThenDisk,
+        BootOrder::BootMenu,
+    ];
+
+    pub fn qemu_arg(self) -> &'static str {
+        match self {
+            BootOrder::DiskThenIso => "order=dc",
+            BootOrder::IsoThenDisk => "order=cd",
+            BootOrder::BootMenu => "order=dc,menu=on",
+        }
+    }
+}
+
+/// Networking mode for a virtual machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum NetworkMode {
+    /// User-mode NAT with optional host-to-guest port forwarding (`-netdev user`).
+    #[default]
+    UserNat,
+    /// Fully isolated VM with no network interface (`-nic none`).
+    Isolated,
+}
+
+impl NetworkMode {
+    pub const ALL: [NetworkMode; 2] = [NetworkMode::UserNat, NetworkMode::Isolated];
+}
+
+/// Virtual NIC hardware model exposed to the guest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum NicModel {
+    /// Paravirtualized high-performance VirtIO NIC (`virtio-net-pci`).
+    VirtioNet,
+    /// Intel Gigabit Ethernet (`e1000`, broad out-of-the-box OS support).
+    #[default]
+    E1000,
+    /// Legacy Realtek 8139 (`rtl8139`).
+    Rtl8139,
+}
+
+impl NicModel {
+    pub const ALL: [NicModel; 3] = [NicModel::VirtioNet, NicModel::E1000, NicModel::Rtl8139];
+
+    pub fn qemu_device(self) -> &'static str {
+        match self {
+            NicModel::VirtioNet => "virtio-net-pci",
+            NicModel::E1000 => "e1000",
+            NicModel::Rtl8139 => "rtl8139",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        self.qemu_device()
+    }
+}
+
+/// Transport protocol for a QEMU NAT `hostfwd` rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum PortProtocol {
+    #[default]
+    Tcp,
+    Udp,
+}
+
+impl PortProtocol {
+    pub const ALL: [PortProtocol; 2] = [PortProtocol::Tcp, PortProtocol::Udp];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PortProtocol::Tcp => "tcp",
+            PortProtocol::Udp => "udp",
+        }
+    }
+}
+
+/// Host-to-guest NAT port forwarding rule (`hostfwd=<proto>::<host_port>-:<guest_port>`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PortForwardRule {
+    pub protocol: PortProtocol,
+    pub host_port: u16,
+    pub guest_port: u16,
+    #[serde(default)]
+    pub label: String,
+}
+
+impl PortForwardRule {
+    pub fn validate(&self) -> CoreResult<()> {
+        if self.host_port == 0 {
+            return Err(CoreError::Validation(
+                "Host port must be between 1 and 65535".into(),
+            ));
+        }
+        if self.guest_port == 0 {
+            return Err(CoreError::Validation(
+                "Guest port must be between 1 and 65535".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn qemu_hostfwd_arg(&self) -> String {
+        format!(
+            "hostfwd={}::{}-:{}",
+            self.protocol.as_str(),
+            self.host_port,
+            self.guest_port
+        )
+    }
+}
+
+/// Persistent network configuration stored inside `VmSpec`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkConfig {
+    #[serde(default)]
+    pub mode: NetworkMode,
+    #[serde(default)]
+    pub model: NicModel,
+    #[serde(default)]
+    pub port_forwards: Vec<PortForwardRule>,
+}
+
+impl Default for NetworkConfig {
+    fn default() -> Self {
+        Self {
+            mode: NetworkMode::UserNat,
+            model: NicModel::E1000,
+            port_forwards: Vec::new(),
+        }
+    }
+}
+
+impl NetworkConfig {
+    pub fn validate(&self) -> CoreResult<()> {
+        let mut seen_host_ports: HashSet<(PortProtocol, u16)> = HashSet::new();
+        for rule in &self.port_forwards {
+            rule.validate()?;
+            if !seen_host_ports.insert((rule.protocol, rule.host_port)) {
+                return Err(CoreError::Validation(format!(
+                    "Duplicate {} host port forwarding rule for port {}",
+                    rule.protocol.as_str().to_uppercase(),
+                    rule.host_port
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Classification of the host processor architecture for automatic QEMU compatibility presets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum HostCpuProfile {
+    /// Intel 12th/13th/14th Gen or Core Ultra hybrid (P-core + E-core) CPU.
+    IntelHybrid,
+    /// Non-hybrid Intel x86_64 processor.
+    IntelStandard,
+    /// AMD Ryzen / EPYC / Threadripper x86_64 processor.
+    AmdRyzen,
+    /// ARM64 host processor (Apple Silicon or Linux ARM64).
+    Arm64,
+    /// Generic or undetected host processor.
+    #[default]
+    Generic,
+}
+
+impl HostCpuProfile {
+    /// Classifies a host CPU from its OS brand string and architecture.
+    pub fn classify(cpu_model: Option<&str>, arch: &str) -> Self {
+        if arch.eq_ignore_ascii_case("aarch64") || arch.eq_ignore_ascii_case("arm64") {
+            return Self::Arm64;
+        }
+        let Some(raw) = cpu_model else {
+            return Self::Generic;
+        };
+        let lower = raw.to_ascii_lowercase();
+        if lower.contains("apple") {
+            return Self::Arm64;
+        }
+
+        const HYBRID_MARKERS: &[&str] = &[
+            "12th gen",
+            "13th gen",
+            "14th gen",
+            "core(tm) ultra",
+            "core ultra",
+            "alder lake",
+            "raptor lake",
+            "meteor lake",
+            "arrow lake",
+            "lunar lake",
+            "i3-12",
+            "i5-12",
+            "i7-12",
+            "i9-12",
+            "i3-13",
+            "i5-13",
+            "i7-13",
+            "i9-13",
+            "i3-14",
+            "i5-14",
+            "i7-14",
+            "i9-14",
+            " n100",
+            " n200",
+            " n300",
+            " n305",
+        ];
+        if HYBRID_MARKERS.iter().any(|m| lower.contains(m)) {
+            return Self::IntelHybrid;
+        }
+        if lower.contains("intel") {
+            return Self::IntelStandard;
+        }
+        if lower.contains("amd")
+            || lower.contains("ryzen")
+            || lower.contains("epyc")
+            || lower.contains("threadripper")
+        {
+            return Self::AmdRyzen;
+        }
+        Self::Generic
+    }
+
+    pub fn is_hybrid(self) -> bool {
+        self == Self::IntelHybrid
+    }
+
+    /// Returns the recommended x86_64 `-cpu` value for the given host CPU and accelerator.
+    ///
+    /// Under WHPX on Windows, disabling `tsc-deadline` avoids `WHvX64RegisterTscDeadline`
+    /// (`00002095`, `hr=c0350005`) timer hangs, and stripping `hle`/`rtm`/`arat` suppresses
+    /// unsupported CPUID warnings. On 12th–14th Gen / Core Ultra hybrid Intel hosts,
+    /// `Westmere` avoids known WHPX boot freezes seen with Haswell/Broadwell/Skylake
+    /// while retaining SSE4.2, POPCNT, and AES-NI required by Windows 11.
+    pub fn recommended_x86_64_cpu(self, accel: AcceleratorKind) -> &'static str {
+        match accel {
+            AcceleratorKind::Whpx => match self {
+                Self::IntelHybrid => "Westmere,-svm,-vmx,-tsc-deadline,-arat",
+                Self::IntelStandard => "Skylake-Client,-svm,-vmx,-hle,-rtm,-tsc-deadline,-arat",
+                Self::AmdRyzen => "Haswell,-svm,-vmx,-hle,-rtm,-tsc-deadline,-arat",
+                Self::Arm64 => "max",
+                Self::Generic => "Nehalem,-svm,-vmx,-tsc-deadline,-arat",
+            },
+            AcceleratorKind::Kvm | AcceleratorKind::Hvf => "host",
+            AcceleratorKind::Tcg | AcceleratorKind::Auto => "max",
+        }
+    }
+
+    /// Whether WHPX `kernel-irqchip=off` is recommended automatically for this host CPU.
+    ///
+    /// On Windows 11 and modern QEMU (10+/11+), WHPX's in-kernel Hyper-V APIC controller
+    /// is required for reliable OVMF/UEFI SMP boot; forcing `kernel-irqchip=off` stalls
+    /// TianoCore on multi-vCPU guests. Users on legacy Windows 10 hosts can still opt into
+    /// `WhpxIrqchipMode::Off` explicitly in Advanced settings.
+    pub fn recommends_whpx_irqchip_off(self) -> bool {
+        false
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::IntelHybrid => "Intel Hybrid (P+E)",
+            Self::IntelStandard => "Intel x86_64",
+            Self::AmdRyzen => "AMD Ryzen / EPYC",
+            Self::Arm64 => "ARM64",
+            Self::Generic => "Generic x86_64",
+        }
+    }
+}
+
+/// Guest CPU model preset passed to QEMU `-cpu`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum CpuModelPreset {
+    /// Automatically choose the safest compatible CPU model for the host CPU & accelerator.
+    #[default]
+    Auto,
+    /// Intel Westmere without nested VMX/SVM (most reliable on Intel 12th–14th Gen hybrid WHPX; supports SSE4.2/POPCNT/AES-NI).
+    Westmere,
+    /// Intel Skylake-Client without nested VMX/SVM (modern x86_64 feature set).
+    SkylakeClient,
+    /// Intel Haswell without nested VMX/SVM (high compatibility on WHPX & AMD/Intel hosts).
+    Haswell,
+    /// Intel Nehalem without nested VMX/SVM (broad legacy compatibility).
+    Nehalem,
+    /// All features supported by the accelerator (`max`).
+    Max,
+    /// Direct host passthrough (`host`, best on KVM/HVF).
+    Host,
+    /// QEMU default generic x86_64 (`qemu64`).
+    Qemu64,
+}
+
+impl CpuModelPreset {
+    pub const ALL: [CpuModelPreset; 8] = [
+        CpuModelPreset::Auto,
+        CpuModelPreset::Westmere,
+        CpuModelPreset::SkylakeClient,
+        CpuModelPreset::Haswell,
+        CpuModelPreset::Nehalem,
+        CpuModelPreset::Max,
+        CpuModelPreset::Host,
+        CpuModelPreset::Qemu64,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::Westmere => "Westmere",
+            Self::SkylakeClient => "Skylake-Client",
+            Self::Haswell => "Haswell",
+            Self::Nehalem => "Nehalem",
+            Self::Max => "max",
+            Self::Host => "host",
+            Self::Qemu64 => "qemu64",
+        }
+    }
+
+    /// Resolves this preset to the base QEMU `-cpu` argument string for `x86_64`.
+    pub fn resolve_x86_64(
+        self,
+        accel: AcceleratorKind,
+        host_profile: HostCpuProfile,
+    ) -> &'static str {
+        match self {
+            Self::Auto => host_profile.recommended_x86_64_cpu(accel),
+            Self::Westmere => match accel {
+                AcceleratorKind::Whpx => "Westmere,-svm,-vmx,-tsc-deadline,-arat",
+                _ => "Westmere,-svm,-vmx",
+            },
+            Self::SkylakeClient => match accel {
+                AcceleratorKind::Whpx => "Skylake-Client,-svm,-vmx,-hle,-rtm,-tsc-deadline,-arat",
+                _ => "Skylake-Client,-svm,-vmx",
+            },
+            Self::Haswell => match accel {
+                AcceleratorKind::Whpx => "Haswell,-svm,-vmx,-hle,-rtm,-tsc-deadline,-arat",
+                _ => "Haswell,-svm,-vmx",
+            },
+            Self::Nehalem => match accel {
+                AcceleratorKind::Whpx => "Nehalem,-svm,-vmx,-tsc-deadline,-arat",
+                _ => "Nehalem,-svm,-vmx",
+            },
+            Self::Max => "max",
+            Self::Host => "host",
+            Self::Qemu64 => "qemu64",
+        }
+    }
+}
+
+/// Controls WHPX `kernel-irqchip` behavior on Windows hosts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum WhpxIrqchipMode {
+    /// Keep WHPX in-kernel irqchip enabled by default (recommended for Windows 11 and QEMU 10+/11+).
+    #[default]
+    Auto,
+    /// Force `-accel whpx,kernel-irqchip=off` (legacy Windows 10 / debugging fallback).
+    Off,
+    /// Explicitly keep QEMU's default WHPX in-kernel irqchip enabled.
+    On,
+}
+
+impl WhpxIrqchipMode {
+    pub const ALL: [WhpxIrqchipMode; 3] = [
+        WhpxIrqchipMode::Auto,
+        WhpxIrqchipMode::Off,
+        WhpxIrqchipMode::On,
+    ];
+
+    pub fn should_disable_irqchip(self, host_profile: HostCpuProfile) -> bool {
+        match self {
+            Self::Auto => host_profile.recommends_whpx_irqchip_off(),
+            Self::Off => true,
+            Self::On => false,
+        }
+    }
+}
+
+/// Per-VM advanced QEMU execution tuning persisted in `vm.toml`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct QemuTuningConfig {
+    #[serde(default)]
+    pub cpu_model: CpuModelPreset,
+    #[serde(default)]
+    pub whpx_irqchip: WhpxIrqchipMode,
+    #[serde(default)]
+    pub hyperv_enlightenments: bool,
+    #[serde(default)]
+    pub extra_args: Vec<String>,
+}
+
+/// Splits a raw QEMU argument string into tokens while honoring single and double quotes.
+pub fn split_qemu_args(raw: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+
+    for ch in raw.chars() {
+        match quote {
+            Some(q) if ch == q => {
+                quote = None;
+            }
+            Some(_) => current.push(ch),
+            None if ch == '"' || ch == '\'' => {
+                quote = Some(ch);
+            }
+            None if ch.is_whitespace() => {
+                if !current.is_empty() {
+                    args.push(std::mem::take(&mut current));
+                }
+            }
+            None => current.push(ch),
+        }
+    }
+    if !current.is_empty() {
+        args.push(current);
+    }
+    args
+}
+
+/// Quick creation profile that pre-populates recommended VM hardware defaults.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum VmPreset {
+    LinuxDesktop,
+    LinuxServer,
+    Windows,
+    LightLab,
+}
+
+/// Recommended hardware and firmware values computed for a `VmPreset`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VmPresetValues {
+    pub cpu_cores: u16,
+    pub memory_mib: u32,
+    pub disk_size_gib: u32,
+    pub firmware: FirmwareMode,
+    pub nic_model: NicModel,
+    pub guest_resolution: Resolution,
+    pub hyperv_enlightenments: bool,
+}
+
+impl VmPreset {
+    pub const ALL: [VmPreset; 4] = [
+        VmPreset::LinuxDesktop,
+        VmPreset::LinuxServer,
+        VmPreset::Windows,
+        VmPreset::LightLab,
+    ];
+
+    /// Computes sensible resource defaults clamped to the host machine's capabilities.
+    pub fn defaults_for_host(self, host_cpus: u16, host_ram_gib: Option<u32>) -> VmPresetValues {
+        let max_cpus = host_cpus.clamp(1, 128);
+        let max_ram_gib = host_ram_gib.unwrap_or(16).clamp(2, 256);
+
+        match self {
+            VmPreset::LinuxDesktop => VmPresetValues {
+                cpu_cores: 4.min(max_cpus),
+                memory_mib: 4.min(max_ram_gib) * 1024,
+                disk_size_gib: 40,
+                firmware: FirmwareMode::Uefi,
+                nic_model: NicModel::VirtioNet,
+                guest_resolution: Resolution::new(1920, 1080),
+                hyperv_enlightenments: false,
+            },
+            VmPreset::LinuxServer => VmPresetValues {
+                cpu_cores: 2.min(max_cpus),
+                memory_mib: 2.min(max_ram_gib) * 1024,
+                disk_size_gib: 24,
+                firmware: FirmwareMode::Bios,
+                nic_model: NicModel::VirtioNet,
+                guest_resolution: Resolution::new(1280, 720),
+                hyperv_enlightenments: false,
+            },
+            VmPreset::Windows => VmPresetValues {
+                cpu_cores: 4.min(max_cpus),
+                memory_mib: 8.min(max_ram_gib) * 1024,
+                disk_size_gib: 64,
+                firmware: FirmwareMode::Uefi,
+                nic_model: NicModel::E1000,
+                guest_resolution: Resolution::new(1920, 1080),
+                hyperv_enlightenments: true,
+            },
+            VmPreset::LightLab => VmPresetValues {
+                cpu_cores: 2.min(max_cpus),
+                memory_mib: 2.min(max_ram_gib) * 1024,
+                disk_size_gib: 16,
+                firmware: FirmwareMode::Bios,
+                nic_model: NicModel::E1000,
+                guest_resolution: Resolution::new(1280, 720),
+                hyperv_enlightenments: false,
+            },
+        }
+    }
+}
+
+/// Discovered OVMF / EDK2 UEFI firmware image paths on the host or inside QEMU.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OvmfFirmwarePaths {
+    pub code_path: PathBuf,
+    pub vars_template_path: Option<PathBuf>,
 }
 
 /// Resolution used for either the desktop window or the guest display.
@@ -303,6 +845,9 @@ pub struct CreateVmRequest {
     pub accelerator: AcceleratorKind,
     pub guest_resolution: Resolution,
     pub storage_dir: PathBuf,
+    pub firmware: FirmwareMode,
+    pub boot_order: BootOrder,
+    pub network: NetworkConfig,
 }
 
 impl CreateVmRequest {
@@ -330,6 +875,10 @@ impl CreateVmRequest {
             accelerator: self.accelerator,
             guest_resolution: self.guest_resolution,
             extra_disks: Vec::new(),
+            firmware: self.firmware,
+            boot_order: self.boot_order,
+            network: self.network.clone(),
+            qemu_tuning: QemuTuningConfig::default(),
         };
         spec.validate()?;
         Ok(spec)
@@ -352,6 +901,14 @@ pub struct VmSpec {
     pub guest_resolution: Resolution,
     #[serde(default)]
     pub extra_disks: Vec<ExtraDiskSpec>,
+    #[serde(default)]
+    pub firmware: FirmwareMode,
+    #[serde(default)]
+    pub boot_order: BootOrder,
+    #[serde(default)]
+    pub network: NetworkConfig,
+    #[serde(default)]
+    pub qemu_tuning: QemuTuningConfig,
 }
 
 impl VmSpec {
@@ -402,6 +959,7 @@ impl VmSpec {
                 ));
             }
         }
+        self.network.validate()?;
         Ok(())
     }
 }
@@ -459,6 +1017,8 @@ pub struct HostCapabilities {
     pub logical_cpus: u16,
     pub total_memory_mib: Option<u64>,
     pub available_accelerators: Vec<AcceleratorKind>,
+    pub cpu_model: Option<String>,
+    pub cpu_profile: HostCpuProfile,
 }
 
 impl HostCapabilities {

@@ -1,5 +1,5 @@
 use gpui::{Context, IntoElement, SharedString, div, prelude::*, px};
-use rustq_core::{AcceleratorKind, Architecture, DiskFormat, Resolution};
+use rustq_core::{AcceleratorKind, Architecture, DiskFormat, FirmwareMode, Resolution, VmPreset};
 
 use crate::app::{RustQApp, slugify_preview};
 use crate::components::{
@@ -194,13 +194,48 @@ pub fn render_create_vm(
                         .items_start()
                         .gap(px(36.0))
                         .child(
-                            // Left Column: 3 numbered steps
+                            // Left Column: Quick presets + 3 numbered steps
                             div()
                                 .flex_1()
                                 .min_w_0()
                                 .flex()
                                 .flex_col()
                                 .gap(px(26.0))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(8.0))
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(theme.text_muted)
+                                                .child(t.t("create_vm.presets_label").to_string()),
+                                        )
+                                        .child(
+                                            div().flex().flex_wrap().gap(px(6.0)).children(
+                                                [
+                                                    (VmPreset::LinuxDesktop, "create_vm.preset_linux_desktop"),
+                                                    (VmPreset::LinuxServer, "create_vm.preset_linux_server"),
+                                                    (VmPreset::Windows, "create_vm.preset_windows"),
+                                                    (VmPreset::LightLab, "create_vm.preset_light_lab"),
+                                                ]
+                                                .into_iter()
+                                                .map(|(preset, key)| {
+                                                    segmented_option(
+                                                        SharedString::from(format!("create-preset-{key}")),
+                                                        t.t(key).to_string(),
+                                                        draft.active_preset == Some(preset),
+                                                        theme,
+                                                        on_app(cx, move |this, cx| {
+                                                            this.apply_vm_preset(preset, cx);
+                                                        }),
+                                                    )
+                                                }),
+                                            ),
+                                        ),
+                                )
                                 .child(
                                     // Step 1: Sistema
                                     div()
@@ -726,6 +761,44 @@ pub fn render_create_vm(
                                                     .flex()
                                                     .flex_col()
                                                     .gap(px(14.0))
+                                                    .child(
+                                                        div()
+                                                            .flex()
+                                                            .flex_col()
+                                                            .gap(px(6.0))
+                                                            .child(
+                                                                div()
+                                                                    .text_xs()
+                                                                    .text_color(
+                                                                        theme.text_secondary,
+                                                                    )
+                                                                    .child(
+                                                                        t.t("create_vm.field_firmware")
+                                                                            .to_string(),
+                                                                    ),
+                                                            )
+                                                            .child(
+                                                                div().flex().flex_wrap().gap(px(6.0)).children(
+                                                                    FirmwareMode::ALL.into_iter().map(|fw| {
+                                                                        segmented_option(
+                                                                            SharedString::from(format!(
+                                                                                "create-fw-{}",
+                                                                                fw.label()
+                                                                            )),
+                                                                            fw.label().to_string(),
+                                                                            draft.firmware == fw,
+                                                                            theme,
+                                                                            on_app(cx, move |this, cx| {
+                                                                                this.update_vm_draft(
+                                                                                    |d| d.firmware = fw,
+                                                                                    cx,
+                                                                                );
+                                                                            }),
+                                                                        )
+                                                                    }),
+                                                                ),
+                                                            ),
+                                                    )
                                                     .child(
                                                         div()
                                                             .flex()

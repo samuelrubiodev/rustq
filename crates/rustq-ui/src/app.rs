@@ -3,11 +3,15 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use gpui::{ClipboardItem, Context, Entity, PathPromptOptions, Render, Window, div, prelude::*};
+use gpui::{
+    ClipboardItem, Context, Entity, KeyDownEvent, PathPromptOptions, Render, Window, div,
+    prelude::*,
+};
 use rustq_core::{
-    AcceleratorKind, AppServices, AppSettings, Architecture, CreateVmRequest, DiskFormat, DiskInfo,
-    HostCapabilities, QemuDetectionReport, QemuInstallation, Resolution, RuntimeInstallPlan,
-    RuntimeInstallStage, VmRunState, VmSnapshot, VmSpec,
+    AcceleratorKind, AppServices, AppSettings, Architecture, BootOrder, CreateVmRequest,
+    DiskFormat, DiskInfo, FirmwareMode, HostCapabilities, NetworkConfig, PortProtocol,
+    QemuDetectionReport, QemuInstallation, Resolution, RuntimeInstallPlan, RuntimeInstallStage,
+    VmPreset, VmRunState, VmSnapshot, VmSpec,
 };
 use tracing::{error, info};
 
@@ -38,7 +42,16 @@ pub enum VmDetailTab {
     Storage,
     Snapshots,
     Network,
+    Logs,
     Advanced,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum InventoryStatusFilter {
+    #[default]
+    All,
+    Running,
+    Stopped,
 }
 
 #[derive(Debug, Clone)]
@@ -57,6 +70,10 @@ pub struct VmDraft {
     pub iso_path: Option<PathBuf>,
     pub accelerator: AcceleratorKind,
     pub guest_resolution: Resolution,
+    pub firmware: FirmwareMode,
+    pub boot_order: BootOrder,
+    pub network: NetworkConfig,
+    pub active_preset: Option<VmPreset>,
 }
 
 impl VmDraft {
@@ -70,6 +87,10 @@ impl VmDraft {
             iso_path: None,
             accelerator: s.preferred_accelerator,
             guest_resolution: s.guest_resolution,
+            firmware: FirmwareMode::Bios,
+            boot_order: BootOrder::DiskThenIso,
+            network: NetworkConfig::default(),
+            active_preset: None,
         }
     }
 }
@@ -113,6 +134,12 @@ pub struct RustQApp {
     pub selected_vm_id: Option<String>,
     pub active_vm_tab: VmDetailTab,
     pub inventory_filter_input: Entity<TextInput>,
+    pub inventory_status_filter: InventoryStatusFilter,
+    pub vm_logs_cache: Vec<String>,
+    pub fwd_protocol: PortProtocol,
+    pub fwd_host_port_input: Entity<TextInput>,
+    pub fwd_guest_port_input: Entity<TextInput>,
+    pub fwd_label_input: Entity<TextInput>,
     pub show_vm_command: bool,
     pub editing_vm: Option<VmSpec>,
     pub confirm_delete_vm_id: Option<String>,
@@ -329,6 +356,16 @@ impl RustQApp {
             .with_numeric_pill("GiB")
         });
         let clone_placeholder = translator.t("dashboard.clone_vm_placeholder").to_string();
+        let fwd_host_port_input = cx.new(|cx| {
+            TextInput::new("fwd-host-port", "", "2222", ThemePalette::dark(), cx).with_compact(true)
+        });
+        let fwd_guest_port_input = cx.new(|cx| {
+            TextInput::new("fwd-guest-port", "", "22", ThemePalette::dark(), cx).with_compact(true)
+        });
+        let fwd_label_input = cx.new(|cx| {
+            TextInput::new("fwd-label", "", "SSH", ThemePalette::dark(), cx).with_compact(true)
+        });
+
         let clone_vm_name_input = cx.new(|cx| {
             TextInput::new(
                 "clone-vm-name-input",
@@ -380,6 +417,12 @@ impl RustQApp {
             selected_vm_id: None,
             active_vm_tab: VmDetailTab::General,
             inventory_filter_input,
+            inventory_status_filter: InventoryStatusFilter::All,
+            vm_logs_cache: Vec::new(),
+            fwd_protocol: PortProtocol::Tcp,
+            fwd_host_port_input,
+            fwd_guest_port_input,
+            fwd_label_input,
             show_vm_command: false,
             editing_vm: None,
             confirm_delete_vm_id: None,
@@ -429,9 +472,20 @@ impl RustQApp {
                     }
                 }
                 let updated = this.update(cx, |app, cx| {
+                    let mut changed = false;
                     if app.running_vm_ids != live_ids || app.paused_vm_ids != paused_ids {
                         app.running_vm_ids = live_ids;
                         app.paused_vm_ids = paused_ids;
+                        changed = true;
+                    }
+                    if let Some(vm) = app.selected_vm() {
+                        let fresh_logs = app.services.vm_runner.vm_logs(&vm.id);
+                        if app.vm_logs_cache != fresh_logs {
+                            app.vm_logs_cache = fresh_logs;
+                            changed = true;
+                        }
+                    }
+                    if changed {
                         cx.notify();
                     }
                 });
@@ -468,6 +522,7 @@ impl RustQApp {
             self.dashboard_notice = None;
             self.selected_disk_info = None;
             self.selected_snapshots.clear();
+            self.refresh_selected_vm_logs(cx);
             if matches!(
                 self.active_vm_tab,
                 VmDetailTab::Hardware | VmDetailTab::Storage
@@ -742,6 +797,9 @@ impl RustQApp {
             accelerator: self.vm_draft.accelerator,
             guest_resolution: self.vm_draft.guest_resolution,
             storage_dir: self.saved_settings.vm_storage_dir.clone(),
+            firmware: self.vm_draft.firmware,
+            boot_order: self.vm_draft.boot_order,
+            network: self.vm_draft.network.clone(),
         }
     }
 
@@ -1461,6 +1519,9 @@ impl Render for RustQApp {
             &self.resize_disk_input,
             &self.extra_disk_size_input,
             &self.clone_vm_name_input,
+            &self.fwd_host_port_input,
+            &self.fwd_guest_port_input,
+            &self.fwd_label_input,
         ] {
             input.update(cx, |inp, _| inp.set_theme(theme));
         }
@@ -1471,6 +1532,19 @@ impl Render for RustQApp {
             .size_full()
             .bg(theme.app_bg)
             .text_color(theme.text_primary)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+                let mods = event.keystroke.modifiers;
+                if mods.control || mods.platform {
+                    match event.keystroke.key.as_str() {
+                        "n" => this.navigate(NavRoute::CreateVm, cx),
+                        "," => this.navigate(NavRoute::Settings, cx),
+                        "1" => this.navigate(NavRoute::Dashboard, cx),
+                        "2" => this.navigate(NavRoute::CreateVm, cx),
+                        "3" => this.navigate(NavRoute::Downloads, cx),
+                        _ => {}
+                    }
+                }
+            }))
             .child(views::titlebar::render_titlebar(self, &theme, window, cx))
             .child(
                 div()

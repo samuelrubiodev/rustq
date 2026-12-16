@@ -69,11 +69,37 @@ impl QemuCommandBuilder {
             args.push("order=dc".to_string());
         }
 
+        // Disable legacy default VGA and expose an explicit VirtIO display with EDID resolution.
+        args.push("-vga".to_string());
+        args.push("none".to_string());
+
+        let gpu_device = match spec.architecture {
+            Architecture::X86_64 => "virtio-vga",
+            Architecture::Aarch64 => "virtio-gpu-pci",
+        };
         args.push("-device".to_string());
         args.push(format!(
-            "virtio-vga,xres={},yres={}",
+            "{gpu_device},edid=on,xres={},yres={}",
             spec.guest_resolution.width, spec.guest_resolution.height
         ));
+
+        // Use zoom-to-fit so guest resolutions scale cleanly inside the host window without clipping.
+        args.push("-display".to_string());
+        #[cfg(target_os = "macos")]
+        args.push("cocoa,zoom-to-fit=on".to_string());
+        #[cfg(not(target_os = "macos"))]
+        args.push("gtk,zoom-to-fit=on".to_string());
+
+        // Attach a USB 3.0 controller with absolute pointer (usb-tablet) and USB keyboard
+        // so the mouse never traps, drifts, or desyncs across resolutions and DPI scaling.
+        args.extend([
+            "-device".to_string(),
+            "qemu-xhci".to_string(),
+            "-device".to_string(),
+            "usb-tablet".to_string(),
+            "-device".to_string(),
+            "usb-kbd".to_string(),
+        ]);
 
         args.push("-nic".to_string());
         args.push("user,model=e1000".to_string());

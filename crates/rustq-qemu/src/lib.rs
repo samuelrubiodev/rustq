@@ -187,7 +187,14 @@ mod tests {
         assert!(args.contains(&"-accel".to_string()));
         assert!(args.contains(&"whpx".to_string()));
         assert!(args.contains(&"4096M".to_string()));
-        assert!(args.contains(&"virtio-vga,xres=1920,yres=1080".to_string()));
+        assert!(args.contains(&"-vga".to_string()));
+        assert!(args.contains(&"none".to_string()));
+        assert!(args.contains(&"virtio-vga,edid=on,xres=1920,yres=1080".to_string()));
+        assert!(args.contains(&"-display".to_string()));
+        assert!(args.iter().any(|a| a.contains("zoom-to-fit=on")));
+        assert!(args.contains(&"qemu-xhci".to_string()));
+        assert!(args.contains(&"usb-tablet".to_string()));
+        assert!(args.contains(&"usb-kbd".to_string()));
         assert!(args.contains(&"-cdrom".to_string()));
         assert!(args.contains(&"user,model=e1000".to_string()));
 
@@ -197,6 +204,32 @@ mod tests {
             disk_args,
             vec!["create", "-f", "qcow2", "disk.qcow2", "40G"]
         );
+    }
+
+    #[test]
+    fn builds_aarch64_gpu_and_usb_input_args() {
+        let spec = VmSpec {
+            id: "arm-lab".into(),
+            name: "ARM Lab".into(),
+            architecture: Architecture::Aarch64,
+            cpu_cores: 2,
+            memory_mib: 2048,
+            disk_path: PathBuf::from("data/machines/arm-lab/disk.qcow2"),
+            disk_format: DiskFormat::Qcow2,
+            disk_size_gib: 20,
+            iso_path: None,
+            accelerator: AcceleratorKind::Tcg,
+            guest_resolution: Resolution::new(1280, 720),
+            extra_disks: Vec::new(),
+        };
+
+        let args =
+            QemuCommandBuilder::build_run_args(&spec, AcceleratorKind::Tcg).expect("arm args");
+        assert!(args.contains(&"virt".to_string()));
+        assert!(args.contains(&"virtio-gpu-pci,edid=on,xres=1280,yres=720".to_string()));
+        assert!(args.contains(&"qemu-xhci".to_string()));
+        assert!(args.contains(&"usb-tablet".to_string()));
+        assert!(args.contains(&"usb-kbd".to_string()));
     }
 
     #[test]

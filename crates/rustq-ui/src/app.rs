@@ -11,7 +11,7 @@ use rustq_core::{
     AcceleratorKind, AppServices, AppSettings, Architecture, BootOrder, CreateVmRequest,
     DiskFormat, DiskInfo, FirmwareMode, HostCapabilities, NetworkConfig, PortProtocol,
     QemuDetectionReport, QemuInstallation, Resolution, RuntimeInstallPlan, RuntimeInstallStage,
-    VmPreset, VmRunState, VmSnapshot, VmSpec,
+    SecurityConfig, VmPreset, VmRunState, VmSnapshot, VmSpec,
 };
 use tracing::{error, info};
 
@@ -73,6 +73,7 @@ pub struct VmDraft {
     pub firmware: FirmwareMode,
     pub boot_order: BootOrder,
     pub network: NetworkConfig,
+    pub security: SecurityConfig,
     pub active_preset: Option<VmPreset>,
 }
 
@@ -90,6 +91,7 @@ impl VmDraft {
             firmware: FirmwareMode::Bios,
             boot_order: BootOrder::DiskThenIso,
             network: NetworkConfig::default(),
+            security: SecurityConfig::default(),
             active_preset: None,
         }
     }
@@ -815,6 +817,7 @@ impl RustQApp {
             firmware: self.vm_draft.firmware,
             boot_order: self.vm_draft.boot_order,
             network: self.vm_draft.network.clone(),
+            security: self.vm_draft.security,
         }
     }
 

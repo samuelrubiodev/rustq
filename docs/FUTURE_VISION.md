@@ -1,39 +1,39 @@
-# RustQ — Visión Futura de Experiencia de Usuario (UX)
+# RustQ — Future User Experience (UX) Vision
 
-Este documento recoge la dirección prevista para futuras versiones de **RustQ** con el objetivo de hacerlo accesible para cualquier usuario sin sacrificar la potencia que necesitan los perfiles técnicos.
+This document outlines the planned direction for future versions of **RustQ**, aiming to make virtual machines approachable for anyone without sacrificing the low-level control experienced users expect.
 
-## 1. Experiencia «User-Friendly» por defecto (Modo Sencillo)
+## 1. User-Friendly Experience by Default (Simple Mode)
 
-El flujo principal de RustQ debe permitir crear y usar máquinas virtuales sin exigir conocimientos internos de QEMU ni jerga de virtualización (`-cpu`, `pflash`, `kernel-irqchip`, `virtio-vga`, `q35`, etc.):
+RustQ's default workflow should let users create and run virtual machines without requiring QEMU internals or virtualization jargon (`-cpu`, `pflash`, `kernel-irqchip`, `virtio-vga`, `q35`, etc.):
 
-- **Lenguaje claro y guiado**: preguntas directas como *«¿Qué sistema vas a instalar?»* y *«¿Cuántos recursos quieres asignar?»*, con explicaciones breves y comprensibles.
-- **Valores óptimos sin fricción**: configuración lista para arrancar en un clic según el sistema elegido (Windows, Linux Desktop, Linux Server, laboratorio ligero) y las capacidades reales del equipo.
-- **Acciones cotidianas en primer plano**: iniciar, pausar, apagar, guardar punto de restauración (snapshot), clonar o cambiar ISO sin exponer parámetros internos.
+- **Clear, guided language**: straightforward prompts such as *"Which system are you installing?"* and *"How many resources do you want to allocate?"*, paired with brief, plain-language explanations.
+- **Frictionless optimal defaults**: ready-to-boot configurations in one click tailored to the chosen OS profile (Windows, Linux Desktop, Linux Server, Light Lab) and the host machine's actual hardware.
+- **Everyday actions front and center**: start, pause, shut down, take a restore point (snapshot), clone, or swap an ISO without exposing internal flags.
 
-## 2. Detección automática integral y prevención proactiva de errores
+## 2. Comprehensive Auto-Detection & Proactive Error Prevention
 
-En lugar de esperar a que QEMU falle con mensajes crípticos en consola, RustQ evolucionará hacia un motor de **diagnóstico preventivo y autocorrección**:
+Instead of waiting for QEMU to fail with cryptic console errors, RustQ will evolve toward a **preventive diagnostics and auto-healing engine**:
 
-- **Detección completa del entorno anfitrión**:
-  - Sistema operativo y compilación exacta (Windows 10 vs. Windows 11, Linux KVM, macOS HVF).
-  - Versión exacta de QEMU instalada (para aplicar o evitar workarounds según versión, por ejemplo diferencias entre QEMU 9.x, 10.x y 11.x).
-  - Arquitectura y modelo de procesador (Intel híbrido P+E, Intel estándar, AMD Ryzen/EPYC, Apple Silicon / ARM64).
-  - Estado de hipervisores y permisos (WHPX/Hyper-V habilitado en Windows, acceso a `/dev/kvm` en Linux).
-  - Detección automática del tipo de ISO (Windows 11, distribuciones Linux, etc.) para ajustar firmware UEFI/BIOS, orden de arranque y requisitos de CPU/RAM.
-- **Comprobaciones previas al arranque (*Pre-flight Checks*)**:
-  - Validar antes de lanzar QEMU que el firmware OVMF existe, que el disco y la ISO son accesibles, que la RAM asignada es razonable y que la combinación de acelerador + versión de QEMU + CPU es segura.
-  - Avisar en lenguaje sencillo si falta algún requisito del sistema (por ejemplo, activar *Windows Hypervisor Platform*) con pasos directos para solucionarlo.
-- **Análisis automático de errores (*Auto-Healing*)**:
-  - Interpretar automáticamente patrones conocidos de error en `stderr` o bloqueos de arranque (como `VP exit code 4`, fallos de `pflash`, incompatibilidades de modelo de CPU o falta de aceleración).
-  - Mostrar un diagnóstico claro y un botón de **«Aplicar solución recomendada y reintentar»** en lugar de obligar al usuario a investigar flags de QEMU.
+- **Full host environment detection**:
+  - Exact host OS and build (Windows 10 vs. Windows 11, Linux KVM, macOS HVF).
+  - Installed QEMU version (to apply or skip version-specific workarounds, such as behavioral differences across QEMU 9.x, 10.x, and 11.x).
+  - CPU architecture and topology (Intel hybrid P+E, standard Intel, AMD Ryzen/EPYC, Apple Silicon / ARM64).
+  - Hypervisor availability and permissions (WHPX/Hyper-V enabled on Windows, `/dev/kvm` access on Linux).
+  - Automatic ISO inspection (Windows 11, Linux distributions, etc.) to configure UEFI/BIOS firmware, boot order, and baseline CPU/RAM requirements.
+- **Pre-Flight Checks**:
+  - Verify before launching QEMU that OVMF firmware is present, disk and ISO paths are accessible, allocated RAM is safe, and the accelerator + QEMU version + CPU combination is known-good.
+  - Surface plain-language guidance whenever a system prerequisite is missing (for example, enabling *Windows Hypervisor Platform*) with direct steps to resolve it.
+- **Automatic Error Analysis (Auto-Healing)**:
+  - Recognize known `stderr` failure patterns and boot stalls automatically (such as `VP exit code 4`, `pflash` failures, CPU model incompatibilities, or missing hardware acceleration).
+  - Present a clear diagnosis with a **"Apply recommended fix & retry"** button instead of forcing the user to research QEMU flags.
 
-## 3. Separación clara: Modo Sencillo vs. Modo Avanzado
+## 3. Clear Separation: Simple Mode vs. Advanced Mode
 
-RustQ ofrecerá un selector limpio (global en **Configuración** y/o por máquina) entre dos niveles de control:
+RustQ will provide a clean toggle (globally in **Settings** and/or per VM) between two levels of control:
 
-- **Modo Sencillo (por defecto)**:
-  - Oculta los detalles técnicos de bajo nivel (`-cpu`, `kernel-irqchip`, argumentos crudos de QEMU, vista del comando completo).
-  - Mantiene todo gestionado automáticamente por el motor de compatibilidad de RustQ.
-- **Modo Avanzado (Power User)**:
-  - Desbloquea el estudio visual de parámetros de QEMU, selección manual de modelos de CPU, control de `kernel-irqchip`, extensiones Hyper-V, chips de flags personalizados, ajustes rápidos de diagnóstico, vista previa del comando exacto y consola de logs detallada.
-  - Permite experimentar, depurar y ajustar máquinas complejas con total transparencia.
+- **Simple Mode (default)**:
+  - Hides low-level technical details (`-cpu`, `kernel-irqchip`, raw QEMU arguments, full command preview).
+  - Keeps everything managed automatically by RustQ's compatibility engine.
+- **Advanced Mode (Power User)**:
+  - Unlocks the visual QEMU parameter studio, manual CPU model selection, `kernel-irqchip` control, Hyper-V enlightenments, custom flag chips, one-click diagnostic presets, exact command preview, and the detailed live log console.
+  - Enables full transparency for debugging, experimenting, and fine-tuning complex VMs.

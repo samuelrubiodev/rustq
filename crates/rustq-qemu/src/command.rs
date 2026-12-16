@@ -1,6 +1,8 @@
 use std::path::Path;
 
-use rustq_core::{AcceleratorKind, Architecture, CoreResult, VmSpec};
+use rustq_core::{
+    AcceleratorKind, Architecture, BootOrder, CoreResult, FirmwareMode, NetworkMode, VmSpec,
+};
 
 /// Builds deterministic argument lists for `qemu-system-*` and `qemu-img` without executing them.
 pub struct QemuCommandBuilder;
@@ -12,7 +14,7 @@ impl QemuCommandBuilder {
         spec: &VmSpec,
         resolved_accelerator: AcceleratorKind,
     ) -> CoreResult<Vec<String>> {
-        Self::build_run_args_with_qmp(spec, resolved_accelerator, None)
+        Self::build_run_args_full(spec, resolved_accelerator, None, None)
     }
 
     /// Builds arguments for launching a VM, optionally binding a local QMP TCP server on
@@ -21,6 +23,17 @@ impl QemuCommandBuilder {
         spec: &VmSpec,
         resolved_accelerator: AcceleratorKind,
         qmp_port: Option<u16>,
+    ) -> CoreResult<Vec<String>> {
+        Self::build_run_args_full(spec, resolved_accelerator, qmp_port, None)
+    }
+
+    /// Builds complete QEMU launch arguments including optional QMP and resolved UEFI/OVMF
+    /// pflash firmware paths `(code_path, optional_nvram_vars_path)`.
+    pub fn build_run_args_full(
+        spec: &VmSpec,
+        resolved_accelerator: AcceleratorKind,
+        qmp_port: Option<u16>,
+        ovmf: Option<(&Path, Option<&Path>)>,
     ) -> CoreResult<Vec<String>> {
         spec.validate()?;
 
@@ -37,6 +50,20 @@ impl QemuCommandBuilder {
         if let Some(accel_flag) = resolved_accelerator.qemu_flag() {
             args.push("-accel".to_string());
             args.push(accel_flag.to_string());
+        }
+
+        if spec.firmware == FirmwareMode::Uefi
+            && let Some((code_path, vars_path)) = ovmf
+        {
+            args.push("-drive".to_string());
+            args.push(format!(
+                "if=pflash,format=raw,readonly=on,file={}",
+                code_path.display()
+            ));
+            if let Some(vars) = vars_path {
+                args.push("-drive".to_string());
+                args.push(format!("if=pflash,format=raw,file={}", vars.display()));
+            }
         }
 
         args.extend([
@@ -65,8 +92,11 @@ impl QemuCommandBuilder {
         if let Some(ref iso) = spec.iso_path {
             args.push("-cdrom".to_string());
             args.push(iso.display().to_string());
+        }
+
+        if spec.iso_path.is_some() || spec.boot_order != BootOrder::DiskThenIso {
             args.push("-boot".to_string());
-            args.push("order=dc".to_string());
+            args.push(spec.boot_order.qemu_arg().to_string());
         }
 
         // Disable legacy default VGA and expose an explicit VirtIO display with EDID resolution.
@@ -101,8 +131,23 @@ impl QemuCommandBuilder {
             "usb-kbd".to_string(),
         ]);
 
-        args.push("-nic".to_string());
-        args.push("user,model=e1000".to_string());
+        match spec.network.mode {
+            NetworkMode::Isolated => {
+                args.push("-nic".to_string());
+                args.push("none".to_string());
+            }
+            NetworkMode::UserNat => {
+                let mut netdev = String::from("user,id=net0");
+                for rule in &spec.network.port_forwards {
+                    netdev.push(',');
+                    netdev.push_str(&rule.qemu_hostfwd_arg());
+                }
+                args.push("-netdev".to_string());
+                args.push(netdev);
+                args.push("-device".to_string());
+                args.push(format!("{},netdev=net0", spec.network.model.qemu_device()));
+            }
+        }
 
         if let Some(port) = qmp_port {
             args.push("-qmp".to_string());

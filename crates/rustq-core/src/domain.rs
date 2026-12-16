@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -144,6 +145,271 @@ impl DiskFormat {
             DiskFormat::Raw => "raw",
         }
     }
+}
+
+/// Firmware type used to boot a virtual machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum FirmwareMode {
+    /// Legacy SeaBIOS firmware (default for maximum compatibility).
+    #[default]
+    Bios,
+    /// Modern UEFI firmware backed by OVMF / EDK2 pflash images.
+    Uefi,
+}
+
+impl FirmwareMode {
+    pub const ALL: [FirmwareMode; 2] = [FirmwareMode::Bios, FirmwareMode::Uefi];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            FirmwareMode::Bios => "BIOS",
+            FirmwareMode::Uefi => "UEFI (OVMF)",
+        }
+    }
+}
+
+/// Boot device priority order passed to QEMU `-boot`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum BootOrder {
+    /// Try primary disk first, then ISO/CD-ROM (`order=dc`).
+    #[default]
+    DiskThenIso,
+    /// Try ISO/CD-ROM first, then primary disk (`order=cd`).
+    IsoThenDisk,
+    /// Enable interactive firmware boot menu (`order=dc,menu=on`).
+    BootMenu,
+}
+
+impl BootOrder {
+    pub const ALL: [BootOrder; 3] = [
+        BootOrder::DiskThenIso,
+        BootOrder::IsoThenDisk,
+        BootOrder::BootMenu,
+    ];
+
+    pub fn qemu_arg(self) -> &'static str {
+        match self {
+            BootOrder::DiskThenIso => "order=dc",
+            BootOrder::IsoThenDisk => "order=cd",
+            BootOrder::BootMenu => "order=dc,menu=on",
+        }
+    }
+}
+
+/// Networking mode for a virtual machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum NetworkMode {
+    /// User-mode NAT with optional host-to-guest port forwarding (`-netdev user`).
+    #[default]
+    UserNat,
+    /// Fully isolated VM with no network interface (`-nic none`).
+    Isolated,
+}
+
+impl NetworkMode {
+    pub const ALL: [NetworkMode; 2] = [NetworkMode::UserNat, NetworkMode::Isolated];
+}
+
+/// Virtual NIC hardware model exposed to the guest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum NicModel {
+    /// Paravirtualized high-performance VirtIO NIC (`virtio-net-pci`).
+    VirtioNet,
+    /// Intel Gigabit Ethernet (`e1000`, broad out-of-the-box OS support).
+    #[default]
+    E1000,
+    /// Legacy Realtek 8139 (`rtl8139`).
+    Rtl8139,
+}
+
+impl NicModel {
+    pub const ALL: [NicModel; 3] = [NicModel::VirtioNet, NicModel::E1000, NicModel::Rtl8139];
+
+    pub fn qemu_device(self) -> &'static str {
+        match self {
+            NicModel::VirtioNet => "virtio-net-pci",
+            NicModel::E1000 => "e1000",
+            NicModel::Rtl8139 => "rtl8139",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        self.qemu_device()
+    }
+}
+
+/// Transport protocol for a QEMU NAT `hostfwd` rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum PortProtocol {
+    #[default]
+    Tcp,
+    Udp,
+}
+
+impl PortProtocol {
+    pub const ALL: [PortProtocol; 2] = [PortProtocol::Tcp, PortProtocol::Udp];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PortProtocol::Tcp => "tcp",
+            PortProtocol::Udp => "udp",
+        }
+    }
+}
+
+/// Host-to-guest NAT port forwarding rule (`hostfwd=<proto>::<host_port>-:<guest_port>`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PortForwardRule {
+    pub protocol: PortProtocol,
+    pub host_port: u16,
+    pub guest_port: u16,
+    #[serde(default)]
+    pub label: String,
+}
+
+impl PortForwardRule {
+    pub fn validate(&self) -> CoreResult<()> {
+        if self.host_port == 0 {
+            return Err(CoreError::Validation(
+                "Host port must be between 1 and 65535".into(),
+            ));
+        }
+        if self.guest_port == 0 {
+            return Err(CoreError::Validation(
+                "Guest port must be between 1 and 65535".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn qemu_hostfwd_arg(&self) -> String {
+        format!(
+            "hostfwd={}::{}-:{}",
+            self.protocol.as_str(),
+            self.host_port,
+            self.guest_port
+        )
+    }
+}
+
+/// Persistent network configuration stored inside `VmSpec`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkConfig {
+    #[serde(default)]
+    pub mode: NetworkMode,
+    #[serde(default)]
+    pub model: NicModel,
+    #[serde(default)]
+    pub port_forwards: Vec<PortForwardRule>,
+}
+
+impl Default for NetworkConfig {
+    fn default() -> Self {
+        Self {
+            mode: NetworkMode::UserNat,
+            model: NicModel::E1000,
+            port_forwards: Vec::new(),
+        }
+    }
+}
+
+impl NetworkConfig {
+    pub fn validate(&self) -> CoreResult<()> {
+        let mut seen_host_ports: HashSet<(PortProtocol, u16)> = HashSet::new();
+        for rule in &self.port_forwards {
+            rule.validate()?;
+            if !seen_host_ports.insert((rule.protocol, rule.host_port)) {
+                return Err(CoreError::Validation(format!(
+                    "Duplicate {} host port forwarding rule for port {}",
+                    rule.protocol.as_str().to_uppercase(),
+                    rule.host_port
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Quick creation profile that pre-populates recommended VM hardware defaults.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum VmPreset {
+    LinuxDesktop,
+    LinuxServer,
+    Windows,
+    LightLab,
+}
+
+/// Recommended hardware and firmware values computed for a `VmPreset`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VmPresetValues {
+    pub cpu_cores: u16,
+    pub memory_mib: u32,
+    pub disk_size_gib: u32,
+    pub firmware: FirmwareMode,
+    pub nic_model: NicModel,
+    pub guest_resolution: Resolution,
+}
+
+impl VmPreset {
+    pub const ALL: [VmPreset; 4] = [
+        VmPreset::LinuxDesktop,
+        VmPreset::LinuxServer,
+        VmPreset::Windows,
+        VmPreset::LightLab,
+    ];
+
+    /// Computes sensible resource defaults clamped to the host machine's capabilities.
+    pub fn defaults_for_host(self, host_cpus: u16, host_ram_gib: Option<u32>) -> VmPresetValues {
+        let max_cpus = host_cpus.clamp(1, 128);
+        let max_ram_gib = host_ram_gib.unwrap_or(16).clamp(2, 256);
+
+        match self {
+            VmPreset::LinuxDesktop => VmPresetValues {
+                cpu_cores: 4.min(max_cpus),
+                memory_mib: 4.min(max_ram_gib) * 1024,
+                disk_size_gib: 40,
+                firmware: FirmwareMode::Uefi,
+                nic_model: NicModel::VirtioNet,
+                guest_resolution: Resolution::new(1920, 1080),
+            },
+            VmPreset::LinuxServer => VmPresetValues {
+                cpu_cores: 2.min(max_cpus),
+                memory_mib: 2.min(max_ram_gib) * 1024,
+                disk_size_gib: 24,
+                firmware: FirmwareMode::Bios,
+                nic_model: NicModel::VirtioNet,
+                guest_resolution: Resolution::new(1280, 720),
+            },
+            VmPreset::Windows => VmPresetValues {
+                cpu_cores: 4.min(max_cpus),
+                memory_mib: 8.min(max_ram_gib) * 1024,
+                disk_size_gib: 64,
+                firmware: FirmwareMode::Uefi,
+                nic_model: NicModel::E1000,
+                guest_resolution: Resolution::new(1920, 1080),
+            },
+            VmPreset::LightLab => VmPresetValues {
+                cpu_cores: 2.min(max_cpus),
+                memory_mib: 2.min(max_ram_gib) * 1024,
+                disk_size_gib: 16,
+                firmware: FirmwareMode::Bios,
+                nic_model: NicModel::E1000,
+                guest_resolution: Resolution::new(1280, 720),
+            },
+        }
+    }
+}
+
+/// Discovered OVMF / EDK2 UEFI firmware image paths on the host or inside QEMU.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OvmfFirmwarePaths {
+    pub code_path: PathBuf,
+    pub vars_template_path: Option<PathBuf>,
 }
 
 /// Resolution used for either the desktop window or the guest display.
@@ -303,6 +569,9 @@ pub struct CreateVmRequest {
     pub accelerator: AcceleratorKind,
     pub guest_resolution: Resolution,
     pub storage_dir: PathBuf,
+    pub firmware: FirmwareMode,
+    pub boot_order: BootOrder,
+    pub network: NetworkConfig,
 }
 
 impl CreateVmRequest {
@@ -330,6 +599,9 @@ impl CreateVmRequest {
             accelerator: self.accelerator,
             guest_resolution: self.guest_resolution,
             extra_disks: Vec::new(),
+            firmware: self.firmware,
+            boot_order: self.boot_order,
+            network: self.network.clone(),
         };
         spec.validate()?;
         Ok(spec)
@@ -352,6 +624,12 @@ pub struct VmSpec {
     pub guest_resolution: Resolution,
     #[serde(default)]
     pub extra_disks: Vec<ExtraDiskSpec>,
+    #[serde(default)]
+    pub firmware: FirmwareMode,
+    #[serde(default)]
+    pub boot_order: BootOrder,
+    #[serde(default)]
+    pub network: NetworkConfig,
 }
 
 impl VmSpec {
@@ -402,6 +680,7 @@ impl VmSpec {
                 ));
             }
         }
+        self.network.validate()?;
         Ok(())
     }
 }

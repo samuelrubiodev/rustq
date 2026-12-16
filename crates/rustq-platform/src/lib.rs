@@ -79,8 +79,9 @@ mod tests {
     use std::fs;
 
     use rustq_core::{
-        AcceleratorKind, AppLanguage, Architecture, DiskFormat, MachineCatalog, Resolution,
-        SettingsRepository, StorageMode, ThemeMode, VmSpec,
+        AcceleratorKind, AppLanguage, Architecture, BootOrder, DiskFormat, FirmwareMode,
+        MachineCatalog, NetworkConfig, Resolution, SettingsRepository, StorageMode, ThemeMode,
+        VmSpec,
     };
     use tempfile::tempdir;
 
@@ -155,6 +156,9 @@ mod tests {
             accelerator: AcceleratorKind::Auto,
             guest_resolution: Resolution::new(1920, 1080),
             extra_disks: Vec::new(),
+            firmware: FirmwareMode::Uefi,
+            boot_order: BootOrder::DiskThenIso,
+            network: NetworkConfig::default(),
         };
 
         catalog

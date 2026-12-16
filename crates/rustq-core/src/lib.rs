@@ -8,9 +8,10 @@ pub use domain::{
     CreateVmRequest, DiskFormat, DiskInfo, ExtraDiskSpec, FirmwareMode, GUEST_RESOLUTION_PRESETS,
     HostCapabilities, HostCpuProfile, NetworkConfig, NetworkMode, NicModel, OvmfFirmwarePaths,
     PortForwardRule, PortProtocol, QemuDetectionReport, QemuInstallation, QemuSource,
-    QemuTuningConfig, Resolution, RuntimeInstallPlan, RuntimeInstallStage, StorageMode, ThemeMode,
-    VmPreset, VmPresetValues, VmProcessInfo, VmRunState, VmSnapshot, VmSpec, VmStatus,
-    WINDOW_RESOLUTION_PRESETS, WhpxIrqchipMode, format_bytes_human, slugify_vm_id, split_qemu_args,
+    QemuTuningConfig, Resolution, RuntimeInstallPlan, RuntimeInstallStage, SecurityConfig,
+    StorageMode, ThemeMode, TpmModel, VmPreset, VmPresetValues, VmProcessInfo, VmRunState,
+    VmSnapshot, VmSpec, VmStatus, WINDOW_RESOLUTION_PRESETS, WhpxIrqchipMode, format_bytes_human,
+    slugify_vm_id, split_qemu_args,
 };
 pub use error::{CoreError, CoreResult};
 pub use ports::{
@@ -84,8 +85,23 @@ mod tests {
             boot_order: BootOrder::DiskThenIso,
             network: NetworkConfig::default(),
             qemu_tuning: QemuTuningConfig::default(),
+            security: SecurityConfig::default(),
         };
         assert!(spec.validate().is_ok());
+
+        let mut bad_secboot = spec.clone();
+        bad_secboot.security.secure_boot = true;
+        assert!(bad_secboot.validate().is_err());
+
+        bad_secboot.firmware = FirmwareMode::Uefi;
+        bad_secboot.security.tpm_enabled = true;
+        assert!(bad_secboot.validate().is_ok());
+        assert_eq!(TpmModel::Crb.qemu_device(Architecture::X86_64), "tpm-crb");
+        assert_eq!(TpmModel::Tis.qemu_device(Architecture::X86_64), "tpm-tis");
+        assert_eq!(
+            TpmModel::Crb.qemu_device(Architecture::Aarch64),
+            "tpm-tis-device"
+        );
 
         let mut bad = spec.clone();
         bad.name = "   ".into();
@@ -115,6 +131,7 @@ mod tests {
             firmware: FirmwareMode::Uefi,
             boot_order: BootOrder::DiskThenIso,
             network: NetworkConfig::default(),
+            security: SecurityConfig::default(),
         };
 
         let spec = req.into_spec().expect("valid request");

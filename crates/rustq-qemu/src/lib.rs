@@ -1,12 +1,14 @@
 pub mod command;
 pub mod detector;
 pub mod disk;
+pub mod qmp;
 pub mod runner;
 pub mod version;
 
 pub use command::QemuCommandBuilder;
 pub use detector::{BinaryProber, DefaultQemuDetector, ProcessBinaryProber};
 pub use disk::QemuDiskManager;
+pub use qmp::QmpClient;
 pub use runner::LocalVmProcessManager;
 pub use version::parse_qemu_version;
 
@@ -175,6 +177,7 @@ mod tests {
             iso_path: Some(PathBuf::from("debian-12.iso")),
             accelerator: AcceleratorKind::Whpx,
             guest_resolution: Resolution::new(1920, 1080),
+            extra_disks: Vec::new(),
         };
 
         let args =
@@ -224,6 +227,7 @@ mod tests {
             iso_path: None,
             accelerator: AcceleratorKind::Tcg,
             guest_resolution: Resolution::new(1280, 720),
+            extra_disks: Vec::new(),
         };
 
         let preview = manager
@@ -232,6 +236,36 @@ mod tests {
         assert!(preview.starts_with("qemu-system-x86_64.exe "));
         assert!(preview.contains("\"Ubuntu Dev\""));
         assert!(preview.contains("-accel tcg"));
+    }
+
+    #[test]
+    fn builds_qmp_and_extra_disk_arguments() {
+        let spec = VmSpec {
+            id: "lab-qmp".into(),
+            name: "Lab QMP".into(),
+            architecture: Architecture::X86_64,
+            cpu_cores: 4,
+            memory_mib: 4096,
+            disk_path: PathBuf::from("data/machines/lab-qmp/disk.qcow2"),
+            disk_format: DiskFormat::Qcow2,
+            disk_size_gib: 40,
+            iso_path: None,
+            accelerator: AcceleratorKind::Auto,
+            guest_resolution: Resolution::new(1920, 1080),
+            extra_disks: vec![rustq_core::ExtraDiskSpec {
+                path: PathBuf::from("data/machines/lab-qmp/data-1.qcow2"),
+                format: DiskFormat::Qcow2,
+                size_gib: 20,
+            }],
+        };
+
+        let args =
+            QemuCommandBuilder::build_run_args_with_qmp(&spec, AcceleratorKind::Whpx, Some(4444))
+                .expect("qmp args");
+
+        assert!(args.iter().any(|a| a.contains("data-1.qcow2")));
+        assert!(args.contains(&"-qmp".to_string()));
+        assert!(args.contains(&"tcp:127.0.0.1:4444,server=on,wait=off".to_string()));
     }
 
     #[test]

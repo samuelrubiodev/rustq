@@ -5,9 +5,10 @@ pub mod settings;
 
 pub use domain::{
     AcceleratorKind, AppDirectories, AppLanguage, Architecture, CreateVmRequest, DiskFormat,
-    GUEST_RESOLUTION_PRESETS, HostCapabilities, QemuDetectionReport, QemuInstallation, QemuSource,
-    Resolution, RuntimeInstallPlan, RuntimeInstallStage, StorageMode, ThemeMode, VmProcessInfo,
-    VmSpec, VmStatus, WINDOW_RESOLUTION_PRESETS, slugify_vm_id,
+    DiskInfo, ExtraDiskSpec, GUEST_RESOLUTION_PRESETS, HostCapabilities, QemuDetectionReport,
+    QemuInstallation, QemuSource, Resolution, RuntimeInstallPlan, RuntimeInstallStage, StorageMode,
+    ThemeMode, VmProcessInfo, VmRunState, VmSnapshot, VmSpec, VmStatus, WINDOW_RESOLUTION_PRESETS,
+    format_bytes_human, slugify_vm_id,
 };
 pub use error::{CoreError, CoreResult};
 pub use ports::{
@@ -76,6 +77,7 @@ mod tests {
             iso_path: None,
             accelerator: AcceleratorKind::Auto,
             guest_resolution: Resolution::new(1920, 1080),
+            extra_disks: Vec::new(),
         };
         assert!(spec.validate().is_ok());
 

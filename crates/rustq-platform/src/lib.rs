@@ -154,6 +154,7 @@ mod tests {
             iso_path: None,
             accelerator: AcceleratorKind::Auto,
             guest_resolution: Resolution::new(1920, 1080),
+            extra_disks: Vec::new(),
         };
 
         catalog

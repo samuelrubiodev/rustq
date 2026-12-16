@@ -228,11 +228,66 @@ pub enum VmStatus {
     Error,
 }
 
+/// Live execution state of a virtual machine reported via QMP or process tracking.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VmRunState {
+    Stopped,
+    Running,
+    Paused,
+}
+
 /// Runtime metadata for a live QEMU process started by RustQ.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VmProcessInfo {
     pub vm_id: String,
     pub pid: u32,
+    pub qmp_port: Option<u16>,
+}
+
+/// Secondary virtual data disk attached to a virtual machine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExtraDiskSpec {
+    pub path: PathBuf,
+    pub format: DiskFormat,
+    pub size_gib: u32,
+}
+
+/// Internal snapshot entry stored inside a `qcow2` virtual disk.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VmSnapshot {
+    pub id: String,
+    pub tag: String,
+    pub vm_size: String,
+    pub date: String,
+    pub vm_clock: String,
+}
+
+/// Real virtual disk metadata returned by `qemu-img info --output=json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiskInfo {
+    pub format: String,
+    pub virtual_size_bytes: u64,
+    pub actual_size_bytes: u64,
+    pub backing_filename: Option<String>,
+    pub dirty_flag: bool,
+}
+
+/// Formats a byte count into a concise human-readable binary unit string (KiB, MiB, GiB).
+pub fn format_bytes_human(bytes: u64) -> String {
+    const KIB: f64 = 1024.0;
+    const MIB: f64 = KIB * 1024.0;
+    const GIB: f64 = MIB * 1024.0;
+    let b = bytes as f64;
+    if b >= GIB {
+        format!("{:.2} GiB", b / GIB)
+    } else if b >= MIB {
+        format!("{:.1} MiB", b / MIB)
+    } else if b >= KIB {
+        format!("{:.0} KiB", b / KIB)
+    } else {
+        format!("{bytes} B")
+    }
 }
 
 /// User-submitted parameters for creating a new virtual machine.
@@ -274,6 +329,7 @@ impl CreateVmRequest {
             iso_path: self.iso_path.clone(),
             accelerator: self.accelerator,
             guest_resolution: self.guest_resolution,
+            extra_disks: Vec::new(),
         };
         spec.validate()?;
         Ok(spec)
@@ -294,6 +350,8 @@ pub struct VmSpec {
     pub iso_path: Option<PathBuf>,
     pub accelerator: AcceleratorKind,
     pub guest_resolution: Resolution,
+    #[serde(default)]
+    pub extra_disks: Vec<ExtraDiskSpec>,
 }
 
 impl VmSpec {
@@ -331,6 +389,19 @@ impl VmSpec {
         }
         self.guest_resolution
             .validate("guest resolution", 640, 480)?;
+        for extra in &self.extra_disks {
+            if extra.size_gib == 0 || extra.size_gib > 16_384 {
+                return Err(CoreError::Validation(format!(
+                    "Extra disk size must be between 1 GiB and 16384 GiB, got {}",
+                    extra.size_gib
+                )));
+            }
+            if extra.path.as_os_str().is_empty() {
+                return Err(CoreError::Validation(
+                    "Extra disk path cannot be empty".into(),
+                ));
+            }
+        }
         Ok(())
     }
 }

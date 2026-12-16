@@ -5,15 +5,22 @@ use std::sync::{Arc, Mutex};
 
 use rustq_core::{
     AcceleratorKind, Architecture, CoreError, CoreResult, PlatformProvider, QemuInstallation,
-    VmProcessInfo, VmProcessManager, VmSpec,
+    VmProcessInfo, VmProcessManager, VmRunState, VmSpec,
 };
 
 use crate::command::QemuCommandBuilder;
+use crate::qmp::QmpClient;
 
-/// Spawns and tracks active local QEMU child processes.
+struct ManagedVmProcess {
+    child: Child,
+    qmp_port: Option<u16>,
+    paused: bool,
+}
+
+/// Spawns and tracks active local QEMU child processes with isolated QMP control endpoints.
 pub struct LocalVmProcessManager {
     platform: Arc<dyn PlatformProvider>,
-    children: Mutex<HashMap<String, Child>>,
+    children: Mutex<HashMap<String, ManagedVmProcess>>,
 }
 
 impl LocalVmProcessManager {
@@ -48,8 +55,25 @@ impl LocalVmProcessManager {
         }
     }
 
-    fn prune_exited(map: &mut HashMap<String, Child>) {
-        map.retain(|_, child| matches!(child.try_wait(), Ok(None)));
+    fn prune_exited(map: &mut HashMap<String, ManagedVmProcess>) {
+        map.retain(|_, proc| matches!(proc.child.try_wait(), Ok(None)));
+    }
+
+    fn qmp_port_for(&self, vm_id: &str) -> CoreResult<u16> {
+        let mut guard = self
+            .children
+            .lock()
+            .map_err(|_| CoreError::Qemu("VM process table lock poisoned".into()))?;
+        Self::prune_exited(&mut guard);
+
+        let proc = guard
+            .get(vm_id)
+            .ok_or_else(|| CoreError::Qemu(format!("virtual machine '{vm_id}' is not running")))?;
+        proc.qmp_port.ok_or_else(|| {
+            CoreError::Qemu(format!(
+                "QMP control endpoint is unavailable for virtual machine '{vm_id}'"
+            ))
+        })
     }
 }
 
@@ -82,8 +106,19 @@ impl VmProcessManager for LocalVmProcessManager {
             )));
         }
 
+        for extra in &spec.extra_disks {
+            if !extra.path.is_file() {
+                return Err(CoreError::Qemu(format!(
+                    "secondary virtual disk '{}' was not found",
+                    extra.path.display()
+                )));
+            }
+        }
+
         let binary = self.resolve_system_binary(installation, spec.architecture)?;
-        let args = QemuCommandBuilder::build_run_args(spec, resolved_accelerator)?;
+        let qmp_port = QmpClient::allocate_ephemeral_port();
+        let args =
+            QemuCommandBuilder::build_run_args_with_qmp(spec, resolved_accelerator, qmp_port)?;
 
         let child = Command::new(&binary)
             .args(&args)
@@ -96,11 +131,19 @@ impl VmProcessManager for LocalVmProcessManager {
             })?;
 
         let pid = child.id();
-        guard.insert(spec.id.clone(), child);
+        guard.insert(
+            spec.id.clone(),
+            ManagedVmProcess {
+                child,
+                qmp_port,
+                paused: false,
+            },
+        );
 
         Ok(VmProcessInfo {
             vm_id: spec.id.clone(),
             pid,
+            qmp_port,
         })
     }
 
@@ -110,14 +153,70 @@ impl VmProcessManager for LocalVmProcessManager {
             .lock()
             .map_err(|_| CoreError::Qemu("VM process table lock poisoned".into()))?;
 
-        if let Some(mut child) = guard.remove(vm_id)
-            && let Ok(None) = child.try_wait()
+        if let Some(mut proc) = guard.remove(vm_id)
+            && let Ok(None) = proc.child.try_wait()
         {
-            let _ = child.kill();
-            let _ = child.wait();
+            let _ = proc.child.kill();
+            let _ = proc.child.wait();
         }
 
         Ok(())
+    }
+
+    fn shutdown_vm_acpi(&self, vm_id: &str) -> CoreResult<()> {
+        let port = self.qmp_port_for(vm_id)?;
+        QmpClient::system_powerdown(port)
+    }
+
+    fn reset_vm(&self, vm_id: &str) -> CoreResult<()> {
+        let port = self.qmp_port_for(vm_id)?;
+        QmpClient::system_reset(port)
+    }
+
+    fn pause_vm(&self, vm_id: &str) -> CoreResult<()> {
+        let port = self.qmp_port_for(vm_id)?;
+        QmpClient::pause(port)?;
+        if let Ok(mut guard) = self.children.lock()
+            && let Some(proc) = guard.get_mut(vm_id)
+        {
+            proc.paused = true;
+        }
+        Ok(())
+    }
+
+    fn resume_vm(&self, vm_id: &str) -> CoreResult<()> {
+        let port = self.qmp_port_for(vm_id)?;
+        QmpClient::resume(port)?;
+        if let Ok(mut guard) = self.children.lock()
+            && let Some(proc) = guard.get_mut(vm_id)
+        {
+            proc.paused = false;
+        }
+        Ok(())
+    }
+
+    fn vm_run_state(&self, vm_id: &str) -> VmRunState {
+        let Ok(mut guard) = self.children.lock() else {
+            return VmRunState::Stopped;
+        };
+        Self::prune_exited(&mut guard);
+
+        let Some(proc) = guard.get_mut(vm_id) else {
+            return VmRunState::Stopped;
+        };
+
+        if let Some(port) = proc.qmp_port
+            && let Ok(state) = QmpClient::query_status(port)
+        {
+            proc.paused = state == VmRunState::Paused;
+            return state;
+        }
+
+        if proc.paused {
+            VmRunState::Paused
+        } else {
+            VmRunState::Running
+        }
     }
 
     fn running_vm_ids(&self) -> Vec<String> {

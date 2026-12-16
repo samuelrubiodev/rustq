@@ -2,8 +2,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::domain::{
-    AcceleratorKind, AppDirectories, DiskFormat, HostCapabilities, QemuDetectionReport,
-    QemuInstallation, RuntimeInstallPlan, RuntimeInstallStage, VmProcessInfo, VmSpec,
+    AcceleratorKind, AppDirectories, DiskFormat, DiskInfo, HostCapabilities, QemuDetectionReport,
+    QemuInstallation, RuntimeInstallPlan, RuntimeInstallStage, VmProcessInfo, VmRunState,
+    VmSnapshot, VmSpec,
 };
 use crate::error::CoreResult;
 use crate::settings::AppSettings;
@@ -50,7 +51,7 @@ pub trait MachineCatalog: Send + Sync {
     fn delete_machine(&self, storage_dir: &Path, vm_id: &str) -> CoreResult<()>;
 }
 
-/// Virtual disk creation port implemented by `rustq-qemu` using `qemu-img`.
+/// Virtual disk and snapshot management port implemented by `rustq-qemu` using `qemu-img`.
 pub trait DiskManager: Send + Sync {
     fn create_disk(
         &self,
@@ -59,9 +60,15 @@ pub trait DiskManager: Send + Sync {
         format: DiskFormat,
         size_gib: u32,
     ) -> CoreResult<()>;
+    fn inspect_disk(&self, qemu_img: &Path, disk_path: &Path) -> CoreResult<DiskInfo>;
+    fn resize_disk(&self, qemu_img: &Path, disk_path: &Path, new_size_gib: u32) -> CoreResult<()>;
+    fn list_snapshots(&self, qemu_img: &Path, disk_path: &Path) -> CoreResult<Vec<VmSnapshot>>;
+    fn create_snapshot(&self, qemu_img: &Path, disk_path: &Path, name: &str) -> CoreResult<()>;
+    fn restore_snapshot(&self, qemu_img: &Path, disk_path: &Path, name: &str) -> CoreResult<()>;
+    fn delete_snapshot(&self, qemu_img: &Path, disk_path: &Path, name: &str) -> CoreResult<()>;
 }
 
-/// QEMU VM process lifecycle port implemented by `rustq-qemu`.
+/// QEMU VM process lifecycle and QMP control port implemented by `rustq-qemu`.
 pub trait VmProcessManager: Send + Sync {
     fn start_vm(
         &self,
@@ -69,7 +76,18 @@ pub trait VmProcessManager: Send + Sync {
         spec: &VmSpec,
         resolved_accelerator: AcceleratorKind,
     ) -> CoreResult<VmProcessInfo>;
+    /// Force-terminates the QEMU process immediately.
     fn stop_vm(&self, vm_id: &str) -> CoreResult<()>;
+    /// Requests a graceful ACPI shutdown via QMP (`system_powerdown`).
+    fn shutdown_vm_acpi(&self, vm_id: &str) -> CoreResult<()>;
+    /// Requests a guest reset via QMP (`system_reset`).
+    fn reset_vm(&self, vm_id: &str) -> CoreResult<()>;
+    /// Pauses VM execution via QMP (`stop`).
+    fn pause_vm(&self, vm_id: &str) -> CoreResult<()>;
+    /// Resumes a paused VM via QMP (`cont`).
+    fn resume_vm(&self, vm_id: &str) -> CoreResult<()>;
+    /// Returns the live state (`Stopped`, `Running`, or `Paused`) for a VM.
+    fn vm_run_state(&self, vm_id: &str) -> VmRunState;
     fn running_vm_ids(&self) -> Vec<String>;
     fn command_preview(
         &self,

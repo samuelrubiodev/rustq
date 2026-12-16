@@ -140,6 +140,7 @@ pub struct RustQApp {
     pub fwd_host_port_input: Entity<TextInput>,
     pub fwd_guest_port_input: Entity<TextInput>,
     pub fwd_label_input: Entity<TextInput>,
+    pub qemu_arg_input: Entity<TextInput>,
     pub show_vm_command: bool,
     pub editing_vm: Option<VmSpec>,
     pub confirm_delete_vm_id: Option<String>,
@@ -365,6 +366,19 @@ impl RustQApp {
         let fwd_label_input = cx.new(|cx| {
             TextInput::new("fwd-label", "", "SSH", ThemePalette::dark(), cx).with_compact(true)
         });
+        let qemu_arg_placeholder = translator
+            .t("dashboard.adv_extra_args_placeholder")
+            .to_string();
+        let qemu_arg_input = cx.new(|cx| {
+            TextInput::new(
+                "qemu-extra-arg-input",
+                "",
+                qemu_arg_placeholder,
+                ThemePalette::dark(),
+                cx,
+            )
+            .with_compact(true)
+        });
 
         let clone_vm_name_input = cx.new(|cx| {
             TextInput::new(
@@ -423,6 +437,7 @@ impl RustQApp {
             fwd_host_port_input,
             fwd_guest_port_input,
             fwd_label_input,
+            qemu_arg_input,
             show_vm_command: false,
             editing_vm: None,
             confirm_delete_vm_id: None,
@@ -1522,6 +1537,7 @@ impl Render for RustQApp {
             &self.fwd_host_port_input,
             &self.fwd_guest_port_input,
             &self.fwd_label_input,
+            &self.qemu_arg_input,
         ] {
             input.update(cx, |inp, _| inp.set_theme(theme));
         }

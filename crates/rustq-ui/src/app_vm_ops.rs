@@ -718,6 +718,7 @@ impl RustQApp {
                         firmware: source.firmware,
                         boot_order: source.boot_order,
                         network: source.network.clone(),
+                        qemu_tuning: source.qemu_tuning.clone(),
                     };
                     catalog.save_machine(&storage_dir, &cloned_spec)?;
                     Ok::<VmSpec, rustq_core::CoreError>(cloned_spec)

@@ -107,44 +107,27 @@ pub fn os_display_name() -> String {
 
 #[cfg(target_os = "windows")]
 pub fn total_memory_mib() -> Option<u64> {
-    #[repr(C)]
-    #[allow(dead_code)]
-    struct MemoryStatusEx {
-        dw_length: u32,
-        dw_memory_load: u32,
-        ull_total_phys: u64,
-        ull_avail_phys: u64,
-        ull_total_page_file: u64,
-        ull_avail_page_file: u64,
-        ull_total_virtual: u64,
-        ull_avail_virtual: u64,
-        ull_avail_extended_virtual: u64,
-    }
+    use std::os::windows::process::CommandExt;
 
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GlobalMemoryStatusEx(lp_buffer: *mut MemoryStatusEx) -> i32;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let output = std::process::Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory",
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
     }
-
-    let mut status = MemoryStatusEx {
-        dw_length: std::mem::size_of::<MemoryStatusEx>() as u32,
-        dw_memory_load: 0,
-        ull_total_phys: 0,
-        ull_avail_phys: 0,
-        ull_total_page_file: 0,
-        ull_avail_page_file: 0,
-        ull_total_virtual: 0,
-        ull_avail_virtual: 0,
-        ull_avail_extended_virtual: 0,
-    };
-
-    // SAFETY: `status` is properly initialized with its exact struct byte size as required by Win32.
-    let ok = unsafe { GlobalMemoryStatusEx(&mut status) };
-    if ok != 0 && status.ull_total_phys > 0 {
-        Some(status.ull_total_phys / (1024 * 1024))
-    } else {
-        None
-    }
+    let bytes: u64 = String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .parse()
+        .ok()?;
+    (bytes > 0).then_some(bytes / (1024 * 1024))
 }
 
 #[cfg(target_os = "linux")]

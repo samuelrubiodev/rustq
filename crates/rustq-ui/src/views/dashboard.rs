@@ -1,5 +1,5 @@
 use gpui::{Context, IntoElement, SharedString, div, prelude::*, px};
-use rustq_core::{AcceleratorKind, Architecture, Resolution, VmSpec};
+use rustq_core::{AcceleratorKind, Architecture, Resolution, VmSpec, format_bytes_human};
 
 use crate::app::{RustQApp, VmDetailTab};
 use crate::components::{
@@ -8,6 +8,7 @@ use crate::components::{
 };
 use crate::theme::{ThemePalette, Tokens};
 use crate::views::NavRoute;
+use crate::views::storage_snapshots::{render_snapshots_tab, render_storage_tab};
 
 fn arch_label(arch: Architecture) -> &'static str {
     match arch {
@@ -48,45 +49,10 @@ fn build_qemu_preview(app: &RustQApp, vm: &VmSpec) -> String {
     let resolved_accel = vm
         .accelerator
         .resolve(&app.capabilities.available_accelerators);
-    let binary = app
-        .detected_qemu()
-        .map(|i| i.system_x86_64.display().to_string())
-        .unwrap_or_else(|| "qemu-system-x86_64".to_string());
-    let mut parts = vec![
-        binary,
-        "-machine".into(),
-        if vm.architecture == Architecture::Aarch64 {
-            "virt".into()
-        } else {
-            "q35".into()
-        },
-        "-accel".into(),
-        resolved_accel.qemu_flag().unwrap_or("tcg").into(),
-        "-smp".into(),
-        vm.cpu_cores.to_string(),
-        "-m".into(),
-        vm.memory_mib.to_string(),
-        "-drive".into(),
-        format!(
-            "file={},format={},if=virtio",
-            vm.disk_path.display(),
-            vm.disk_format.as_str()
-        ),
-        "-device".into(),
-        format!(
-            "virtio-vga,xres={},yres={}",
-            vm.guest_resolution.width, vm.guest_resolution.height
-        ),
-        "-nic".into(),
-        "user,model=e1000".into(),
-    ];
-    if let Some(iso) = &vm.iso_path {
-        parts.push("-cdrom".into());
-        parts.push(iso.display().to_string());
-        parts.push("-boot".into());
-        parts.push("d".into());
-    }
-    parts.join(" ")
+    app.services
+        .vm_runner
+        .command_preview(app.detected_qemu(), vm, resolved_accel)
+        .unwrap_or_else(|_| "qemu-system-x86_64".to_string())
 }
 
 fn render_inventory_pane(
@@ -223,6 +189,7 @@ fn render_inventory_pane(
                 .children(filtered.into_iter().map(|vm| {
                     let is_selected = selected_id.as_deref() == Some(vm.id.as_str());
                     let is_running = app.running_vm_ids.contains(&vm.id);
+                    let is_paused = is_running && app.paused_vm_ids.contains(&vm.id);
                     let vm_id = vm.id.clone();
                     let tag = short_tag(vm, &app.capabilities.available_accelerators);
                     let ram_gib = vm.memory_mib / 1024;
@@ -275,7 +242,11 @@ fn render_inventory_pane(
                                             div()
                                                 .size(px(6.0))
                                                 .rounded(px(1.5))
-                                                .bg(theme.success)
+                                                .bg(if is_paused {
+                                                    theme.warning
+                                                } else {
+                                                    theme.success
+                                                })
                                                 .flex_shrink_0()
                                         } else {
                                             div()
@@ -526,6 +497,7 @@ fn render_general_tab(
     app: &RustQApp,
     vm: &VmSpec,
     is_running: bool,
+    is_paused: bool,
     theme: &ThemePalette,
     cx: &mut Context<RustQApp>,
 ) -> impl IntoElement {
@@ -615,8 +587,66 @@ fn render_general_tab(
         });
 
     let vm_id_start = vm.id.clone();
+    let vm_id_pause = vm.id.clone();
+    let vm_id_acpi = vm.id.clone();
     let vm_id_restart = vm.id.clone();
     let vm_id_stop = vm.id.clone();
+
+    let (disk_usage_ratio, disk_usage_caption, inspector_disk_usage) =
+        if let Some(info) = &app.selected_disk_info {
+            let ratio = if info.virtual_size_bytes > 0 {
+                (info.actual_size_bytes as f32 / info.virtual_size_bytes as f32).clamp(0.05, 1.0)
+            } else {
+                0.15
+            };
+            let actual = format_bytes_human(info.actual_size_bytes);
+            (
+                ratio,
+                format!("{} · {disk_filename}", actual),
+                format!("{} · {}", actual, info.format),
+            )
+        } else {
+            (
+                0.18,
+                format!("virtio · {disk_filename}"),
+                format!("{} GiB · {}", vm.disk_size_gib, vm.disk_format.as_str()),
+            )
+        };
+    let status_dot_color = if is_paused {
+        theme.warning
+    } else if is_running {
+        theme.success
+    } else {
+        theme.text_muted
+    };
+    let status_badge_bg = if is_paused {
+        theme.warning_subtle
+    } else if is_running {
+        theme.success_subtle
+    } else {
+        theme.control_bg
+    };
+    let status_badge_border = if is_paused {
+        theme.warning
+    } else if is_running {
+        theme.success
+    } else {
+        theme.border
+    };
+    let status_badge_fg = if is_paused {
+        theme.warning
+    } else if is_running {
+        theme.success
+    } else {
+        theme.text_secondary
+    };
+    let status_badge_text = if is_paused {
+        t.t("dashboard.status_paused").to_string()
+    } else if is_running {
+        t.t("dashboard.status_running").to_string()
+    } else {
+        t.t("dashboard.status_stopped").to_string()
+    };
 
     div()
         .flex_1()
@@ -682,17 +712,9 @@ fn render_general_tab(
                                                 .px(px(7.0))
                                                 .py(px(2.0))
                                                 .rounded(px(999.0))
-                                                .bg(if is_running {
-                                                    theme.success_subtle
-                                                } else {
-                                                    theme.control_bg
-                                                })
+                                                .bg(status_badge_bg)
                                                 .border_1()
-                                                .border_color(if is_running {
-                                                    theme.success
-                                                } else {
-                                                    theme.border
-                                                })
+                                                .border_color(status_badge_border)
                                                 .flex()
                                                 .items_center()
                                                 .gap(px(5.0))
@@ -700,28 +722,14 @@ fn render_general_tab(
                                                     div()
                                                         .size(px(5.0))
                                                         .rounded(px(999.0))
-                                                        .bg(if is_running {
-                                                            theme.success
-                                                        } else {
-                                                            theme.text_muted
-                                                        }),
+                                                        .bg(status_dot_color),
                                                 )
                                                 .child(
                                                     div()
                                                         .text_size(px(10.0))
                                                         .font_weight(gpui::FontWeight::MEDIUM)
-                                                        .text_color(if is_running {
-                                                            theme.success
-                                                        } else {
-                                                            theme.text_secondary
-                                                        })
-                                                        .child(if is_running {
-                                                            t.t("dashboard.status_running")
-                                                                .to_string()
-                                                        } else {
-                                                            t.t("dashboard.status_stopped")
-                                                                .to_string()
-                                                        }),
+                                                        .text_color(status_badge_fg)
+                                                        .child(status_badge_text),
                                                 ),
                                         ),
                                 )
@@ -752,7 +760,10 @@ fn render_general_tab(
                                                 .text_sm()
                                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                                 .text_color(theme.text_primary)
-                                                .child(if is_running {
+                                                .child(if is_paused {
+                                                    t.t("dashboard.session_paused_title")
+                                                        .to_string()
+                                                } else if is_running {
                                                     t.t("dashboard.session_running_title")
                                                         .to_string()
                                                 } else {
@@ -764,7 +775,10 @@ fn render_general_tab(
                                             div()
                                                 .text_xs()
                                                 .text_color(theme.text_secondary)
-                                                .child(if is_running {
+                                                .child(if is_paused {
+                                                    t.t("dashboard.session_paused_desc")
+                                                        .to_string()
+                                                } else if is_running {
                                                     t.t("dashboard.session_running_desc")
                                                         .to_string()
                                                 } else {
@@ -880,6 +894,7 @@ fn render_general_tab(
                                     // Action row
                                     div()
                                         .flex()
+                                        .flex_wrap()
                                         .items_center()
                                         .gap(px(8.0))
                                         .when(!is_running, |row| {
@@ -896,18 +911,46 @@ fn render_general_tab(
                                         })
                                         .when(is_running, |row| {
                                             row.child(button(
+                                                "overview-pause-vm",
+                                                if is_paused {
+                                                    t.t("dashboard.action_resume").to_string()
+                                                } else {
+                                                    t.t("dashboard.action_pause").to_string()
+                                                },
+                                                Some(if is_paused {
+                                                    "icons/play.svg"
+                                                } else {
+                                                    "icons/minus.svg"
+                                                }),
+                                                ButtonVariant::Secondary,
+                                                theme,
+                                                on_app(cx, move |this, cx| {
+                                                    this.pause_or_resume_vm(vm_id_pause.clone(), cx);
+                                                }),
+                                            ))
+                                            .child(button(
+                                                "overview-acpi-vm",
+                                                t.t("dashboard.action_shutdown_acpi").to_string(),
+                                                Some("icons/square.svg"),
+                                                ButtonVariant::Secondary,
+                                                theme,
+                                                on_app(cx, move |this, cx| {
+                                                    this.shutdown_vm_acpi(vm_id_acpi.clone(), cx);
+                                                }),
+                                            ))
+                                            .child(button(
                                                 "overview-restart-vm",
-                                                t.t("dashboard.action_restart").to_string(),
+                                                t.t("dashboard.action_reset_qmp").to_string(),
                                                 Some("icons/refresh-cw.svg"),
                                                 ButtonVariant::Secondary,
                                                 theme,
                                                 on_app(cx, move |this, cx| {
-                                                    this.restart_vm(vm_id_restart.clone(), cx);
+                                                    this.reset_vm_qmp(vm_id_restart.clone(), cx);
                                                 }),
                                             ))
                                             .child(button(
                                                 "overview-stop-vm",
-                                                t.t("dashboard.action_stop").to_string(),
+                                                t.t("dashboard.action_force_stop").to_string(),
                                                 Some("icons/square.svg"),
                                                 ButtonVariant::Danger,
                                                 theme,
@@ -1123,16 +1166,16 @@ fn render_general_tab(
                                         .child(
                                             div()
                                                 .h_full()
-                                                .w(gpui::relative(0.32))
+                                                .w(gpui::relative(disk_usage_ratio))
                                                 .rounded(px(999.0))
-                                                .bg(theme.border_strong),
+                                                .bg(theme.accent),
                                         ),
                                 )
                                 .child(
                                     div()
                                         .text_size(px(11.0))
                                         .text_color(theme.text_muted)
-                                        .child(format!("virtio · {disk_filename}")),
+                                        .child(disk_usage_caption),
                                 ),
                         ),
                 )
@@ -1310,11 +1353,19 @@ fn render_general_tab(
                             theme,
                         ))
                         .child(inspector_row(
-                            t.t("dashboard.field_interface").to_string(),
-                            "virtio".to_string(),
+                            t.t("dashboard.field_actual_size").to_string(),
+                            inspector_disk_usage,
                             None,
                             theme,
                         ))
+                        .when(!vm.extra_disks.is_empty(), |el| {
+                            el.child(inspector_row(
+                                t.t("dashboard.field_extra_disks").to_string(),
+                                vm.extra_disks.len().to_string(),
+                                None,
+                                theme,
+                            ))
+                        })
                         .child(inspector_row(
                             t.t("dashboard.field_iso").to_string(),
                             iso_display,
@@ -1693,111 +1744,6 @@ fn render_hardware_tab(
         )
 }
 
-fn render_storage_tab(
-    app: &RustQApp,
-    vm: &VmSpec,
-    is_running: bool,
-    theme: &ThemePalette,
-    cx: &mut Context<RustQApp>,
-) -> impl IntoElement {
-    let t = &app.translator;
-    let draft = app
-        .editing_vm
-        .as_ref()
-        .filter(|e| e.id == vm.id)
-        .unwrap_or(vm);
-    let iso_label = draft
-        .iso_path
-        .as_ref()
-        .map(|p| p.display().to_string())
-        .unwrap_or_else(|| t.t("dashboard.no_iso").to_string());
-
-    div()
-        .id("vm-storage-scroll")
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
-        .p(px(24.0))
-        .child(
-            div()
-                .max_w(px(640.0))
-                .flex()
-                .flex_col()
-                .gap(px(20.0))
-                .when(is_running, |el| {
-                    el.child(banner(
-                        t.t("dashboard.edit_running_warning").to_string(),
-                        Tone::Warning,
-                        "icons/alert-triangle.svg",
-                        theme,
-                    ))
-                })
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .child(inspector_section_header(
-                            t.t("dashboard.section_storage").to_string(),
-                            theme,
-                        ))
-                        .child(inspector_row(
-                            t.t("dashboard.field_disk").to_string(),
-                            format!("{} GiB · {}", vm.disk_size_gib, vm.disk_format.as_str()),
-                            None,
-                            theme,
-                        ))
-                        .child(inspector_row(
-                            t.t("dashboard.field_disk_path").to_string(),
-                            vm.disk_path.display().to_string(),
-                            None,
-                            theme,
-                        ))
-                        .child(inspector_row(
-                            t.t("dashboard.field_iso").to_string(),
-                            iso_label,
-                            None,
-                            theme,
-                        )),
-                )
-                .when(!is_running, |el| {
-                    el.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(10.0))
-                            .child(button(
-                                "storage-pick-iso",
-                                t.t("dashboard.action_select_iso").to_string(),
-                                Some("icons/disc.svg"),
-                                ButtonVariant::Secondary,
-                                theme,
-                                on_app(cx, |this, cx| this.pick_edit_iso_file(cx)),
-                            ))
-                            .when(draft.iso_path.is_some(), |row| {
-                                row.child(button(
-                                    "storage-eject-iso",
-                                    t.t("dashboard.action_eject_iso").to_string(),
-                                    Some("icons/x.svg"),
-                                    ButtonVariant::Ghost,
-                                    theme,
-                                    on_app(cx, |this, cx| {
-                                        this.update_editing_vm(|s| s.iso_path = None, cx);
-                                    }),
-                                ))
-                            })
-                            .child(button(
-                                "storage-save",
-                                t.t("dashboard.action_save_vm").to_string(),
-                                Some("icons/check-circle.svg"),
-                                ButtonVariant::Primary,
-                                theme,
-                                on_app(cx, |this, cx| this.save_editing_vm(cx)),
-                            )),
-                    )
-                }),
-        )
-}
-
 fn render_network_tab(app: &RustQApp, vm: &VmSpec, theme: &ThemePalette) -> impl IntoElement {
     let t = &app.translator;
     div()
@@ -1837,6 +1783,7 @@ fn render_network_tab(app: &RustQApp, vm: &VmSpec, theme: &ThemePalette) -> impl
 fn render_advanced_tab(
     app: &RustQApp,
     vm: &VmSpec,
+    is_running: bool,
     theme: &ThemePalette,
     cx: &mut Context<RustQApp>,
 ) -> impl IntoElement {
@@ -1905,6 +1852,57 @@ fn render_advanced_tab(
                         .flex_col()
                         .gap(px(10.0))
                         .child(inspector_section_header(
+                            t.t("dashboard.section_clone_vm").to_string(),
+                            theme,
+                        ))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.text_secondary)
+                                .child(t.t("dashboard.clone_vm_desc").to_string()),
+                        )
+                        .when(is_running, |el| {
+                            el.child(banner(
+                                t.t("dashboard.clone_vm_running_warning").to_string(),
+                                Tone::Warning,
+                                "icons/alert-triangle.svg",
+                                theme,
+                            ))
+                        })
+                        .when(!is_running, |el| {
+                            el.child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(10.0))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .child(app.clone_vm_name_input.clone()),
+                                    )
+                                    .child(button(
+                                        "adv-clone-vm",
+                                        t.t("dashboard.action_clone_vm").to_string(),
+                                        Some("icons/plus-square.svg"),
+                                        ButtonVariant::Secondary,
+                                        theme,
+                                        on_app(cx, |this, cx| {
+                                            this.clone_selected_vm(cx);
+                                        }),
+                                    )),
+                            )
+                        }),
+                )
+                .child(
+                    div()
+                        .pt(px(12.0))
+                        .border_t_1()
+                        .border_color(theme.border)
+                        .flex()
+                        .flex_col()
+                        .gap(px(10.0))
+                        .child(inspector_section_header(
                             t.t("dashboard.danger_zone").to_string(),
                             theme,
                         ))
@@ -1960,10 +1958,15 @@ pub fn render_dashboard(
         .child(render_inventory_pane(app, theme, cx))
         .child(if let Some(vm) = app.selected_vm().cloned() {
             let is_running = app.running_vm_ids.contains(&vm.id);
+            let is_paused = is_running && app.paused_vm_ids.contains(&vm.id);
             let vm_id_start = vm.id.clone();
+            let vm_id_pause = vm.id.clone();
+            let vm_id_acpi = vm.id.clone();
             let vm_id_stop = vm.id.clone();
             let vm_id_restart = vm.id.clone();
-            let status_label = if is_running {
+            let status_label = if is_paused {
+                t.t("dashboard.status_paused")
+            } else if is_running {
                 t.t("dashboard.status_running")
             } else {
                 t.t("dashboard.status_stopped")
@@ -2018,7 +2021,9 @@ pub fn render_dashboard(
                                                 .items_center()
                                                 .gap(px(6.0))
                                                 .child(div().size(px(7.0)).rounded(px(999.0)).bg(
-                                                    if is_running {
+                                                    if is_paused {
+                                                        theme.warning
+                                                    } else if is_running {
                                                         theme.success
                                                     } else {
                                                         theme.text_muted
@@ -2047,18 +2052,46 @@ pub fn render_dashboard(
                                 .flex_shrink_0()
                                 .when(is_running, |row| {
                                     row.child(button(
+                                        "vm-header-pause",
+                                        if is_paused {
+                                            t.t("dashboard.action_resume").to_string()
+                                        } else {
+                                            t.t("dashboard.action_pause").to_string()
+                                        },
+                                        Some(if is_paused {
+                                            "icons/play.svg"
+                                        } else {
+                                            "icons/minus.svg"
+                                        }),
+                                        ButtonVariant::Secondary,
+                                        theme,
+                                        on_app(cx, move |this, cx| {
+                                            this.pause_or_resume_vm(vm_id_pause.clone(), cx);
+                                        }),
+                                    ))
+                                    .child(button(
+                                        "vm-header-acpi",
+                                        t.t("dashboard.action_shutdown_acpi").to_string(),
+                                        Some("icons/square.svg"),
+                                        ButtonVariant::Secondary,
+                                        theme,
+                                        on_app(cx, move |this, cx| {
+                                            this.shutdown_vm_acpi(vm_id_acpi.clone(), cx);
+                                        }),
+                                    ))
+                                    .child(button(
                                         "vm-header-restart",
-                                        t.t("dashboard.action_restart").to_string(),
+                                        t.t("dashboard.action_reset_qmp").to_string(),
                                         Some("icons/refresh-cw.svg"),
                                         ButtonVariant::Secondary,
                                         theme,
                                         on_app(cx, move |this, cx| {
-                                            this.restart_vm(vm_id_restart.clone(), cx);
+                                            this.reset_vm_qmp(vm_id_restart.clone(), cx);
                                         }),
                                     ))
                                     .child(button(
                                         "vm-header-stop",
-                                        t.t("dashboard.action_stop").to_string(),
+                                        t.t("dashboard.action_force_stop").to_string(),
                                         Some("icons/square.svg"),
                                         ButtonVariant::Danger,
                                         theme,
@@ -2115,6 +2148,14 @@ pub fn render_dashboard(
                             cx,
                         ))
                         .child(tab_button(
+                            "tab-snapshots",
+                            t.t("dashboard.tab_snapshots").to_string().into(),
+                            app.active_vm_tab == VmDetailTab::Snapshots,
+                            theme,
+                            VmDetailTab::Snapshots,
+                            cx,
+                        ))
+                        .child(tab_button(
                             "tab-network",
                             t.t("dashboard.tab_network").to_string().into(),
                             app.active_vm_tab == VmDetailTab::Network,
@@ -2133,7 +2174,8 @@ pub fn render_dashboard(
                 )
                 .child(match app.active_vm_tab {
                     VmDetailTab::General => {
-                        render_general_tab(app, &vm, is_running, theme, cx).into_any_element()
+                        render_general_tab(app, &vm, is_running, is_paused, theme, cx)
+                            .into_any_element()
                     }
                     VmDetailTab::Hardware => {
                         render_hardware_tab(app, &vm, is_running, theme, cx).into_any_element()
@@ -2141,9 +2183,12 @@ pub fn render_dashboard(
                     VmDetailTab::Storage => {
                         render_storage_tab(app, &vm, is_running, theme, cx).into_any_element()
                     }
+                    VmDetailTab::Snapshots => {
+                        render_snapshots_tab(app, &vm, is_running, theme, cx).into_any_element()
+                    }
                     VmDetailTab::Network => render_network_tab(app, &vm, theme).into_any_element(),
                     VmDetailTab::Advanced => {
-                        render_advanced_tab(app, &vm, theme, cx).into_any_element()
+                        render_advanced_tab(app, &vm, is_running, theme, cx).into_any_element()
                     }
                 })
                 .into_any_element()

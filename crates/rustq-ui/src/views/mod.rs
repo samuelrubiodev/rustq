@@ -3,6 +3,7 @@ pub mod dashboard;
 pub mod downloads;
 pub mod settings;
 pub mod sidebar;
+pub mod storage_snapshots;
 pub mod titlebar;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

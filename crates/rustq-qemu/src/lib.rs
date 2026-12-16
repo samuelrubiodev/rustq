@@ -1,12 +1,14 @@
 pub mod command;
 pub mod detector;
 pub mod disk;
+pub mod qmp;
 pub mod runner;
 pub mod version;
 
 pub use command::QemuCommandBuilder;
 pub use detector::{BinaryProber, DefaultQemuDetector, ProcessBinaryProber};
 pub use disk::QemuDiskManager;
+pub use qmp::QmpClient;
 pub use runner::LocalVmProcessManager;
 pub use version::parse_qemu_version;
 
@@ -175,6 +177,7 @@ mod tests {
             iso_path: Some(PathBuf::from("debian-12.iso")),
             accelerator: AcceleratorKind::Whpx,
             guest_resolution: Resolution::new(1920, 1080),
+            extra_disks: Vec::new(),
         };
 
         let args =
@@ -184,7 +187,14 @@ mod tests {
         assert!(args.contains(&"-accel".to_string()));
         assert!(args.contains(&"whpx".to_string()));
         assert!(args.contains(&"4096M".to_string()));
-        assert!(args.contains(&"virtio-vga,xres=1920,yres=1080".to_string()));
+        assert!(args.contains(&"-vga".to_string()));
+        assert!(args.contains(&"none".to_string()));
+        assert!(args.contains(&"virtio-vga,edid=on,xres=1920,yres=1080".to_string()));
+        assert!(args.contains(&"-display".to_string()));
+        assert!(args.iter().any(|a| a.contains("zoom-to-fit=on")));
+        assert!(args.contains(&"qemu-xhci".to_string()));
+        assert!(args.contains(&"usb-tablet".to_string()));
+        assert!(args.contains(&"usb-kbd".to_string()));
         assert!(args.contains(&"-cdrom".to_string()));
         assert!(args.contains(&"user,model=e1000".to_string()));
 
@@ -194,6 +204,32 @@ mod tests {
             disk_args,
             vec!["create", "-f", "qcow2", "disk.qcow2", "40G"]
         );
+    }
+
+    #[test]
+    fn builds_aarch64_gpu_and_usb_input_args() {
+        let spec = VmSpec {
+            id: "arm-lab".into(),
+            name: "ARM Lab".into(),
+            architecture: Architecture::Aarch64,
+            cpu_cores: 2,
+            memory_mib: 2048,
+            disk_path: PathBuf::from("data/machines/arm-lab/disk.qcow2"),
+            disk_format: DiskFormat::Qcow2,
+            disk_size_gib: 20,
+            iso_path: None,
+            accelerator: AcceleratorKind::Tcg,
+            guest_resolution: Resolution::new(1280, 720),
+            extra_disks: Vec::new(),
+        };
+
+        let args =
+            QemuCommandBuilder::build_run_args(&spec, AcceleratorKind::Tcg).expect("arm args");
+        assert!(args.contains(&"virt".to_string()));
+        assert!(args.contains(&"virtio-gpu-pci,edid=on,xres=1280,yres=720".to_string()));
+        assert!(args.contains(&"qemu-xhci".to_string()));
+        assert!(args.contains(&"usb-tablet".to_string()));
+        assert!(args.contains(&"usb-kbd".to_string()));
     }
 
     #[test]
@@ -224,6 +260,7 @@ mod tests {
             iso_path: None,
             accelerator: AcceleratorKind::Tcg,
             guest_resolution: Resolution::new(1280, 720),
+            extra_disks: Vec::new(),
         };
 
         let preview = manager
@@ -232,6 +269,36 @@ mod tests {
         assert!(preview.starts_with("qemu-system-x86_64.exe "));
         assert!(preview.contains("\"Ubuntu Dev\""));
         assert!(preview.contains("-accel tcg"));
+    }
+
+    #[test]
+    fn builds_qmp_and_extra_disk_arguments() {
+        let spec = VmSpec {
+            id: "lab-qmp".into(),
+            name: "Lab QMP".into(),
+            architecture: Architecture::X86_64,
+            cpu_cores: 4,
+            memory_mib: 4096,
+            disk_path: PathBuf::from("data/machines/lab-qmp/disk.qcow2"),
+            disk_format: DiskFormat::Qcow2,
+            disk_size_gib: 40,
+            iso_path: None,
+            accelerator: AcceleratorKind::Auto,
+            guest_resolution: Resolution::new(1920, 1080),
+            extra_disks: vec![rustq_core::ExtraDiskSpec {
+                path: PathBuf::from("data/machines/lab-qmp/data-1.qcow2"),
+                format: DiskFormat::Qcow2,
+                size_gib: 20,
+            }],
+        };
+
+        let args =
+            QemuCommandBuilder::build_run_args_with_qmp(&spec, AcceleratorKind::Whpx, Some(4444))
+                .expect("qmp args");
+
+        assert!(args.iter().any(|a| a.contains("data-1.qcow2")));
+        assert!(args.contains(&"-qmp".to_string()));
+        assert!(args.contains(&"tcp:127.0.0.1:4444,server=on,wait=off".to_string()));
     }
 
     #[test]

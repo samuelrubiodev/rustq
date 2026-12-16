@@ -5,9 +5,9 @@ use std::time::Duration;
 
 use gpui::{ClipboardItem, Context, Entity, PathPromptOptions, Render, Window, div, prelude::*};
 use rustq_core::{
-    AcceleratorKind, AppServices, AppSettings, Architecture, CreateVmRequest, DiskFormat,
+    AcceleratorKind, AppServices, AppSettings, Architecture, CreateVmRequest, DiskFormat, DiskInfo,
     HostCapabilities, QemuDetectionReport, QemuInstallation, Resolution, RuntimeInstallPlan,
-    RuntimeInstallStage, VmSpec,
+    RuntimeInstallStage, VmRunState, VmSnapshot, VmSpec,
 };
 use tracing::{error, info};
 
@@ -36,6 +36,7 @@ pub enum VmDetailTab {
     General,
     Hardware,
     Storage,
+    Snapshots,
     Network,
     Advanced,
 }
@@ -108,6 +109,7 @@ pub struct RustQApp {
     pub settings_notice: Option<FeedbackNotice>,
     pub machines: Vec<VmSpec>,
     pub running_vm_ids: HashSet<String>,
+    pub paused_vm_ids: HashSet<String>,
     pub selected_vm_id: Option<String>,
     pub active_vm_tab: VmDetailTab,
     pub inventory_filter_input: Entity<TextInput>,
@@ -115,6 +117,14 @@ pub struct RustQApp {
     pub editing_vm: Option<VmSpec>,
     pub confirm_delete_vm_id: Option<String>,
     pub dashboard_notice: Option<FeedbackNotice>,
+    pub selected_disk_info: Option<DiskInfo>,
+    pub selected_snapshots: Vec<VmSnapshot>,
+    pub storage_inspect_busy: bool,
+    pub disk_op_busy: bool,
+    pub snapshot_name_input: Entity<TextInput>,
+    pub resize_disk_input: Entity<TextInput>,
+    pub extra_disk_size_input: Entity<TextInput>,
+    pub clone_vm_name_input: Entity<TextInput>,
     pub vm_draft: VmDraft,
     pub vm_name_input: Entity<TextInput>,
     pub show_create_advanced: bool,
@@ -294,6 +304,41 @@ impl RustQApp {
             })
         };
 
+        let snapshot_placeholder = translator.t("dashboard.snapshots_placeholder").to_string();
+        let snapshot_name_input = cx.new(|cx| {
+            TextInput::new(
+                "snapshot-name-input",
+                "",
+                snapshot_placeholder,
+                ThemePalette::dark(),
+                cx,
+            )
+        });
+        let resize_disk_input = cx.new(|cx| {
+            TextInput::new("resize-disk-input", "50", "50", ThemePalette::dark(), cx)
+                .with_numeric_pill("GiB")
+        });
+        let extra_disk_size_input = cx.new(|cx| {
+            TextInput::new(
+                "extra-disk-size-input",
+                "20",
+                "20",
+                ThemePalette::dark(),
+                cx,
+            )
+            .with_numeric_pill("GiB")
+        });
+        let clone_placeholder = translator.t("dashboard.clone_vm_placeholder").to_string();
+        let clone_vm_name_input = cx.new(|cx| {
+            TextInput::new(
+                "clone-vm-name-input",
+                "",
+                clone_placeholder,
+                ThemePalette::dark(),
+                cx,
+            )
+        });
+
         let settings_disk_input = {
             let weak = app_weak;
             let initial = saved_settings.default_disk_size_gib.to_string();
@@ -331,6 +376,7 @@ impl RustQApp {
             settings_notice: None,
             machines: Vec::new(),
             running_vm_ids: HashSet::new(),
+            paused_vm_ids: HashSet::new(),
             selected_vm_id: None,
             active_vm_tab: VmDetailTab::General,
             inventory_filter_input,
@@ -338,6 +384,14 @@ impl RustQApp {
             editing_vm: None,
             confirm_delete_vm_id: None,
             dashboard_notice: None,
+            selected_disk_info: None,
+            selected_snapshots: Vec::new(),
+            storage_inspect_busy: false,
+            disk_op_busy: false,
+            snapshot_name_input,
+            resize_disk_input,
+            extra_disk_size_input,
+            clone_vm_name_input,
             vm_draft,
             vm_name_input,
             show_create_advanced: false,
@@ -368,9 +422,16 @@ impl RustQApp {
             loop {
                 cx.background_executor().timer(Duration::from_secs(2)).await;
                 let live_ids: HashSet<String> = runner.running_vm_ids().into_iter().collect();
+                let mut paused_ids = HashSet::new();
+                for id in &live_ids {
+                    if runner.vm_run_state(id) == VmRunState::Paused {
+                        paused_ids.insert(id.clone());
+                    }
+                }
                 let updated = this.update(cx, |app, cx| {
-                    if app.running_vm_ids != live_ids {
+                    if app.running_vm_ids != live_ids || app.paused_vm_ids != paused_ids {
                         app.running_vm_ids = live_ids;
+                        app.paused_vm_ids = paused_ids;
                         cx.notify();
                     }
                 });
@@ -405,6 +466,8 @@ impl RustQApp {
             self.confirm_delete_vm_id = None;
             self.show_vm_command = false;
             self.dashboard_notice = None;
+            self.selected_disk_info = None;
+            self.selected_snapshots.clear();
             if matches!(
                 self.active_vm_tab,
                 VmDetailTab::Hardware | VmDetailTab::Storage
@@ -412,6 +475,8 @@ impl RustQApp {
                 self.ensure_editing_selected_vm();
             }
             self.sync_edit_vm_inputs(cx);
+            self.sync_storage_and_clone_inputs(cx);
+            self.refresh_selected_storage_metadata(cx);
             cx.notify();
         }
     }
@@ -423,7 +488,27 @@ impl RustQApp {
             self.ensure_editing_selected_vm();
             self.sync_edit_vm_inputs(cx);
         }
+        if matches!(
+            tab,
+            VmDetailTab::General | VmDetailTab::Storage | VmDetailTab::Snapshots
+        ) {
+            self.refresh_selected_storage_metadata(cx);
+        }
+        if tab == VmDetailTab::Advanced {
+            self.sync_storage_and_clone_inputs(cx);
+        }
         cx.notify();
+    }
+
+    pub fn sync_storage_and_clone_inputs(&self, cx: &mut Context<Self>) {
+        if let Some(vm) = self.selected_vm() {
+            let next_size = (vm.disk_size_gib.saturating_add(10)).to_string();
+            let clone_name = format!("{} Clone", vm.name);
+            self.resize_disk_input
+                .update(cx, |input, cx| input.set_value(next_size, cx));
+            self.clone_vm_name_input
+                .update(cx, |input, cx| input.set_value(clone_name, cx));
+        }
     }
 
     fn ensure_editing_selected_vm(&mut self) {
@@ -519,6 +604,18 @@ impl RustQApp {
             self.inventory_filter_input.update(cx, |input, cx| {
                 input.set_placeholder(filter_placeholder, cx)
             });
+            let snap_ph = self
+                .translator
+                .t("dashboard.snapshots_placeholder")
+                .to_string();
+            let clone_ph = self
+                .translator
+                .t("dashboard.clone_vm_placeholder")
+                .to_string();
+            self.snapshot_name_input
+                .update(cx, |input, cx| input.set_placeholder(snap_ph, cx));
+            self.clone_vm_name_input
+                .update(cx, |input, cx| input.set_placeholder(clone_ph, cx));
         }
         self.settings_notice = None;
         cx.notify();
@@ -872,6 +969,8 @@ impl RustQApp {
                         if !selection_valid {
                             app.selected_vm_id = app.machines.first().map(|m| m.id.clone());
                         }
+                        app.sync_storage_and_clone_inputs(cx);
+                        app.refresh_selected_storage_metadata(cx);
                     }
                     Err(err) => {
                         app.dashboard_notice = Some(FeedbackNotice {
@@ -893,6 +992,8 @@ impl RustQApp {
             .running_vm_ids()
             .into_iter()
             .collect();
+        self.paused_vm_ids
+            .retain(|id| self.running_vm_ids.contains(id));
     }
 
     pub fn create_virtual_machine(&mut self, cx: &mut Context<Self>) {
@@ -1166,6 +1267,7 @@ impl RustQApp {
 
             let _ = this.update(cx, |app, cx| {
                 app.engine_state = EngineScanState::Completed(report);
+                app.refresh_selected_storage_metadata(cx);
                 cx.notify();
             });
         })
@@ -1355,6 +1457,10 @@ impl Render for RustQApp {
             &self.settings_cpu_input,
             &self.settings_ram_input,
             &self.settings_disk_input,
+            &self.snapshot_name_input,
+            &self.resize_disk_input,
+            &self.extra_disk_size_input,
+            &self.clone_vm_name_input,
         ] {
             input.update(cx, |inp, _| inp.set_theme(theme));
         }

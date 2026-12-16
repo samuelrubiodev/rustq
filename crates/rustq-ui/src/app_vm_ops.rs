@@ -715,6 +715,9 @@ impl RustQApp {
                         iso_path: source.iso_path,
                         accelerator: source.accelerator,
                         guest_resolution: source.guest_resolution,
+                        firmware: source.firmware,
+                        boot_order: source.boot_order,
+                        network: source.network.clone(),
                     };
                     catalog.save_machine(&storage_dir, &cloned_spec)?;
                     Ok::<VmSpec, rustq_core::CoreError>(cloned_spec)

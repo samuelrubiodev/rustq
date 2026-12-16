@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use gpui::{Context, Entity, PathPromptOptions, Render, Window, div, prelude::*};
+use gpui::{ClipboardItem, Context, Entity, PathPromptOptions, Render, Window, div, prelude::*};
 use rustq_core::{
     AcceleratorKind, AppServices, AppSettings, Architecture, CreateVmRequest, DiskFormat,
     HostCapabilities, QemuDetectionReport, QemuInstallation, Resolution, RuntimeInstallPlan,
@@ -29,6 +29,15 @@ pub enum RuntimeActionState {
     Running(RuntimeInstallStage),
     Succeeded(PathBuf),
     Failed(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VmDetailTab {
+    General,
+    Hardware,
+    Storage,
+    Network,
+    Advanced,
 }
 
 #[derive(Debug, Clone)]
@@ -64,6 +73,27 @@ impl VmDraft {
     }
 }
 
+/// Computes a clean lowercase kebab-case slug for live preview in the Create VM input.
+pub fn slugify_preview(name: &str) -> String {
+    let mut slug = String::new();
+    let mut last_dash = false;
+    for ch in name.trim().chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+            last_dash = false;
+        } else if !last_dash && !slug.is_empty() {
+            slug.push('-');
+            last_dash = true;
+        }
+    }
+    let trimmed = slug.trim_matches('-').to_string();
+    if trimmed.is_empty() {
+        "vm-slug".to_string()
+    } else {
+        trimmed
+    }
+}
+
 /// Root GPUI entity managing navigation, settings, VM catalog, and async QEMU/runtime tasks.
 pub struct RustQApp {
     pub services: AppServices,
@@ -78,11 +108,17 @@ pub struct RustQApp {
     pub settings_notice: Option<FeedbackNotice>,
     pub machines: Vec<VmSpec>,
     pub running_vm_ids: HashSet<String>,
+    pub selected_vm_id: Option<String>,
+    pub active_vm_tab: VmDetailTab,
+    pub inventory_filter_input: Entity<TextInput>,
+    pub show_vm_command: bool,
     pub editing_vm: Option<VmSpec>,
     pub confirm_delete_vm_id: Option<String>,
     pub dashboard_notice: Option<FeedbackNotice>,
     pub vm_draft: VmDraft,
     pub vm_name_input: Entity<TextInput>,
+    pub show_create_advanced: bool,
+    pub create_vm_show_command: bool,
     pub create_vm_busy: bool,
     pub create_vm_notice: Option<FeedbackNotice>,
 }
@@ -100,8 +136,27 @@ impl RustQApp {
         let install_plan = services.runtime_manager.current_install_plan().ok();
         let vm_draft = VmDraft::from_settings(&saved_settings);
         let initial_placeholder = translator.t("create_vm.name_placeholder").to_string();
-        let vm_name_input =
-            cx.new(|cx| TextInput::new("", initial_placeholder, ThemePalette::dark(), cx));
+        let filter_placeholder = translator.t("dashboard.filter_placeholder").to_string();
+
+        let vm_name_input = cx.new(|cx| {
+            TextInput::new(
+                "create-vm-name-input",
+                "",
+                initial_placeholder,
+                ThemePalette::dark(),
+                cx,
+            )
+        });
+        let inventory_filter_input = cx.new(|cx| {
+            TextInput::new(
+                "inventory-filter-input",
+                "",
+                filter_placeholder,
+                ThemePalette::dark(),
+                cx,
+            )
+            .with_compact(true)
+        });
 
         let mut app = Self {
             services,
@@ -116,11 +171,17 @@ impl RustQApp {
             settings_notice: None,
             machines: Vec::new(),
             running_vm_ids: HashSet::new(),
+            selected_vm_id: None,
+            active_vm_tab: VmDetailTab::General,
+            inventory_filter_input,
+            show_vm_command: false,
             editing_vm: None,
             confirm_delete_vm_id: None,
             dashboard_notice: None,
             vm_draft,
             vm_name_input,
+            show_create_advanced: false,
+            create_vm_show_command: false,
             create_vm_busy: false,
             create_vm_notice: None,
         };
@@ -160,6 +221,102 @@ impl RustQApp {
         }
     }
 
+    pub fn selected_vm(&self) -> Option<&VmSpec> {
+        if let Some(id) = &self.selected_vm_id
+            && let Some(vm) = self.machines.iter().find(|m| &m.id == id)
+        {
+            return Some(vm);
+        }
+        self.machines.first()
+    }
+
+    pub fn select_vm(&mut self, vm_id: String, cx: &mut Context<Self>) {
+        if self.selected_vm_id.as_deref() != Some(vm_id.as_str()) {
+            self.selected_vm_id = Some(vm_id);
+            self.editing_vm = None;
+            self.confirm_delete_vm_id = None;
+            self.show_vm_command = false;
+            self.dashboard_notice = None;
+            if matches!(
+                self.active_vm_tab,
+                VmDetailTab::Hardware | VmDetailTab::Storage
+            ) {
+                self.ensure_editing_selected_vm();
+            }
+            cx.notify();
+        }
+    }
+
+    pub fn set_vm_tab(&mut self, tab: VmDetailTab, cx: &mut Context<Self>) {
+        self.active_vm_tab = tab;
+        self.confirm_delete_vm_id = None;
+        if matches!(tab, VmDetailTab::Hardware | VmDetailTab::Storage) {
+            self.ensure_editing_selected_vm();
+        }
+        cx.notify();
+    }
+
+    fn ensure_editing_selected_vm(&mut self) {
+        if let Some(vm) = self.selected_vm().cloned()
+            && !self.running_vm_ids.contains(&vm.id)
+            && self.editing_vm.as_ref().map(|e| e.id.as_str()) != Some(vm.id.as_str())
+        {
+            self.editing_vm = Some(vm);
+        }
+    }
+
+    pub fn toggle_vm_command(&mut self, cx: &mut Context<Self>) {
+        self.show_vm_command = !self.show_vm_command;
+        cx.notify();
+    }
+
+    pub fn toggle_create_advanced(&mut self, cx: &mut Context<Self>) {
+        self.show_create_advanced = !self.show_create_advanced;
+        cx.notify();
+    }
+
+    pub fn toggle_create_vm_command(&mut self, cx: &mut Context<Self>) {
+        self.create_vm_show_command = !self.create_vm_show_command;
+        cx.notify();
+    }
+
+    pub fn copy_to_clipboard(
+        &mut self,
+        text: String,
+        notice: String,
+        for_create_vm: bool,
+        cx: &mut Context<Self>,
+    ) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        let fb = Some(FeedbackNotice {
+            message: notice,
+            tone: Tone::Info,
+        });
+        if for_create_vm {
+            self.create_vm_notice = fb;
+        } else {
+            self.dashboard_notice = fb;
+        }
+        cx.notify();
+    }
+
+    pub fn open_vm_folder(&mut self, vm_disk_path: PathBuf, cx: &mut Context<Self>) {
+        let folder = vm_disk_path
+            .parent()
+            .map(PathBuf::from)
+            .unwrap_or(vm_disk_path);
+        let folder_str = folder.display().to_string();
+        cx.write_to_clipboard(ClipboardItem::new_string(folder_str.clone()));
+        self.dashboard_notice = Some(FeedbackNotice {
+            message: format!(
+                "{}: {folder_str}",
+                self.translator.t("dashboard.folder_copied_notice")
+            ),
+            tone: Tone::Info,
+        });
+        cx.notify();
+    }
+
     pub fn navigate(&mut self, route: NavRoute, cx: &mut Context<Self>) {
         self.route = route;
         self.confirm_delete_vm_id = None;
@@ -183,8 +340,15 @@ impl RustQApp {
         if self.draft_settings.language != self.translator.language() {
             self.translator = Translator::new(self.draft_settings.language);
             let placeholder = self.translator.t("create_vm.name_placeholder").to_string();
+            let filter_placeholder = self
+                .translator
+                .t("dashboard.filter_placeholder")
+                .to_string();
             self.vm_name_input
                 .update(cx, |input, cx| input.set_placeholder(placeholder, cx));
+            self.inventory_filter_input.update(cx, |input, cx| {
+                input.set_placeholder(filter_placeholder, cx)
+            });
         }
         self.settings_notice = None;
         cx.notify();
@@ -328,33 +492,9 @@ impl RustQApp {
         .detach();
     }
 
-    pub fn begin_edit_vm(&mut self, vm_id: String, cx: &mut Context<Self>) {
-        if self.running_vm_ids.contains(&vm_id) {
-            self.dashboard_notice = Some(FeedbackNotice {
-                message: self
-                    .translator
-                    .t("dashboard.edit_running_warning")
-                    .to_string(),
-                tone: Tone::Warning,
-            });
-            cx.notify();
-            return;
-        }
-        if self.editing_vm.as_ref().map(|v| v.id.as_str()) == Some(vm_id.as_str()) {
-            self.editing_vm = None;
-            cx.notify();
-            return;
-        }
-        if let Some(spec) = self.machines.iter().find(|m| m.id == vm_id).cloned() {
-            self.confirm_delete_vm_id = None;
-            self.dashboard_notice = None;
-            self.editing_vm = Some(spec);
-            cx.notify();
-        }
-    }
-
     pub fn cancel_edit_vm(&mut self, cx: &mut Context<Self>) {
         self.editing_vm = None;
+        self.ensure_editing_selected_vm();
         cx.notify();
     }
 
@@ -362,6 +502,7 @@ impl RustQApp {
     where
         F: FnOnce(&mut VmSpec),
     {
+        self.ensure_editing_selected_vm();
         if let Some(spec) = &mut self.editing_vm {
             mutate(spec);
             cx.notify();
@@ -417,7 +558,7 @@ impl RustQApp {
                 match result {
                     Ok(saved) => {
                         info!(id = %saved.id, "updated VM configuration");
-                        app.editing_vm = None;
+                        app.editing_vm = Some(saved);
                         app.dashboard_notice = Some(FeedbackNotice {
                             message: app.translator.t("dashboard.vm_updated_notice").to_string(),
                             tone: Tone::Success,
@@ -450,7 +591,16 @@ impl RustQApp {
 
             let _ = this.update(cx, |app, cx| {
                 match result {
-                    Ok(list) => app.machines = list,
+                    Ok(list) => {
+                        app.machines = list;
+                        let selection_valid = app
+                            .selected_vm_id
+                            .as_ref()
+                            .is_some_and(|id| app.machines.iter().any(|m| &m.id == id));
+                        if !selection_valid {
+                            app.selected_vm_id = app.machines.first().map(|m| m.id.clone());
+                        }
+                    }
                     Err(err) => {
                         app.dashboard_notice = Some(FeedbackNotice {
                             message: err.to_string(),
@@ -527,6 +677,8 @@ impl RustQApp {
                 match result {
                     Ok(created) => {
                         info!(id = %created.id, name = %created.name, "created VM and virtual disk");
+                        app.selected_vm_id = Some(created.id.clone());
+                        app.active_vm_tab = VmDetailTab::General;
                         app.vm_name_input
                             .update(cx, |input, cx| input.set_value("", cx));
                         app.vm_draft = VmDraft::from_settings(&app.saved_settings);
@@ -618,6 +770,49 @@ impl RustQApp {
                         app.dashboard_notice = Some(FeedbackNotice {
                             message: app.translator.t("dashboard.vm_stopped_notice").to_string(),
                             tone: Tone::Info,
+                        });
+                    }
+                    Err(err) => {
+                        app.dashboard_notice = Some(FeedbackNotice {
+                            message: err.to_string(),
+                            tone: Tone::Danger,
+                        });
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn restart_vm(&mut self, vm_id: String, cx: &mut Context<Self>) {
+        let Some(installation) = self.detected_qemu().cloned() else {
+            return;
+        };
+        let Some(spec) = self.machines.iter().find(|m| m.id == vm_id).cloned() else {
+            return;
+        };
+        let resolved_accel = spec
+            .accelerator
+            .resolve(&self.capabilities.available_accelerators);
+        let runner = self.services.vm_runner.clone();
+
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let _ = runner.stop_vm(&vm_id);
+                    runner.start_vm(&installation, &spec, resolved_accel)
+                })
+                .await;
+
+            let _ = this.update(cx, |app, cx| {
+                app.sync_running_vms();
+                match result {
+                    Ok(_) => {
+                        app.dashboard_notice = Some(FeedbackNotice {
+                            message: app.translator.t("dashboard.vm_started_notice").to_string(),
+                            tone: Tone::Success,
                         });
                     }
                     Err(err) => {
@@ -871,7 +1066,12 @@ impl RustQApp {
 impl Render for RustQApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = ThemePalette::resolve(self.draft_settings.theme, window.appearance());
-        self.vm_name_input
+        let name_slug = slugify_preview(self.vm_name_input.read(cx).value());
+        self.vm_name_input.update(cx, |input, _| {
+            input.set_theme(theme);
+            input.set_right_suffix(Some(name_slug));
+        });
+        self.inventory_filter_input
             .update(cx, |input, _| input.set_theme(theme));
 
         div()
@@ -887,7 +1087,15 @@ impl Render for RustQApp {
                     .flex_1()
                     .min_h_0()
                     .child(views::sidebar::render_sidebar(self, &theme, cx))
-                    .child(
+                    .child(if self.route == NavRoute::Dashboard {
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .bg(theme.app_bg)
+                            .child(views::dashboard::render_dashboard(self, &theme, cx))
+                            .into_any_element()
+                    } else {
                         div()
                             .id("main-content-scroll")
                             .flex_1()
@@ -896,10 +1104,6 @@ impl Render for RustQApp {
                             .overflow_y_scroll()
                             .bg(theme.app_bg)
                             .child(match self.route {
-                                NavRoute::Dashboard => {
-                                    views::dashboard::render_dashboard(self, &theme, cx)
-                                        .into_any_element()
-                                }
                                 NavRoute::CreateVm => {
                                     views::create_vm::render_create_vm(self, &theme, cx)
                                         .into_any_element()
@@ -912,8 +1116,11 @@ impl Render for RustQApp {
                                     views::settings::render_settings(self, &theme, cx)
                                         .into_any_element()
                                 }
-                            }),
-                    ),
+                                NavRoute::Dashboard => div().into_any_element(),
+                            })
+                            .into_any_element()
+                    }),
             )
+            .child(views::sidebar::render_statusbar(self, &theme))
     }
 }

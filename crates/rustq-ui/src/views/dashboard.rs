@@ -1,6 +1,7 @@
 use gpui::{Context, IntoElement, SharedString, div, prelude::*, px};
 use rustq_core::{
-    AcceleratorKind, Architecture, BootOrder, FirmwareMode, Resolution, VmSpec, format_bytes_human,
+    AcceleratorKind, Architecture, BootOrder, FirmwareMode, Resolution, TpmModel, VmSpec,
+    format_bytes_human,
 };
 
 use crate::app::{InventoryStatusFilter, RustQApp, VmDetailTab};
@@ -1402,6 +1403,21 @@ fn render_general_tab(
                             format!("{} MiB", vm.memory_mib),
                             None,
                             theme,
+                        ))
+                        .child(inspector_row(
+                            t.t("dashboard.field_security").to_string(),
+                            {
+                                let mut tags = vec![vm.firmware.label().to_string()];
+                                if vm.security.secure_boot {
+                                    tags.push("Secure Boot".into());
+                                }
+                                if vm.security.tpm_enabled {
+                                    tags.push("TPM 2.0".into());
+                                }
+                                tags.join(" · ")
+                            },
+                            None,
+                            theme,
                         )),
                 )
                 .child(
@@ -1803,12 +1819,128 @@ fn render_hardware_tab(
                                     theme,
                                     on_app(cx, move |this, cx| {
                                         if !is_running {
-                                            this.update_editing_vm(|s| s.firmware = fw, cx);
+                                            this.update_editing_vm(
+                                                |s| {
+                                                    s.firmware = fw;
+                                                    if fw != FirmwareMode::Uefi {
+                                                        s.security.secure_boot = false;
+                                                    }
+                                                },
+                                                cx,
+                                            );
                                         }
                                     }),
                                 )
                             }),
                         )),
+                )
+                .child(
+                    // Security: Secure Boot & TPM 2.0
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.0))
+                        .p(px(14.0))
+                        .rounded(Tokens::RADIUS_MD)
+                        .bg(theme.surface)
+                        .border_1()
+                        .border_color(theme.border)
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(theme.text_primary)
+                                .child(t.t("dashboard.field_security").to_string()),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap(px(6.0))
+                                .child(segmented_option(
+                                    "edit-secboot-toggle",
+                                    t.t("dashboard.secure_boot_label").to_string(),
+                                    draft.security.secure_boot,
+                                    theme,
+                                    on_app(cx, move |this, cx| {
+                                        if !is_running {
+                                            this.update_editing_vm(
+                                                |s| {
+                                                    s.security.secure_boot =
+                                                        !s.security.secure_boot;
+                                                    if s.security.secure_boot {
+                                                        s.firmware = FirmwareMode::Uefi;
+                                                    }
+                                                },
+                                                cx,
+                                            );
+                                        }
+                                    }),
+                                ))
+                                .child(segmented_option(
+                                    "edit-tpm-toggle",
+                                    t.t("dashboard.tpm_label").to_string(),
+                                    draft.security.tpm_enabled,
+                                    theme,
+                                    on_app(cx, move |this, cx| {
+                                        if !is_running {
+                                            this.update_editing_vm(
+                                                |s| {
+                                                    s.security.tpm_enabled =
+                                                        !s.security.tpm_enabled;
+                                                },
+                                                cx,
+                                            );
+                                        }
+                                    }),
+                                )),
+                        )
+                        .when(draft.security.tpm_enabled, |el| {
+                            el.child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(11.0))
+                                            .text_color(theme.text_secondary)
+                                            .child(t.t("dashboard.tpm_model_label").to_string()),
+                                    )
+                                    .children(TpmModel::ALL.into_iter().map(|model| {
+                                        segmented_option(
+                                            SharedString::from(format!(
+                                                "edit-tpm-model-{}",
+                                                model.label()
+                                            )),
+                                            model.label().to_string(),
+                                            draft.security.tpm_model == model,
+                                            theme,
+                                            on_app(cx, move |this, cx| {
+                                                if !is_running {
+                                                    this.update_editing_vm(
+                                                        |s| s.security.tpm_model = model,
+                                                        cx,
+                                                    );
+                                                }
+                                            }),
+                                        )
+                                    })),
+                            )
+                        })
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .text_color(theme.text_muted)
+                                .child(t.t("dashboard.secure_boot_hint").to_string()),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .text_color(theme.text_muted)
+                                .child(t.t("dashboard.tpm_hint").to_string()),
+                        ),
                 )
                 .child(
                     // Boot order selector

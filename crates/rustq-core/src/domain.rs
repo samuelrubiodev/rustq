@@ -418,13 +418,14 @@ impl HostCpuProfile {
     ///
     /// Under WHPX on Windows, disabling `tsc-deadline` avoids `WHvX64RegisterTscDeadline`
     /// (`00002095`, `hr=c0350005`) timer hangs, and stripping `hle`/`rtm`/`arat` suppresses
-    /// unsupported CPUID warnings on 12th–14th Gen hybrid Intel and AMD hosts.
+    /// unsupported CPUID warnings. On 12th–14th Gen / Core Ultra hybrid Intel hosts,
+    /// `Westmere` avoids known WHPX boot freezes seen with Haswell/Broadwell/Skylake
+    /// while retaining SSE4.2, POPCNT, and AES-NI required by Windows 11.
     pub fn recommended_x86_64_cpu(self, accel: AcceleratorKind) -> &'static str {
         match accel {
             AcceleratorKind::Whpx => match self {
-                Self::IntelHybrid | Self::IntelStandard => {
-                    "Skylake-Client,-svm,-vmx,-hle,-rtm,-tsc-deadline,-arat"
-                }
+                Self::IntelHybrid => "Westmere,-svm,-vmx,-tsc-deadline,-arat",
+                Self::IntelStandard => "Skylake-Client,-svm,-vmx,-hle,-rtm,-tsc-deadline,-arat",
                 Self::AmdRyzen => "Haswell,-svm,-vmx,-hle,-rtm,-tsc-deadline,-arat",
                 Self::Arm64 => "max",
                 Self::Generic => "Nehalem,-svm,-vmx,-tsc-deadline,-arat",
@@ -457,7 +458,9 @@ pub enum CpuModelPreset {
     /// Automatically choose the safest compatible CPU model for the host CPU & accelerator.
     #[default]
     Auto,
-    /// Intel Skylake-Client without nested VMX/SVM (recommended for WHPX & Windows 11).
+    /// Intel Westmere without nested VMX/SVM (most reliable on Intel 12th–14th Gen hybrid WHPX; supports SSE4.2/POPCNT/AES-NI).
+    Westmere,
+    /// Intel Skylake-Client without nested VMX/SVM (modern x86_64 feature set).
     SkylakeClient,
     /// Intel Haswell without nested VMX/SVM (high compatibility on WHPX & AMD/Intel hosts).
     Haswell,
@@ -472,8 +475,9 @@ pub enum CpuModelPreset {
 }
 
 impl CpuModelPreset {
-    pub const ALL: [CpuModelPreset; 7] = [
+    pub const ALL: [CpuModelPreset; 8] = [
         CpuModelPreset::Auto,
+        CpuModelPreset::Westmere,
         CpuModelPreset::SkylakeClient,
         CpuModelPreset::Haswell,
         CpuModelPreset::Nehalem,
@@ -485,6 +489,7 @@ impl CpuModelPreset {
     pub fn label(self) -> &'static str {
         match self {
             Self::Auto => "Auto",
+            Self::Westmere => "Westmere",
             Self::SkylakeClient => "Skylake-Client",
             Self::Haswell => "Haswell",
             Self::Nehalem => "Nehalem",
@@ -502,6 +507,10 @@ impl CpuModelPreset {
     ) -> &'static str {
         match self {
             Self::Auto => host_profile.recommended_x86_64_cpu(accel),
+            Self::Westmere => match accel {
+                AcceleratorKind::Whpx => "Westmere,-svm,-vmx,-tsc-deadline,-arat",
+                _ => "Westmere,-svm,-vmx",
+            },
             Self::SkylakeClient => match accel {
                 AcceleratorKind::Whpx => "Skylake-Client,-svm,-vmx,-hle,-rtm,-tsc-deadline,-arat",
                 _ => "Skylake-Client,-svm,-vmx",

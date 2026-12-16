@@ -399,10 +399,12 @@ mod tests {
 
         assert!(args.contains(&"whpx,kernel-irqchip=off".to_string()));
         assert!(args.contains(&"-cpu".to_string()));
-        assert!(args.contains(
-            &"Skylake-Client,-svm,-vmx,-hle,-rtm,-tsc-deadline,-arat,hv_relaxed,hv_vapic,hv_spinlocks=0x1fff"
-                .to_string()
-        ));
+        assert!(
+            args.contains(
+                &"Westmere,-svm,-vmx,-tsc-deadline,-arat,hv_relaxed,hv_vapic,hv_spinlocks=0x1fff"
+                    .to_string()
+            )
+        );
         assert!(args.contains(&"-rtc".to_string()));
         assert!(args.contains(&"base=localtime".to_string()));
         assert!(args.contains(&"-no-reboot".to_string()));

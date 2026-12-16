@@ -251,7 +251,11 @@ mod tests {
         assert!(hybrid.recommends_whpx_irqchip_off());
         assert_eq!(
             CpuModelPreset::Auto.resolve_x86_64(AcceleratorKind::Whpx, hybrid),
-            "Skylake-Client,-svm,-vmx,-hle,-rtm,-tsc-deadline,-arat"
+            "Westmere,-svm,-vmx,-tsc-deadline,-arat"
+        );
+        assert_eq!(
+            CpuModelPreset::Westmere.resolve_x86_64(AcceleratorKind::Whpx, hybrid),
+            "Westmere,-svm,-vmx,-tsc-deadline,-arat"
         );
         assert_eq!(
             CpuModelPreset::Auto.resolve_x86_64(AcceleratorKind::Kvm, hybrid),

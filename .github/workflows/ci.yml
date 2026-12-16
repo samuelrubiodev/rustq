@@ -5,7 +5,6 @@ on:
     branches: ["main", "dev"]
   pull_request:
     branches: ["main", "dev"]
-  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
@@ -71,7 +70,7 @@ jobs:
       - name: Build release binary
         run: cargo build --release --locked --bin RustQ
 
-      - name: Package Windows portable ZIP artifact
+      - name: Stage Windows portable bundle
         if: ${{ matrix.is_windows }}
         shell: pwsh
         run: |
@@ -82,12 +81,12 @@ jobs:
           New-Item -ItemType File -Force -Path "$stage/portable.flag" | Out-Null
           Copy-Item -Recurse "resources" "$stage/resources"
           if (Test-Path "LICENSE") { Copy-Item "LICENSE" "$stage/LICENSES/LICENSE" }
-          Compress-Archive -Path "$stage" -DestinationPath "dist/RustQ-windows-x64-portable.zip" -Force
 
       - name: Upload Windows portable artifact
         if: ${{ matrix.is_windows }}
         uses: actions/upload-artifact@v4
         with:
           name: RustQ-windows-x64-portable
-          path: dist/RustQ-windows-x64-portable.zip
+          path: dist
+          if-no-files-found: error
           retention-days: 14

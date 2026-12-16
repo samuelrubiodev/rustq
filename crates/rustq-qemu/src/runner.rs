@@ -173,17 +173,24 @@ impl VmProcessManager for LocalVmProcessManager {
                             installation.root_dir.display()
                         ))
                     })?;
-            let vars_path = match found.vars_template_path {
-                Some(template) => {
-                    let vm_dir = spec
-                        .disk_path
-                        .parent()
-                        .unwrap_or_else(|| self.platform.directories().machines_dir.as_path());
-                    Some(OvmfLocator::prepare_vm_nvram(vm_dir, &template)?)
-                }
-                None => None,
-            };
-            Some((found.code_path, vars_path))
+            let vm_dir = spec
+                .disk_path
+                .parent()
+                .unwrap_or_else(|| self.platform.directories().machines_dir.as_path());
+            if resolved_accelerator == AcceleratorKind::Whpx {
+                let combined = OvmfLocator::prepare_whpx_combined_bios(
+                    vm_dir,
+                    &found.code_path,
+                    found.vars_template_path.as_deref(),
+                )?;
+                Some((combined, None))
+            } else {
+                let vars_path = match found.vars_template_path {
+                    Some(template) => Some(OvmfLocator::prepare_vm_nvram(vm_dir, &template)?),
+                    None => None,
+                };
+                Some((found.code_path, vars_path))
+            }
         } else {
             None
         };
@@ -399,13 +406,23 @@ impl VmProcessManager for LocalVmProcessManager {
                 spec.architecture,
             )
             .map(|found| {
-                let vars = found.vars_template_path.map(|_| {
-                    spec.disk_path
-                        .parent()
-                        .unwrap_or_else(|| self.platform.directories().machines_dir.as_path())
-                        .join("ovmf-vars.fd")
-                });
-                (found.code_path, vars)
+                let vm_dir = spec
+                    .disk_path
+                    .parent()
+                    .unwrap_or_else(|| self.platform.directories().machines_dir.as_path());
+                if resolved_accelerator == AcceleratorKind::Whpx {
+                    let bios = if found.vars_template_path.is_some() {
+                        OvmfLocator::whpx_combined_bios_path(vm_dir)
+                    } else {
+                        found.code_path
+                    };
+                    (bios, None)
+                } else {
+                    let vars = found
+                        .vars_template_path
+                        .map(|_| vm_dir.join("ovmf-vars.fd"));
+                    (found.code_path, vars)
+                }
             })
         } else {
             None

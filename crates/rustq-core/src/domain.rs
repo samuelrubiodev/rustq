@@ -415,13 +415,19 @@ impl HostCpuProfile {
     }
 
     /// Returns the recommended x86_64 `-cpu` value for the given host CPU and accelerator.
+    ///
+    /// Under WHPX on Windows, disabling `tsc-deadline` avoids `WHvX64RegisterTscDeadline`
+    /// (`00002095`, `hr=c0350005`) timer hangs, and stripping `hle`/`rtm`/`arat` suppresses
+    /// unsupported CPUID warnings on 12th–14th Gen hybrid Intel and AMD hosts.
     pub fn recommended_x86_64_cpu(self, accel: AcceleratorKind) -> &'static str {
         match accel {
             AcceleratorKind::Whpx => match self {
-                Self::IntelHybrid | Self::IntelStandard => "Skylake-Client,-svm,-vmx",
-                Self::AmdRyzen => "Haswell,-svm,-vmx",
+                Self::IntelHybrid | Self::IntelStandard => {
+                    "Skylake-Client,-svm,-vmx,-hle,-rtm,-tsc-deadline,-arat"
+                }
+                Self::AmdRyzen => "Haswell,-svm,-vmx,-hle,-rtm,-tsc-deadline,-arat",
                 Self::Arm64 => "max",
-                Self::Generic => "Nehalem,-svm,-vmx",
+                Self::Generic => "Nehalem,-svm,-vmx,-tsc-deadline,-arat",
             },
             AcceleratorKind::Kvm | AcceleratorKind::Hvf => "host",
             AcceleratorKind::Tcg | AcceleratorKind::Auto => "max",
@@ -496,9 +502,18 @@ impl CpuModelPreset {
     ) -> &'static str {
         match self {
             Self::Auto => host_profile.recommended_x86_64_cpu(accel),
-            Self::SkylakeClient => "Skylake-Client,-svm,-vmx",
-            Self::Haswell => "Haswell,-svm,-vmx",
-            Self::Nehalem => "Nehalem,-svm,-vmx",
+            Self::SkylakeClient => match accel {
+                AcceleratorKind::Whpx => "Skylake-Client,-svm,-vmx,-hle,-rtm,-tsc-deadline,-arat",
+                _ => "Skylake-Client,-svm,-vmx",
+            },
+            Self::Haswell => match accel {
+                AcceleratorKind::Whpx => "Haswell,-svm,-vmx,-hle,-rtm,-tsc-deadline,-arat",
+                _ => "Haswell,-svm,-vmx",
+            },
+            Self::Nehalem => match accel {
+                AcceleratorKind::Whpx => "Nehalem,-svm,-vmx,-tsc-deadline,-arat",
+                _ => "Nehalem,-svm,-vmx",
+            },
             Self::Max => "max",
             Self::Host => "host",
             Self::Qemu64 => "qemu64",

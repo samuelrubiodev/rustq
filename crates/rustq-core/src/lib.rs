@@ -251,7 +251,7 @@ mod tests {
         assert!(hybrid.recommends_whpx_irqchip_off());
         assert_eq!(
             CpuModelPreset::Auto.resolve_x86_64(AcceleratorKind::Whpx, hybrid),
-            "Skylake-Client,-svm,-vmx"
+            "Skylake-Client,-svm,-vmx,-hle,-rtm,-tsc-deadline,-arat"
         );
         assert_eq!(
             CpuModelPreset::Auto.resolve_x86_64(AcceleratorKind::Kvm, hybrid),
@@ -262,7 +262,7 @@ mod tests {
         assert_eq!(ryzen, HostCpuProfile::AmdRyzen);
         assert_eq!(
             CpuModelPreset::Auto.resolve_x86_64(AcceleratorKind::Whpx, ryzen),
-            "Haswell,-svm,-vmx"
+            "Haswell,-svm,-vmx,-hle,-rtm,-tsc-deadline,-arat"
         );
 
         assert_eq!(

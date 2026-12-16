@@ -102,14 +102,21 @@ impl QemuCommandBuilder {
         if spec.firmware == FirmwareMode::Uefi
             && let Some((code_path, vars_path)) = ovmf
         {
-            args.push("-drive".to_string());
-            args.push(format!(
-                "if=pflash,format=raw,readonly=on,file={}",
-                code_path.display()
-            ));
-            if let Some(vars) = vars_path {
+            if resolved_accelerator == AcceleratorKind::Whpx {
+                // WHPX on Windows hangs at TianoCore with split `if=pflash` MMIO drives;
+                // pass the combined UEFI firmware image via `-bios` instead.
+                args.push("-bios".to_string());
+                args.push(code_path.display().to_string());
+            } else {
                 args.push("-drive".to_string());
-                args.push(format!("if=pflash,format=raw,file={}", vars.display()));
+                args.push(format!(
+                    "if=pflash,format=raw,readonly=on,file={}",
+                    code_path.display()
+                ));
+                if let Some(vars) = vars_path {
+                    args.push("-drive".to_string());
+                    args.push(format!("if=pflash,format=raw,file={}", vars.display()));
+                }
             }
         }
 

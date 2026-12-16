@@ -400,10 +400,44 @@ mod tests {
         assert!(args.contains(&"whpx,kernel-irqchip=off".to_string()));
         assert!(args.contains(&"-cpu".to_string()));
         assert!(args.contains(
-            &"Skylake-Client,-svm,-vmx,hv_relaxed,hv_vapic,hv_spinlocks=0x1fff".to_string()
+            &"Skylake-Client,-svm,-vmx,-hle,-rtm,-tsc-deadline,-arat,hv_relaxed,hv_vapic,hv_spinlocks=0x1fff"
+                .to_string()
         ));
         assert!(args.contains(&"-rtc".to_string()));
         assert!(args.contains(&"base=localtime".to_string()));
         assert!(args.contains(&"-no-reboot".to_string()));
+    }
+
+    #[test]
+    fn whpx_uefi_uses_combined_bios_instead_of_split_pflash() {
+        let temp = tempdir().expect("tempdir");
+        let code = temp.path().join("edk2-x86_64-code.fd");
+        let vars = temp.path().join("edk2-i386-vars.fd");
+        fs::write(&code, b"CODE_BLOB").expect("write code");
+        fs::write(&vars, b"VARS_BLOB").expect("write vars");
+
+        let vm_dir = temp.path().join("win11-vm");
+        let combined = OvmfLocator::prepare_whpx_combined_bios(&vm_dir, &code, Some(&vars))
+            .expect("combine bios");
+        assert_eq!(combined, vm_dir.join("ovmf-whpx.fd"));
+        assert_eq!(
+            fs::read(&combined).expect("read combined"),
+            b"VARS_BLOBCODE_BLOB"
+        );
+
+        let mut spec = sample_spec();
+        spec.firmware = FirmwareMode::Uefi;
+        let args = QemuCommandBuilder::build_run_args_for_host(
+            &spec,
+            AcceleratorKind::Whpx,
+            HostCpuProfile::IntelHybrid,
+            None,
+            Some((combined.as_path(), None)),
+        )
+        .expect("whpx uefi args");
+
+        assert!(args.contains(&"-bios".to_string()));
+        assert!(args.contains(&combined.display().to_string()));
+        assert!(!args.iter().any(|a| a.contains("if=pflash")));
     }
 }

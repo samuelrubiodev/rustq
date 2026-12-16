@@ -99,4 +99,68 @@ impl OvmfLocator {
         })?;
         Ok(nvram_path)
     }
+
+    /// Returns the per-VM path for the combined UEFI firmware image used under WHPX (`-bios`).
+    pub fn whpx_combined_bios_path(vm_dir: &Path) -> PathBuf {
+        vm_dir.join("ovmf-whpx.fd")
+    }
+
+    /// Builds a single combined UEFI firmware image (`vars` + `code`) for WHPX `-bios` boot.
+    ///
+    /// Windows Hypervisor Platform (WHPX) hangs or faults on split `if=pflash` MMIO drives;
+    /// concatenating the EDK2 `VARS` and `CODE` images into one `.fd` file and booting via
+    /// `-bios` avoids the TianoCore hang while preserving UEFI boot compatibility.
+    pub fn prepare_whpx_combined_bios(
+        vm_dir: &Path,
+        code_path: &Path,
+        vars_template: Option<&Path>,
+    ) -> CoreResult<PathBuf> {
+        let Some(vars_path) = vars_template else {
+            return Ok(code_path.to_path_buf());
+        };
+
+        let combined_path = Self::whpx_combined_bios_path(vm_dir);
+        if combined_path.is_file()
+            && fs::metadata(&combined_path)
+                .map(|meta| meta.len() > 0)
+                .unwrap_or(false)
+        {
+            return Ok(combined_path);
+        }
+
+        if let Some(parent) = combined_path.parent() {
+            fs::create_dir_all(parent).map_err(|err| {
+                CoreError::Qemu(format!(
+                    "failed to create directory '{}' for WHPX UEFI image: {err}",
+                    parent.display()
+                ))
+            })?;
+        }
+
+        let vars_bytes = fs::read(vars_path).map_err(|err| {
+            CoreError::Qemu(format!(
+                "failed to read UEFI NVRAM template '{}': {err}",
+                vars_path.display()
+            ))
+        })?;
+        let code_bytes = fs::read(code_path).map_err(|err| {
+            CoreError::Qemu(format!(
+                "failed to read UEFI code firmware '{}': {err}",
+                code_path.display()
+            ))
+        })?;
+
+        let mut combined = Vec::with_capacity(vars_bytes.len() + code_bytes.len());
+        combined.extend_from_slice(&vars_bytes);
+        combined.extend_from_slice(&code_bytes);
+
+        fs::write(&combined_path, combined).map_err(|err| {
+            CoreError::Qemu(format!(
+                "failed to write combined WHPX UEFI firmware '{}': {err}",
+                combined_path.display()
+            ))
+        })?;
+
+        Ok(combined_path)
+    }
 }

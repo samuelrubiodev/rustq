@@ -355,18 +355,27 @@ pub fn step_slider(
     on_select: impl Fn(u32, &mut Window, &mut App) + Clone + 'static,
 ) -> impl IntoElement {
     let count = stops.len().max(2);
-    let selected_idx = stops
-        .iter()
-        .position(|&v| v == selected_value)
-        .unwrap_or_else(|| {
-            stops
-                .iter()
-                .enumerate()
-                .min_by_key(|(_, v)| (**v).abs_diff(selected_value))
-                .map(|(i, _)| i)
-                .unwrap_or(0)
-        });
-    let fraction = selected_idx as f32 / (count - 1) as f32;
+    let fraction = if selected_value <= stops[0] {
+        0.0
+    } else if selected_value >= stops[stops.len() - 1] {
+        1.0
+    } else {
+        let mut frac = 0.0f32;
+        for i in 0..stops.len() - 1 {
+            let a = stops[i];
+            let b = stops[i + 1];
+            if selected_value >= a && selected_value <= b {
+                let local = if b > a {
+                    (selected_value - a) as f32 / (b - a) as f32
+                } else {
+                    0.0
+                };
+                frac = (i as f32 + local) / (count - 1) as f32;
+                break;
+            }
+        }
+        frac.clamp(0.0, 1.0)
+    };
 
     div()
         .flex()
@@ -414,8 +423,8 @@ pub fn step_slider(
                 .flex()
                 .items_center()
                 .justify_between()
-                .children(stops.iter().enumerate().map(|(idx, &stop)| {
-                    let is_active = idx == selected_idx;
+                .children(stops.iter().map(|&stop| {
+                    let is_active = stop == selected_value;
                     let on_select = on_select.clone();
                     let hover_fg = theme.text_primary;
                     div()
@@ -488,4 +497,60 @@ pub fn on_app<T: 'static>(
     move |_, cx| {
         entity.update(cx, |this, cx| f(this, cx));
     }
+}
+
+/// Compact editable numeric stepper (`−` | typed TextInput | `+`) for exact custom quantities.
+pub fn numeric_stepper(
+    id_prefix: &'static str,
+    input: gpui::Entity<crate::text_input::TextInput>,
+    input_width: Pixels,
+    theme: &ThemePalette,
+    on_dec: impl Fn(&mut Window, &mut App) + 'static,
+    on_inc: impl Fn(&mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let hover_bg = theme.surface_hover;
+    let hover_fg = theme.text_primary;
+    div()
+        .flex()
+        .items_center()
+        .gap(px(4.0))
+        .child(
+            div()
+                .id(SharedString::from(format!("{id_prefix}-dec")))
+                .size(px(28.0))
+                .rounded(Tokens::RADIUS_SM)
+                .bg(theme.control_bg)
+                .border_1()
+                .border_color(theme.border)
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_xs()
+                .font_weight(gpui::FontWeight::BOLD)
+                .text_color(theme.text_muted)
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+                .child("−")
+                .on_click(move |_, window, cx| on_dec(window, cx)),
+        )
+        .child(div().w(input_width).child(input))
+        .child(
+            div()
+                .id(SharedString::from(format!("{id_prefix}-inc")))
+                .size(px(28.0))
+                .rounded(Tokens::RADIUS_SM)
+                .bg(theme.control_bg)
+                .border_1()
+                .border_color(theme.border)
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_xs()
+                .font_weight(gpui::FontWeight::BOLD)
+                .text_color(theme.text_muted)
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+                .child("+")
+                .on_click(move |_, window, cx| on_inc(window, cx)),
+        )
 }

@@ -3,7 +3,8 @@ use rustq_core::{AcceleratorKind, Architecture, DiskFormat, Resolution};
 
 use crate::app::{RustQApp, slugify_preview};
 use crate::components::{
-    Tone, banner, command_preview_row, icon, inspector_row, on_app, segmented_option, step_slider,
+    Tone, banner, command_preview_row, icon, inspector_row, numeric_stepper, on_app,
+    segmented_option, step_slider,
 };
 use crate::theme::{ThemePalette, Tokens};
 
@@ -101,8 +102,11 @@ pub fn render_create_vm(
         vm_name_raw.clone()
     };
     let slug = slugify_preview(&display_name);
-    let ram_gib = (draft.memory_mib / 1024).max(2);
+    let ram_gib = (draft.memory_mib / 1024).max(1);
     let host_cpus = app.capabilities.logical_cpus;
+    let host_ram_gib = app.capabilities.total_memory_gib();
+    let cpu_stops = app.capabilities.cpu_presets();
+    let ram_stops = app.capabilities.ram_presets_gib();
 
     let accel_text = match draft.accelerator {
         AcceleratorKind::Auto => {
@@ -134,13 +138,6 @@ pub fn render_create_vm(
     let text_on_accent = theme.text_on_accent;
     let hover_bg = theme.surface_hover;
     let hover_fg = theme.text_primary;
-
-    let current_disk_idx = DISK_SIZES_GIB
-        .iter()
-        .position(|&s| s == draft.disk_size_gib)
-        .unwrap_or(1);
-    let prev_disk = DISK_SIZES_GIB[current_disk_idx.saturating_sub(1)];
-    let next_disk = DISK_SIZES_GIB[(current_disk_idx + 1).min(DISK_SIZES_GIB.len() - 1)];
 
     div()
         .w_full()
@@ -424,21 +421,32 @@ pub fn render_create_vm(
                                                             div()
                                                                 .flex()
                                                                 .items_center()
-                                                                .gap(px(5.0))
+                                                                .gap(px(8.0))
                                                                 .text_xs()
-                                                                .child(
-                                                                    div()
-                                                                        .font_weight(
-                                                                            gpui::FontWeight::BOLD,
-                                                                        )
-                                                                        .text_color(
-                                                                            theme.text_primary,
-                                                                        )
-                                                                        .child(format!(
-                                                                            "{} vCPU",
-                                                                            draft.cpu_cores
-                                                                        )),
-                                                                )
+                                                                .child(numeric_stepper(
+                                                                    "create-cpu-step",
+                                                                    app.create_cpu_input.clone(),
+                                                                    px(92.0),
+                                                                    theme,
+                                                                    on_app(cx, |this, cx| {
+                                                                        let next = this
+                                                                            .vm_draft
+                                                                            .cpu_cores
+                                                                            .saturating_sub(1);
+                                                                        this.set_vm_draft_cpu(
+                                                                            next, cx,
+                                                                        );
+                                                                    }),
+                                                                    on_app(cx, |this, cx| {
+                                                                        let next = this
+                                                                            .vm_draft
+                                                                            .cpu_cores
+                                                                            .saturating_add(1);
+                                                                        this.set_vm_draft_cpu(
+                                                                            next, cx,
+                                                                        );
+                                                                    }),
+                                                                ))
                                                                 .child(
                                                                     div()
                                                                         .text_color(
@@ -454,16 +462,15 @@ pub fn render_create_vm(
                                                 )
                                                 .child(step_slider(
                                                     "create-cpu",
-                                                    &[2, 4, 6, 8, 12, 16],
+                                                    &cpu_stops,
                                                     u32::from(draft.cpu_cores),
                                                     theme,
                                                     {
                                                         let entity = cx.entity().clone();
                                                         move |val, _, cx| {
                                                             entity.update(cx, |this, cx| {
-                                                                this.update_vm_draft(
-                                                                    |d| d.cpu_cores = val as u16,
-                                                                    cx,
+                                                                this.set_vm_draft_cpu(
+                                                                    val as u16, cx,
                                                                 );
                                                             });
                                                         }
@@ -491,27 +498,67 @@ pub fn render_create_vm(
                                                         )
                                                         .child(
                                                             div()
+                                                                .flex()
+                                                                .items_center()
+                                                                .gap(px(8.0))
                                                                 .text_xs()
-                                                                .font_weight(
-                                                                    gpui::FontWeight::BOLD,
-                                                                )
-                                                                .text_color(theme.text_primary)
-                                                                .child(format!("{ram_gib} GiB")),
+                                                                .child(numeric_stepper(
+                                                                    "create-ram-step",
+                                                                    app.create_ram_input.clone(),
+                                                                    px(92.0),
+                                                                    theme,
+                                                                    on_app(cx, |this, cx| {
+                                                                        let cur = (this
+                                                                            .vm_draft
+                                                                            .memory_mib
+                                                                            / 1024)
+                                                                            .max(1);
+                                                                        this.set_vm_draft_ram_gib(
+                                                                            cur.saturating_sub(1),
+                                                                            cx,
+                                                                        );
+                                                                    }),
+                                                                    on_app(cx, |this, cx| {
+                                                                        let cur = (this
+                                                                            .vm_draft
+                                                                            .memory_mib
+                                                                            / 1024)
+                                                                            .max(1);
+                                                                        this.set_vm_draft_ram_gib(
+                                                                            cur.saturating_add(1),
+                                                                            cx,
+                                                                        );
+                                                                    }),
+                                                                ))
+                                                                .when_some(
+                                                                    host_ram_gib,
+                                                                    |row, total_gib| {
+                                                                        row.child(
+                                                                            div()
+                                                                                .text_color(
+                                                                                    theme
+                                                                                        .text_muted,
+                                                                                )
+                                                                                .child(format!(
+                                                                                    "{} {total_gib} GiB {}",
+                                                                                    t.t("create_vm.of_host"),
+                                                                                    t.t("create_vm.on_host")
+                                                                                )),
+                                                                        )
+                                                                    },
+                                                                ),
                                                         ),
                                                 )
                                                 .child(step_slider(
                                                     "create-ram",
-                                                    &[2, 4, 8, 16, 32],
+                                                    &ram_stops,
                                                     ram_gib,
                                                     theme,
                                                     {
                                                         let entity = cx.entity().clone();
                                                         move |val, _, cx| {
                                                             entity.update(cx, |this, cx| {
-                                                                this.update_vm_draft(
-                                                                    |d| d.memory_mib = val * 1024,
-                                                                    cx,
-                                                                );
+                                                                this.set_vm_draft_ram_gib(val, cx);
                                                             });
                                                         }
                                                     },
@@ -534,84 +581,26 @@ pub fn render_create_vm(
                                                 .flex()
                                                 .items_center()
                                                 .gap(px(12.0))
-                                                .child(
-                                                    // Disk size stepper box
-                                                    div()
-                                                        .h(px(38.0))
-                                                        .px(px(10.0))
-                                                        .rounded(Tokens::RADIUS_MD)
-                                                        .bg(theme.control_bg)
-                                                        .border_1()
-                                                        .border_color(theme.border)
-                                                        .flex()
-                                                        .items_center()
-                                                        .gap(px(12.0))
-                                                        .child(
-                                                            div()
-                                                                .id("disk-size-dec")
-                                                                .px(px(4.0))
-                                                                .cursor_pointer()
-                                                                .text_xs()
-                                                                .text_color(theme.text_muted)
-                                                                .hover(move |s| {
-                                                                    s.text_color(hover_fg)
-                                                                })
-                                                                .child("−")
-                                                                .on_click(cx.listener(
-                                                                    move |this, _, _, cx| {
-                                                                        this.update_vm_draft(
-                                                                            |d| {
-                                                                                d.disk_size_gib =
-                                                                                    prev_disk
-                                                                            },
-                                                                            cx,
-                                                                        );
-                                                                    },
-                                                                )),
-                                                        )
-                                                        .child(
-                                                            div()
-                                                                .text_sm()
-                                                                .font_weight(
-                                                                    gpui::FontWeight::BOLD,
-                                                                )
-                                                                .text_color(theme.text_primary)
-                                                                .child(
-                                                                    draft
-                                                                        .disk_size_gib
-                                                                        .to_string(),
-                                                                ),
-                                                        )
-                                                        .child(
-                                                            div()
-                                                                .text_xs()
-                                                                .text_color(theme.text_muted)
-                                                                .child("GiB"),
-                                                        )
-                                                        .child(
-                                                            div()
-                                                                .id("disk-size-inc")
-                                                                .px(px(4.0))
-                                                                .cursor_pointer()
-                                                                .text_xs()
-                                                                .text_color(theme.text_muted)
-                                                                .hover(move |s| {
-                                                                    s.text_color(hover_fg)
-                                                                })
-                                                                .child("+")
-                                                                .on_click(cx.listener(
-                                                                    move |this, _, _, cx| {
-                                                                        this.update_vm_draft(
-                                                                            |d| {
-                                                                                d.disk_size_gib =
-                                                                                    next_disk
-                                                                            },
-                                                                            cx,
-                                                                        );
-                                                                    },
-                                                                )),
-                                                        ),
-                                                )
+                                                .child(numeric_stepper(
+                                                    "create-disk-step",
+                                                    app.create_disk_input.clone(),
+                                                    px(102.0),
+                                                    theme,
+                                                    on_app(cx, |this, cx| {
+                                                        let next = this
+                                                            .vm_draft
+                                                            .disk_size_gib
+                                                            .saturating_sub(1);
+                                                        this.set_vm_draft_disk_gib(next, cx);
+                                                    }),
+                                                    on_app(cx, |this, cx| {
+                                                        let next = this
+                                                            .vm_draft
+                                                            .disk_size_gib
+                                                            .saturating_add(1);
+                                                        this.set_vm_draft_disk_gib(next, cx);
+                                                    }),
+                                                ))
                                                 .child(
                                                     // Format segmented toggle (qcow2 | raw)
                                                     div()
@@ -669,6 +658,28 @@ pub fn render_create_vm(
                                                                 .to_string(),
                                                         ),
                                                 ),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_wrap()
+                                                .items_center()
+                                                .gap(px(6.0))
+                                                .children(DISK_SIZES_GIB.iter().copied().map(
+                                                    |gib| {
+                                                        segmented_option(
+                                                            SharedString::from(format!(
+                                                                "create-disk-preset-{gib}"
+                                                            )),
+                                                            format!("{gib} GiB"),
+                                                            draft.disk_size_gib == gib,
+                                                            theme,
+                                                            on_app(cx, move |this, cx| {
+                                                                this.set_vm_draft_disk_gib(gib, cx);
+                                                            }),
+                                                        )
+                                                    },
+                                                )),
                                         ),
                                 )
                                 .child(

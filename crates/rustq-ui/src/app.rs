@@ -121,6 +121,14 @@ pub struct RustQApp {
     pub create_vm_show_command: bool,
     pub create_vm_busy: bool,
     pub create_vm_notice: Option<FeedbackNotice>,
+    pub create_cpu_input: Entity<TextInput>,
+    pub create_ram_input: Entity<TextInput>,
+    pub create_disk_input: Entity<TextInput>,
+    pub edit_cpu_input: Entity<TextInput>,
+    pub edit_ram_input: Entity<TextInput>,
+    pub settings_cpu_input: Entity<TextInput>,
+    pub settings_ram_input: Entity<TextInput>,
+    pub settings_disk_input: Entity<TextInput>,
 }
 
 impl RustQApp {
@@ -158,6 +166,158 @@ impl RustQApp {
             .with_compact(true)
         });
 
+        let app_weak = cx.entity().downgrade();
+
+        let create_cpu_input = {
+            let weak = app_weak.clone();
+            let initial = vm_draft.cpu_cores.to_string();
+            cx.new(|cx| {
+                TextInput::new("create-cpu-input", initial, "4", ThemePalette::dark(), cx)
+                    .with_numeric_pill("vCPU")
+                    .with_on_change(move |text, _, cx| {
+                        if let Ok(val) = text.parse::<u16>()
+                            && (1..=128).contains(&val)
+                        {
+                            let _ = weak.update(cx, |app, cx| {
+                                app.update_vm_draft(|d| d.cpu_cores = val, cx);
+                            });
+                        }
+                    })
+            })
+        };
+
+        let create_ram_input = {
+            let weak = app_weak.clone();
+            let initial = (vm_draft.memory_mib / 1024).max(1).to_string();
+            cx.new(|cx| {
+                TextInput::new("create-ram-input", initial, "4", ThemePalette::dark(), cx)
+                    .with_numeric_pill("GiB")
+                    .with_on_change(move |text, _, cx| {
+                        if let Ok(gib) = text.parse::<u32>()
+                            && (1..=256).contains(&gib)
+                        {
+                            let _ = weak.update(cx, |app, cx| {
+                                app.update_vm_draft(|d| d.memory_mib = gib * 1024, cx);
+                            });
+                        }
+                    })
+            })
+        };
+
+        let create_disk_input = {
+            let weak = app_weak.clone();
+            let initial = vm_draft.disk_size_gib.to_string();
+            cx.new(|cx| {
+                TextInput::new("create-disk-input", initial, "40", ThemePalette::dark(), cx)
+                    .with_numeric_pill("GiB")
+                    .with_on_change(move |text, _, cx| {
+                        if let Ok(gib) = text.parse::<u32>()
+                            && (1..=16_384).contains(&gib)
+                        {
+                            let _ = weak.update(cx, |app, cx| {
+                                app.update_vm_draft(|d| d.disk_size_gib = gib, cx);
+                            });
+                        }
+                    })
+            })
+        };
+
+        let edit_cpu_input = {
+            let weak = app_weak.clone();
+            cx.new(|cx| {
+                TextInput::new("edit-cpu-input", "4", "4", ThemePalette::dark(), cx)
+                    .with_numeric_pill("vCPU")
+                    .with_on_change(move |text, _, cx| {
+                        if let Ok(val) = text.parse::<u16>()
+                            && (1..=128).contains(&val)
+                        {
+                            let _ = weak.update(cx, |app, cx| {
+                                app.update_editing_vm(|s| s.cpu_cores = val, cx);
+                            });
+                        }
+                    })
+            })
+        };
+
+        let edit_ram_input = {
+            let weak = app_weak.clone();
+            cx.new(|cx| {
+                TextInput::new("edit-ram-input", "4", "4", ThemePalette::dark(), cx)
+                    .with_numeric_pill("GiB")
+                    .with_on_change(move |text, _, cx| {
+                        if let Ok(gib) = text.parse::<u32>()
+                            && (1..=256).contains(&gib)
+                        {
+                            let _ = weak.update(cx, |app, cx| {
+                                app.update_editing_vm(|s| s.memory_mib = gib * 1024, cx);
+                            });
+                        }
+                    })
+            })
+        };
+
+        let settings_cpu_input = {
+            let weak = app_weak.clone();
+            let initial = saved_settings.default_cpu_cores.to_string();
+            cx.new(|cx| {
+                TextInput::new("settings-cpu-input", initial, "4", ThemePalette::dark(), cx)
+                    .with_numeric_pill("vCPU")
+                    .with_on_change(move |text, _, cx| {
+                        if let Ok(val) = text.parse::<u16>()
+                            && (1..=128).contains(&val)
+                        {
+                            let _ = weak.update(cx, |app, cx| {
+                                app.update_draft(|s| s.default_cpu_cores = val, cx);
+                            });
+                        }
+                    })
+            })
+        };
+
+        let settings_ram_input = {
+            let weak = app_weak.clone();
+            let initial = (saved_settings.default_memory_mib / 1024)
+                .max(1)
+                .to_string();
+            cx.new(|cx| {
+                TextInput::new("settings-ram-input", initial, "4", ThemePalette::dark(), cx)
+                    .with_numeric_pill("GiB")
+                    .with_on_change(move |text, _, cx| {
+                        if let Ok(gib) = text.parse::<u32>()
+                            && (1..=256).contains(&gib)
+                        {
+                            let _ = weak.update(cx, |app, cx| {
+                                app.update_draft(|s| s.default_memory_mib = gib * 1024, cx);
+                            });
+                        }
+                    })
+            })
+        };
+
+        let settings_disk_input = {
+            let weak = app_weak;
+            let initial = saved_settings.default_disk_size_gib.to_string();
+            cx.new(|cx| {
+                TextInput::new(
+                    "settings-disk-input",
+                    initial,
+                    "40",
+                    ThemePalette::dark(),
+                    cx,
+                )
+                .with_numeric_pill("GiB")
+                .with_on_change(move |text, _, cx| {
+                    if let Ok(gib) = text.parse::<u32>()
+                        && (4..=16_384).contains(&gib)
+                    {
+                        let _ = weak.update(cx, |app, cx| {
+                            app.update_draft(|s| s.default_disk_size_gib = gib, cx);
+                        });
+                    }
+                })
+            })
+        };
+
         let mut app = Self {
             services,
             capabilities,
@@ -184,6 +344,14 @@ impl RustQApp {
             create_vm_show_command: false,
             create_vm_busy: false,
             create_vm_notice: None,
+            create_cpu_input,
+            create_ram_input,
+            create_disk_input,
+            edit_cpu_input,
+            edit_ram_input,
+            settings_cpu_input,
+            settings_ram_input,
+            settings_disk_input,
         };
 
         app.trigger_qemu_scan(cx);
@@ -243,6 +411,7 @@ impl RustQApp {
             ) {
                 self.ensure_editing_selected_vm();
             }
+            self.sync_edit_vm_inputs(cx);
             cx.notify();
         }
     }
@@ -252,6 +421,7 @@ impl RustQApp {
         self.confirm_delete_vm_id = None;
         if matches!(tab, VmDetailTab::Hardware | VmDetailTab::Storage) {
             self.ensure_editing_selected_vm();
+            self.sync_edit_vm_inputs(cx);
         }
         cx.notify();
     }
@@ -363,6 +533,105 @@ impl RustQApp {
         cx.notify();
     }
 
+    pub fn set_vm_draft_cpu(&mut self, cores: u16, cx: &mut Context<Self>) {
+        let clamped = cores.clamp(1, 128);
+        self.vm_draft.cpu_cores = clamped;
+        self.create_cpu_input
+            .update(cx, |input, cx| input.set_value(clamped.to_string(), cx));
+        self.create_vm_notice = None;
+        cx.notify();
+    }
+
+    pub fn set_vm_draft_ram_gib(&mut self, gib: u32, cx: &mut Context<Self>) {
+        let clamped = gib.clamp(1, 256);
+        self.vm_draft.memory_mib = clamped * 1024;
+        self.create_ram_input
+            .update(cx, |input, cx| input.set_value(clamped.to_string(), cx));
+        self.create_vm_notice = None;
+        cx.notify();
+    }
+
+    pub fn set_vm_draft_disk_gib(&mut self, gib: u32, cx: &mut Context<Self>) {
+        let clamped = gib.clamp(1, 16_384);
+        self.vm_draft.disk_size_gib = clamped;
+        self.create_disk_input
+            .update(cx, |input, cx| input.set_value(clamped.to_string(), cx));
+        self.create_vm_notice = None;
+        cx.notify();
+    }
+
+    pub fn set_edit_vm_cpu(&mut self, cores: u16, cx: &mut Context<Self>) {
+        let clamped = cores.clamp(1, 128);
+        self.update_editing_vm(|s| s.cpu_cores = clamped, cx);
+        self.edit_cpu_input
+            .update(cx, |input, cx| input.set_value(clamped.to_string(), cx));
+    }
+
+    pub fn set_edit_vm_ram_gib(&mut self, gib: u32, cx: &mut Context<Self>) {
+        let clamped = gib.clamp(1, 256);
+        self.update_editing_vm(|s| s.memory_mib = clamped * 1024, cx);
+        self.edit_ram_input
+            .update(cx, |input, cx| input.set_value(clamped.to_string(), cx));
+    }
+
+    pub fn set_settings_cpu(&mut self, cores: u16, cx: &mut Context<Self>) {
+        let clamped = cores.clamp(1, 128);
+        self.update_draft(|s| s.default_cpu_cores = clamped, cx);
+        self.settings_cpu_input
+            .update(cx, |input, cx| input.set_value(clamped.to_string(), cx));
+    }
+
+    pub fn set_settings_ram_gib(&mut self, gib: u32, cx: &mut Context<Self>) {
+        let clamped = gib.clamp(1, 256);
+        self.update_draft(|s| s.default_memory_mib = clamped * 1024, cx);
+        self.settings_ram_input
+            .update(cx, |input, cx| input.set_value(clamped.to_string(), cx));
+    }
+
+    pub fn set_settings_disk_gib(&mut self, gib: u32, cx: &mut Context<Self>) {
+        let clamped = gib.clamp(4, 16_384);
+        self.update_draft(|s| s.default_disk_size_gib = clamped, cx);
+        self.settings_disk_input
+            .update(cx, |input, cx| input.set_value(clamped.to_string(), cx));
+    }
+
+    pub fn sync_create_vm_inputs(&self, cx: &mut Context<Self>) {
+        let cpu = self.vm_draft.cpu_cores.to_string();
+        let ram = (self.vm_draft.memory_mib / 1024).max(1).to_string();
+        let disk = self.vm_draft.disk_size_gib.to_string();
+        self.create_cpu_input
+            .update(cx, |input, cx| input.set_value(cpu, cx));
+        self.create_ram_input
+            .update(cx, |input, cx| input.set_value(ram, cx));
+        self.create_disk_input
+            .update(cx, |input, cx| input.set_value(disk, cx));
+    }
+
+    pub fn sync_edit_vm_inputs(&self, cx: &mut Context<Self>) {
+        if let Some(vm) = self.editing_vm.as_ref().or_else(|| self.selected_vm()) {
+            let cpu = vm.cpu_cores.to_string();
+            let ram = (vm.memory_mib / 1024).max(1).to_string();
+            self.edit_cpu_input
+                .update(cx, |input, cx| input.set_value(cpu, cx));
+            self.edit_ram_input
+                .update(cx, |input, cx| input.set_value(ram, cx));
+        }
+    }
+
+    pub fn sync_settings_inputs(&self, cx: &mut Context<Self>) {
+        let cpu = self.draft_settings.default_cpu_cores.to_string();
+        let ram = (self.draft_settings.default_memory_mib / 1024)
+            .max(1)
+            .to_string();
+        let disk = self.draft_settings.default_disk_size_gib.to_string();
+        self.settings_cpu_input
+            .update(cx, |input, cx| input.set_value(cpu, cx));
+        self.settings_ram_input
+            .update(cx, |input, cx| input.set_value(ram, cx));
+        self.settings_disk_input
+            .update(cx, |input, cx| input.set_value(disk, cx));
+    }
+
     pub fn build_create_vm_request(&self, cx: &Context<Self>) -> CreateVmRequest {
         let name = self.vm_name_input.read(cx).value().to_string();
         CreateVmRequest {
@@ -389,6 +658,7 @@ impl RustQApp {
                     self.saved_settings.vm_storage_dir != self.draft_settings.vm_storage_dir;
                 self.saved_settings = self.draft_settings.clone();
                 self.vm_draft = VmDraft::from_settings(&self.saved_settings);
+                self.sync_create_vm_inputs(cx);
                 self.settings_notice = Some(FeedbackNotice {
                     message: self.translator.t("settings.saved_notice").to_string(),
                     tone: Tone::Success,
@@ -415,6 +685,7 @@ impl RustQApp {
         let default_machines = self.services.platform.directories().machines_dir.clone();
         self.draft_settings = AppSettings::with_default_machines_dir(default_machines);
         self.translator = Translator::new(self.draft_settings.language);
+        self.sync_settings_inputs(cx);
         self.settings_notice = Some(FeedbackNotice {
             message: self.translator.t("settings.reset_notice").to_string(),
             tone: Tone::Info,
@@ -495,6 +766,7 @@ impl RustQApp {
     pub fn cancel_edit_vm(&mut self, cx: &mut Context<Self>) {
         self.editing_vm = None;
         self.ensure_editing_selected_vm();
+        self.sync_edit_vm_inputs(cx);
         cx.notify();
     }
 
@@ -682,6 +954,7 @@ impl RustQApp {
                         app.vm_name_input
                             .update(cx, |input, cx| input.set_value("", cx));
                         app.vm_draft = VmDraft::from_settings(&app.saved_settings);
+                        app.sync_create_vm_inputs(cx);
                         app.dashboard_notice = Some(FeedbackNotice {
                             message: app.translator.t("dashboard.vm_created_notice").to_string(),
                             tone: Tone::Success,
@@ -1073,6 +1346,18 @@ impl Render for RustQApp {
         });
         self.inventory_filter_input
             .update(cx, |input, _| input.set_theme(theme));
+        for input in [
+            &self.create_cpu_input,
+            &self.create_ram_input,
+            &self.create_disk_input,
+            &self.edit_cpu_input,
+            &self.edit_ram_input,
+            &self.settings_cpu_input,
+            &self.settings_ram_input,
+            &self.settings_disk_input,
+        ] {
+            input.update(cx, |inp, _| inp.set_theme(theme));
+        }
 
         div()
             .flex()

@@ -4,7 +4,7 @@ use rustq_core::{AcceleratorKind, Architecture, Resolution, VmSpec};
 use crate::app::{RustQApp, VmDetailTab};
 use crate::components::{
     ButtonVariant, Tone, banner, button, command_preview_row, icon, inspector_row,
-    inspector_section_header, on_app, segmented_option, step_slider,
+    inspector_section_header, numeric_stepper, on_app, segmented_option, step_slider,
 };
 use crate::theme::{ThemePalette, Tokens};
 use crate::views::NavRoute;
@@ -953,7 +953,9 @@ fn render_hardware_tab(
         .as_ref()
         .filter(|e| e.id == vm.id)
         .unwrap_or(vm);
-    let ram_gib = (draft.memory_mib / 1024).max(2);
+    let ram_gib = (draft.memory_mib / 1024).max(1);
+    let cpu_stops = app.capabilities.cpu_presets();
+    let ram_stops = app.capabilities.ram_presets_gib();
 
     div()
         .id("vm-hardware-scroll")
@@ -992,17 +994,44 @@ fn render_hardware_tab(
                                         .text_color(theme.text_secondary)
                                         .child(t.t("dashboard.field_cpu").to_string()),
                                 )
-                                .child(
+                                .child(if is_running {
                                     div()
                                         .text_xs()
                                         .font_weight(gpui::FontWeight::BOLD)
                                         .text_color(theme.text_primary)
-                                        .child(format!("{} vCPU", draft.cpu_cores)),
-                                ),
+                                        .child(format!("{} vCPU", draft.cpu_cores))
+                                        .into_any_element()
+                                } else {
+                                    numeric_stepper(
+                                        "edit-cpu-step",
+                                        app.edit_cpu_input.clone(),
+                                        px(92.0),
+                                        theme,
+                                        on_app(cx, |this, cx| {
+                                            let cur = this
+                                                .editing_vm
+                                                .as_ref()
+                                                .or_else(|| this.selected_vm())
+                                                .map(|v| v.cpu_cores)
+                                                .unwrap_or(2);
+                                            this.set_edit_vm_cpu(cur.saturating_sub(1), cx);
+                                        }),
+                                        on_app(cx, |this, cx| {
+                                            let cur = this
+                                                .editing_vm
+                                                .as_ref()
+                                                .or_else(|| this.selected_vm())
+                                                .map(|v| v.cpu_cores)
+                                                .unwrap_or(2);
+                                            this.set_edit_vm_cpu(cur.saturating_add(1), cx);
+                                        }),
+                                    )
+                                    .into_any_element()
+                                }),
                         )
                         .child(step_slider(
                             "edit-cpu",
-                            &[2, 4, 6, 8, 12, 16],
+                            &cpu_stops,
                             u32::from(draft.cpu_cores),
                             theme,
                             {
@@ -1010,10 +1039,7 @@ fn render_hardware_tab(
                                 move |val, _, cx| {
                                     if !is_running {
                                         entity.update(cx, |this, cx| {
-                                            this.update_editing_vm(
-                                                |s| s.cpu_cores = val as u16,
-                                                cx,
-                                            );
+                                            this.set_edit_vm_cpu(val as u16, cx);
                                         });
                                     }
                                 }
@@ -1037,33 +1063,51 @@ fn render_hardware_tab(
                                         .text_color(theme.text_secondary)
                                         .child(t.t("dashboard.field_ram").to_string()),
                                 )
-                                .child(
+                                .child(if is_running {
                                     div()
                                         .text_xs()
                                         .font_weight(gpui::FontWeight::BOLD)
                                         .text_color(theme.text_primary)
-                                        .child(format!("{ram_gib} GiB")),
-                                ),
+                                        .child(format!("{ram_gib} GiB"))
+                                        .into_any_element()
+                                } else {
+                                    numeric_stepper(
+                                        "edit-ram-step",
+                                        app.edit_ram_input.clone(),
+                                        px(92.0),
+                                        theme,
+                                        on_app(cx, |this, cx| {
+                                            let cur = this
+                                                .editing_vm
+                                                .as_ref()
+                                                .or_else(|| this.selected_vm())
+                                                .map(|v| (v.memory_mib / 1024).max(1))
+                                                .unwrap_or(4);
+                                            this.set_edit_vm_ram_gib(cur.saturating_sub(1), cx);
+                                        }),
+                                        on_app(cx, |this, cx| {
+                                            let cur = this
+                                                .editing_vm
+                                                .as_ref()
+                                                .or_else(|| this.selected_vm())
+                                                .map(|v| (v.memory_mib / 1024).max(1))
+                                                .unwrap_or(4);
+                                            this.set_edit_vm_ram_gib(cur.saturating_add(1), cx);
+                                        }),
+                                    )
+                                    .into_any_element()
+                                }),
                         )
-                        .child(step_slider(
-                            "edit-ram",
-                            &[2, 4, 8, 16, 32],
-                            ram_gib,
-                            theme,
-                            {
-                                let entity = cx.entity().clone();
-                                move |val, _, cx| {
-                                    if !is_running {
-                                        entity.update(cx, |this, cx| {
-                                            this.update_editing_vm(
-                                                |s| s.memory_mib = val * 1024,
-                                                cx,
-                                            );
-                                        });
-                                    }
+                        .child(step_slider("edit-ram", &ram_stops, ram_gib, theme, {
+                            let entity = cx.entity().clone();
+                            move |val, _, cx| {
+                                if !is_running {
+                                    entity.update(cx, |this, cx| {
+                                        this.set_edit_vm_ram_gib(val, cx);
+                                    });
                                 }
-                            },
-                        )),
+                            }
+                        })),
                 )
                 .child(
                     div()

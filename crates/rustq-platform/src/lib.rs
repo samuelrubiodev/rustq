@@ -4,6 +4,7 @@ pub mod paths;
 pub mod storage;
 
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
 use rustq_core::{
     AppDirectories, CoreError, CoreResult, HostCapabilities, HostCpuProfile, PlatformProvider,
@@ -17,6 +18,7 @@ pub use storage::TomlSettingsRepository;
 #[derive(Debug, Clone)]
 pub struct HostPlatform {
     directories: AppDirectories,
+    cached_capabilities: OnceLock<HostCapabilities>,
 }
 
 impl HostPlatform {
@@ -33,12 +35,18 @@ impl HostPlatform {
         let directories = resolve_directories(&exe_dir, None, None)?;
         ensure_directories(&directories)?;
 
-        Ok(Self { directories })
+        Ok(Self {
+            directories,
+            cached_capabilities: OnceLock::new(),
+        })
     }
 
     /// Creates a `HostPlatform` rooted at an explicit directory (useful for tests).
     pub fn with_directories(directories: AppDirectories) -> Self {
-        Self { directories }
+        Self {
+            directories,
+            cached_capabilities: OnceLock::new(),
+        }
     }
 }
 
@@ -48,21 +56,26 @@ impl PlatformProvider for HostPlatform {
     }
 
     fn capabilities(&self) -> HostCapabilities {
-        let logical_cpus = std::thread::available_parallelism()
-            .map(|n| n.get().min(u16::MAX as usize) as u16)
-            .unwrap_or(4);
+        self.cached_capabilities
+            .get_or_init(|| {
+                let logical_cpus = std::thread::available_parallelism()
+                    .map(|n| n.get().min(u16::MAX as usize) as u16)
+                    .unwrap_or(4);
 
-        let cpu_model = os::host_cpu_model();
-        let cpu_profile = HostCpuProfile::classify(cpu_model.as_deref(), std::env::consts::ARCH);
-        HostCapabilities {
-            os_name: os::os_display_name(),
-            arch: std::env::consts::ARCH.to_string(),
-            logical_cpus,
-            total_memory_mib: os::total_memory_mib(),
-            available_accelerators: os::available_accelerators(),
-            cpu_model,
-            cpu_profile,
-        }
+                let cpu_model = os::host_cpu_model();
+                let cpu_profile =
+                    HostCpuProfile::classify(cpu_model.as_deref(), std::env::consts::ARCH);
+                HostCapabilities {
+                    os_name: os::os_display_name(),
+                    arch: std::env::consts::ARCH.to_string(),
+                    logical_cpus,
+                    total_memory_mib: os::total_memory_mib(),
+                    available_accelerators: os::available_accelerators(),
+                    cpu_model,
+                    cpu_profile,
+                }
+            })
+            .clone()
     }
 
     fn executable_name(&self, stem: &str) -> String {
@@ -186,5 +199,16 @@ mod tests {
                 .expect("empty after delete")
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn capabilities_are_cached_across_repeated_calls() {
+        let temp = tempdir().expect("tempdir");
+        let dirs = resolve_directories(temp.path(), None, None).expect("resolve");
+        let platform = HostPlatform::with_directories(dirs);
+
+        let first = platform.capabilities();
+        let second = platform.capabilities();
+        assert_eq!(first, second);
     }
 }

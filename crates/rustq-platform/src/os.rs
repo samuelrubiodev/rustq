@@ -163,26 +163,38 @@ pub fn total_memory_mib() -> Option<u64> {
     None
 }
 
+/// Extracts a `REG_SZ` string value from `reg query` output.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn parse_reg_query_sz(stdout: &str) -> Option<String> {
+    for line in stdout.lines() {
+        if let Some((_, val)) = line.split_once("REG_SZ") {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
+}
+
 #[cfg(target_os = "windows")]
 pub fn host_cpu_model() -> Option<String> {
     use std::os::windows::process::CommandExt;
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    if let Ok(output) = std::process::Command::new("powershell")
+    if let Ok(output) = std::process::Command::new("reg")
         .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            r"(Get-ItemProperty 'HKLM:\HARDWARE\DESCRIPTION\System\CentralProcessor\0').ProcessorNameString",
+            "query",
+            r"HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0",
+            "/v",
+            "ProcessorNameString",
         ])
         .creation_flags(CREATE_NO_WINDOW)
         .output()
         && output.status.success()
+        && let Some(name) = parse_reg_query_sz(&String::from_utf8_lossy(&output.stdout))
     {
-        let name = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        if !name.is_empty() {
-            return Some(name);
-        }
+        return Some(name);
     }
     std::env::var("PROCESSOR_IDENTIFIER")
         .ok()
@@ -222,4 +234,18 @@ pub fn host_cpu_model() -> Option<String> {
 #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
 pub fn host_cpu_model() -> Option<String> {
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_reg_query_sz;
+
+    #[test]
+    fn parses_windows_reg_query_processor_name() {
+        let sample = "\r\nHKEY_LOCAL_MACHINE\\HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0\r\n    ProcessorNameString    REG_SZ    13th Gen Intel(R) Core(TM) i7-13620H\r\n";
+        assert_eq!(
+            parse_reg_query_sz(sample).as_deref(),
+            Some("13th Gen Intel(R) Core(TM) i7-13620H")
+        );
+    }
 }

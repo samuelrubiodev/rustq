@@ -133,4 +133,28 @@ mod tests {
             AcceleratorKind::Tcg
         );
     }
+
+    #[test]
+    fn host_capabilities_compute_adaptive_cpu_and_ram_presets() {
+        let caps_16 = HostCapabilities {
+            os_name: "Windows".into(),
+            arch: "x86_64".into(),
+            logical_cpus: 16,
+            total_memory_mib: Some(16_384),
+            available_accelerators: vec![AcceleratorKind::Whpx],
+        };
+        assert_eq!(caps_16.total_memory_gib(), Some(16));
+        assert_eq!(caps_16.cpu_presets(), vec![1, 2, 4, 6, 8, 12, 16]);
+        assert_eq!(caps_16.ram_presets_gib(), vec![1, 2, 4, 8, 12, 16]);
+
+        let caps_4 = HostCapabilities {
+            os_name: "Linux".into(),
+            arch: "x86_64".into(),
+            logical_cpus: 4,
+            total_memory_mib: Some(32_768),
+            available_accelerators: vec![AcceleratorKind::Kvm],
+        };
+        assert_eq!(caps_4.cpu_presets(), vec![1, 2, 3, 4]);
+        assert_eq!(caps_4.ram_presets_gib(), vec![1, 2, 4, 8, 16, 24, 32]);
+    }
 }

@@ -1,7 +1,10 @@
 use std::fs;
 
 use gpui::{ClipboardItem, Context};
-use rustq_core::{NetworkMode, NicModel, PortForwardRule, PortProtocol, VmPreset};
+use rustq_core::{
+    CpuModelPreset, NetworkMode, NicModel, PortForwardRule, PortProtocol, QemuTuningConfig,
+    VmPreset, WhpxIrqchipMode, split_qemu_args,
+};
 
 use crate::app::{FeedbackNotice, InventoryStatusFilter, RustQApp};
 use crate::components::Tone;
@@ -240,5 +243,148 @@ impl RustQApp {
             tone: Tone::Info,
         });
         cx.notify();
+    }
+
+    fn persist_selected_vm_tuning(
+        &mut self,
+        mutate: impl FnOnce(&mut QemuTuningConfig),
+        success_key: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(mut spec) = self.selected_vm().cloned() else {
+            return;
+        };
+        if self.running_vm_ids.contains(&spec.id) {
+            self.dashboard_notice = Some(FeedbackNotice {
+                message: self
+                    .translator
+                    .t("dashboard.adv_tuning_running_locked")
+                    .to_string(),
+                tone: Tone::Warning,
+            });
+            cx.notify();
+            return;
+        }
+        mutate(&mut spec.qemu_tuning);
+        if let Err(err) = spec.validate() {
+            self.dashboard_notice = Some(FeedbackNotice {
+                message: err.to_string(),
+                tone: Tone::Danger,
+            });
+            cx.notify();
+            return;
+        }
+        let storage_dir = self.saved_settings.vm_storage_dir.clone();
+        match self
+            .services
+            .machine_catalog
+            .save_machine(&storage_dir, &spec)
+        {
+            Ok(()) => {
+                if let Some(slot) = self.machines.iter_mut().find(|m| m.id == spec.id) {
+                    *slot = spec.clone();
+                }
+                if let Some(editing) = &mut self.editing_vm
+                    && editing.id == spec.id
+                {
+                    editing.qemu_tuning = spec.qemu_tuning.clone();
+                }
+                self.dashboard_notice = Some(FeedbackNotice {
+                    message: self.translator.t(success_key).to_string(),
+                    tone: Tone::Success,
+                });
+            }
+            Err(err) => {
+                self.dashboard_notice = Some(FeedbackNotice {
+                    message: err.to_string(),
+                    tone: Tone::Danger,
+                });
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn set_vm_cpu_model(&mut self, preset: CpuModelPreset, cx: &mut Context<Self>) {
+        self.persist_selected_vm_tuning(|t| t.cpu_model = preset, "dashboard.adv_tuning_saved", cx);
+    }
+
+    pub fn set_vm_whpx_irqchip(&mut self, mode: WhpxIrqchipMode, cx: &mut Context<Self>) {
+        self.persist_selected_vm_tuning(
+            |t| t.whpx_irqchip = mode,
+            "dashboard.adv_tuning_saved",
+            cx,
+        );
+    }
+
+    pub fn toggle_vm_hyperv(&mut self, cx: &mut Context<Self>) {
+        self.persist_selected_vm_tuning(
+            |t| t.hyperv_enlightenments = !t.hyperv_enlightenments,
+            "dashboard.adv_tuning_saved",
+            cx,
+        );
+    }
+
+    pub fn add_vm_extra_qemu_args_from_input(&mut self, cx: &mut Context<Self>) {
+        let raw = self.qemu_arg_input.read(cx).value().trim().to_string();
+        let tokens = split_qemu_args(&raw);
+        if tokens.is_empty() {
+            self.dashboard_notice = Some(FeedbackNotice {
+                message: self
+                    .translator
+                    .t("dashboard.adv_tuning_empty_input")
+                    .to_string(),
+                tone: Tone::Warning,
+            });
+            cx.notify();
+            return;
+        }
+        self.persist_selected_vm_tuning(
+            |t| t.extra_args.extend(tokens),
+            "dashboard.adv_tuning_saved",
+            cx,
+        );
+        self.qemu_arg_input
+            .update(cx, |inp, cx| inp.set_value("", cx));
+    }
+
+    pub fn toggle_quick_qemu_flag(&mut self, tokens: Vec<String>, cx: &mut Context<Self>) {
+        if tokens.is_empty() {
+            return;
+        }
+        self.persist_selected_vm_tuning(
+            |t| {
+                if let Some(pos) = t
+                    .extra_args
+                    .windows(tokens.len())
+                    .position(|w| w == tokens.as_slice())
+                {
+                    t.extra_args.drain(pos..pos + tokens.len());
+                } else {
+                    t.extra_args.extend(tokens);
+                }
+            },
+            "dashboard.adv_tuning_saved",
+            cx,
+        );
+    }
+
+    pub fn remove_vm_extra_qemu_arg(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.persist_selected_vm_tuning(
+            |t| {
+                if index < t.extra_args.len() {
+                    t.extra_args.remove(index);
+                }
+            },
+            "dashboard.adv_tuning_saved",
+            cx,
+        );
+    }
+
+    pub fn reset_vm_qemu_tuning(&mut self, cx: &mut Context<Self>) {
+        self.persist_selected_vm_tuning(
+            |t| *t = QemuTuningConfig::default(),
+            "dashboard.adv_tuning_reset",
+            cx,
+        );
     }
 }

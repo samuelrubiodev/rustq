@@ -1,3 +1,4 @@
+pub mod advanced;
 pub mod create_vm;
 pub mod dashboard;
 pub mod downloads;

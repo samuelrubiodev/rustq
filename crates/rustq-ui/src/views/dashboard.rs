@@ -1,13 +1,16 @@
 use gpui::{Context, IntoElement, SharedString, div, prelude::*, px};
-use rustq_core::{AcceleratorKind, Architecture, Resolution, VmSpec, format_bytes_human};
+use rustq_core::{
+    AcceleratorKind, Architecture, BootOrder, FirmwareMode, Resolution, VmSpec, format_bytes_human,
+};
 
-use crate::app::{RustQApp, VmDetailTab};
+use crate::app::{InventoryStatusFilter, RustQApp, VmDetailTab};
 use crate::components::{
     ButtonVariant, Tone, banner, button, command_preview_row, icon, inspector_row,
     inspector_section_header, numeric_stepper, on_app, segmented_option, step_slider,
 };
 use crate::theme::{ThemePalette, Tokens};
 use crate::views::NavRoute;
+use crate::views::network_logs::{render_logs_tab, render_network_tab};
 use crate::views::storage_snapshots::{render_snapshots_tab, render_storage_tab};
 
 fn arch_label(arch: Architecture) -> &'static str {
@@ -69,10 +72,20 @@ fn render_inventory_pane(
         .to_lowercase();
     let selected_id = app.selected_vm().map(|m| m.id.clone());
 
+    let status_filter = app.inventory_status_filter;
     let filtered: Vec<&VmSpec> = app
         .machines
         .iter()
         .filter(|vm| {
+            let is_running = app.running_vm_ids.contains(&vm.id);
+            let status_ok = match status_filter {
+                InventoryStatusFilter::All => true,
+                InventoryStatusFilter::Running => is_running,
+                InventoryStatusFilter::Stopped => !is_running,
+            };
+            if !status_ok {
+                return false;
+            }
             if filter_query.is_empty() {
                 return true;
             }
@@ -175,6 +188,58 @@ fn render_inventory_pane(
                                 .text_color(theme.text_muted)
                                 .px(px(4.0))
                                 .child("/"),
+                        ),
+                )
+                .child(
+                    div()
+                        .pt(px(8.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .children(
+                            [
+                                (InventoryStatusFilter::All, "dashboard.filter_all"),
+                                (InventoryStatusFilter::Running, "dashboard.filter_running"),
+                                (InventoryStatusFilter::Stopped, "dashboard.filter_stopped"),
+                            ]
+                            .into_iter()
+                            .map(|(f, key)| {
+                                let active = app.inventory_status_filter == f;
+                                div()
+                                    .id(SharedString::from(format!("inv-filter-{key}")))
+                                    .flex_1()
+                                    .py(px(4.0))
+                                    .rounded(Tokens::RADIUS_SM)
+                                    .bg(if active {
+                                        theme.surface_elevated
+                                    } else {
+                                        theme.control_bg
+                                    })
+                                    .border_1()
+                                    .border_color(if active {
+                                        theme.border_strong
+                                    } else {
+                                        theme.border_subtle
+                                    })
+                                    .text_size(px(10.5))
+                                    .font_weight(if active {
+                                        gpui::FontWeight::SEMIBOLD
+                                    } else {
+                                        gpui::FontWeight::NORMAL
+                                    })
+                                    .text_color(if active {
+                                        theme.text_primary
+                                    } else {
+                                        theme.text_muted
+                                    })
+                                    .flex()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .child(t.t(key).to_string())
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.set_inventory_status_filter(f, cx);
+                                    }))
+                            }),
                         ),
                 ),
         )
@@ -1716,6 +1781,73 @@ fn render_hardware_tab(
                             ),
                         ),
                 )
+                .child(
+                    // Firmware selector (BIOS / UEFI OVMF)
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.0))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.text_secondary)
+                                .child(t.t("dashboard.field_firmware").to_string()),
+                        )
+                        .child(div().flex().flex_wrap().gap(px(6.0)).children(
+                            FirmwareMode::ALL.into_iter().map(|fw| {
+                                segmented_option(
+                                    SharedString::from(format!("edit-fw-{}", fw.label())),
+                                    fw.label().to_string(),
+                                    draft.firmware == fw,
+                                    theme,
+                                    on_app(cx, move |this, cx| {
+                                        if !is_running {
+                                            this.update_editing_vm(|s| s.firmware = fw, cx);
+                                        }
+                                    }),
+                                )
+                            }),
+                        )),
+                )
+                .child(
+                    // Boot order selector
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.0))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.text_secondary)
+                                .child(t.t("dashboard.field_boot_order").to_string()),
+                        )
+                        .child(
+                            div().flex().flex_wrap().gap(px(6.0)).children(
+                                [
+                                    (BootOrder::DiskThenIso, "dashboard.boot_disk_iso"),
+                                    (BootOrder::IsoThenDisk, "dashboard.boot_iso_disk"),
+                                    (BootOrder::BootMenu, "dashboard.boot_menu"),
+                                ]
+                                .into_iter()
+                                .map(|(order, key)| {
+                                    segmented_option(
+                                        SharedString::from(format!("edit-boot-{key}")),
+                                        t.t(key).to_string(),
+                                        draft.boot_order == order,
+                                        theme,
+                                        on_app(cx, move |this, cx| {
+                                            if !is_running {
+                                                this.update_editing_vm(
+                                                    |s| s.boot_order = order,
+                                                    cx,
+                                                );
+                                            }
+                                        }),
+                                    )
+                                }),
+                            ),
+                        ),
+                )
                 .when(!is_running, |el| {
                     el.child(
                         div()
@@ -1741,42 +1873,6 @@ fn render_hardware_tab(
                             )),
                     )
                 }),
-        )
-}
-
-fn render_network_tab(app: &RustQApp, vm: &VmSpec, theme: &ThemePalette) -> impl IntoElement {
-    let t = &app.translator;
-    div()
-        .id("vm-network-scroll")
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
-        .p(px(24.0))
-        .child(
-            div()
-                .max_w(px(640.0))
-                .flex()
-                .flex_col()
-                .gap(px(16.0))
-                .child(inspector_section_header(
-                    t.t("dashboard.section_network").to_string(),
-                    theme,
-                ))
-                .child(inspector_row(
-                    t.t("dashboard.field_nic").to_string(),
-                    "user (NAT) · e1000".to_string(),
-                    None,
-                    theme,
-                ))
-                .child(inspector_row(
-                    t.t("dashboard.field_resolution").to_string(),
-                    format!(
-                        "{} × {} (virtio-vga)",
-                        vm.guest_resolution.width, vm.guest_resolution.height
-                    ),
-                    None,
-                    theme,
-                )),
         )
 }
 
@@ -2164,6 +2260,14 @@ pub fn render_dashboard(
                             cx,
                         ))
                         .child(tab_button(
+                            "tab-logs",
+                            t.t("dashboard.tab_logs").to_string().into(),
+                            app.active_vm_tab == VmDetailTab::Logs,
+                            theme,
+                            VmDetailTab::Logs,
+                            cx,
+                        ))
+                        .child(tab_button(
                             "tab-advanced",
                             t.t("dashboard.tab_advanced").to_string().into(),
                             app.active_vm_tab == VmDetailTab::Advanced,
@@ -2186,7 +2290,10 @@ pub fn render_dashboard(
                     VmDetailTab::Snapshots => {
                         render_snapshots_tab(app, &vm, is_running, theme, cx).into_any_element()
                     }
-                    VmDetailTab::Network => render_network_tab(app, &vm, theme).into_any_element(),
+                    VmDetailTab::Network => {
+                        render_network_tab(app, &vm, is_running, theme, cx).into_any_element()
+                    }
+                    VmDetailTab::Logs => render_logs_tab(app, theme, cx).into_any_element(),
                     VmDetailTab::Advanced => {
                         render_advanced_tab(app, &vm, is_running, theme, cx).into_any_element()
                     }

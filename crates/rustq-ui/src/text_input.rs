@@ -1,33 +1,45 @@
 use gpui::{
-    App, Context, FocusHandle, Focusable, KeyDownEvent, MouseButton, Render, Window, div,
-    prelude::*, px,
+    App, Context, FocusHandle, Focusable, KeyDownEvent, MouseButton, Render, SharedString, Window,
+    div, prelude::*, px,
 };
 
 use crate::theme::{ThemePalette, Tokens};
 
 /// Minimalist, focused single-line text input built directly on GPUI 0.3.0.
 pub struct TextInput {
+    id: SharedString,
     focus_handle: FocusHandle,
     value: String,
     placeholder: String,
+    right_suffix: Option<String>,
+    compact: bool,
     theme: ThemePalette,
     max_len: usize,
 }
 
 impl TextInput {
     pub fn new(
+        id: impl Into<SharedString>,
         initial: impl Into<String>,
         placeholder: impl Into<String>,
         theme: ThemePalette,
         cx: &mut Context<Self>,
     ) -> Self {
         Self {
+            id: id.into(),
             focus_handle: cx.focus_handle(),
             value: initial.into(),
             placeholder: placeholder.into(),
+            right_suffix: None,
+            compact: false,
             theme,
             max_len: 80,
         }
+    }
+
+    pub fn with_compact(mut self, compact: bool) -> Self {
+        self.compact = compact;
+        self
     }
 
     pub fn value(&self) -> &str {
@@ -45,6 +57,10 @@ impl TextInput {
             self.placeholder = next;
             cx.notify();
         }
+    }
+
+    pub fn set_right_suffix(&mut self, suffix: Option<String>) {
+        self.right_suffix = suffix;
     }
 
     pub fn set_theme(&mut self, theme: ThemePalette) {
@@ -123,24 +139,37 @@ impl Render for TextInput {
             self.value.clone()
         };
 
+        let height = if self.compact { px(30.0) } else { px(42.0) };
+        let px_pad = if self.compact { px(8.0) } else { px(14.0) };
+        let border_color = if focused {
+            theme.accent
+        } else if self.compact {
+            gpui::transparent_black()
+        } else {
+            theme.border
+        };
+        let bg_color = if self.compact {
+            gpui::transparent_black()
+        } else {
+            theme.control_bg
+        };
+
         div()
-            .id("rustq-text-input")
+            .id(self.id.clone())
             .track_focus(&self.focus_handle)
             .w_full()
-            .h(px(36.0))
-            .px(px(12.0))
-            .rounded(Tokens::RADIUS_SM)
-            .bg(theme.control_bg)
+            .min_w_0()
+            .h(height)
+            .px(px_pad)
+            .rounded(Tokens::RADIUS_MD)
+            .bg(bg_color)
             .border_1()
-            .border_color(if focused { theme.accent } else { theme.border })
+            .border_color(border_color)
             .flex()
             .items_center()
-            .text_sm()
-            .text_color(if is_empty {
-                theme.text_muted
-            } else {
-                theme.text_primary
-            })
+            .justify_between()
+            .gap(px(10.0))
+            .overflow_hidden()
             .cursor_text()
             .on_mouse_down(
                 MouseButton::Left,
@@ -150,9 +179,33 @@ impl Render for TextInput {
                 }),
             )
             .on_key_down(cx.listener(Self::handle_key_down))
-            .child(display_text)
-            .when(focused, |el| {
-                el.child(div().ml(px(2.0)).w(px(1.5)).h(px(15.0)).bg(theme.accent))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .when(self.compact, |el| el.text_xs())
+                    .when(!self.compact, |el| el.text_sm())
+                    .text_color(if is_empty {
+                        theme.text_muted
+                    } else {
+                        theme.text_primary
+                    })
+                    .child(display_text)
+                    .when(focused, |el| {
+                        el.child(div().ml(px(2.0)).w(px(1.5)).h(px(15.0)).bg(theme.accent))
+                    }),
+            )
+            .when_some(self.right_suffix.clone(), |el, suffix| {
+                el.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_xs()
+                        .text_color(theme.text_muted)
+                        .child(suffix),
+                )
             })
     }
 }

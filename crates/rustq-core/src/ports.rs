@@ -35,6 +35,12 @@ pub trait RuntimeManager: Send + Sync {
         &self,
         on_progress: &(dyn Fn(RuntimeInstallStage) + Send + Sync),
     ) -> CoreResult<PathBuf>;
+    fn install_from_local_archive(
+        &self,
+        archive_path: &Path,
+        expected_sha256: Option<&str>,
+        on_progress: &(dyn Fn(RuntimeInstallStage) + Send + Sync),
+    ) -> CoreResult<PathBuf>;
 }
 
 /// Persistent catalog of configured virtual machines stored under the active machines directory.

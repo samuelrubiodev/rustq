@@ -10,11 +10,63 @@ pub use verify::{is_valid_sha256_hex, sha256_bytes, sha256_file, verify_sha256_f
 mod tests {
     use std::fs::{self, File};
     use std::io::Write;
+    use std::path::PathBuf;
+    use std::sync::Arc;
 
+    use rustq_core::{
+        AcceleratorKind, AppDirectories, HostCapabilities, PlatformProvider, RuntimeManager,
+        StorageMode,
+    };
     use tempfile::tempdir;
     use zip::write::SimpleFileOptions;
 
     use super::*;
+
+    struct TestPlatform {
+        dirs: AppDirectories,
+        exe_ext: &'static str,
+    }
+
+    impl PlatformProvider for TestPlatform {
+        fn directories(&self) -> &AppDirectories {
+            &self.dirs
+        }
+
+        fn capabilities(&self) -> HostCapabilities {
+            HostCapabilities {
+                os_name: "test".into(),
+                arch: "x86_64".into(),
+                logical_cpus: 4,
+                available_accelerators: vec![AcceleratorKind::Tcg],
+            }
+        }
+
+        fn executable_name(&self, stem: &str) -> String {
+            format!("{stem}{}", self.exe_ext)
+        }
+
+        fn well_known_qemu_dirs(&self) -> Vec<PathBuf> {
+            Vec::new()
+        }
+
+        fn system_path_dirs(&self) -> Vec<PathBuf> {
+            Vec::new()
+        }
+    }
+
+    fn make_test_platform(root: &std::path::Path, exe_ext: &'static str) -> Arc<TestPlatform> {
+        Arc::new(TestPlatform {
+            dirs: AppDirectories {
+                mode: StorageMode::Portable,
+                config_dir: root.join("config"),
+                data_dir: root.join("data"),
+                machines_dir: root.join("machines"),
+                runtime_dir: root.join("runtime"),
+                settings_file: root.join("config").join("settings.toml"),
+            },
+            exe_ext,
+        })
+    }
 
     #[test]
     fn bundled_manifest_parses_and_contains_windows_entry() {
@@ -45,7 +97,7 @@ mod tests {
     }
 
     #[test]
-    fn safe_zip_extraction_unpacks_valid_archive() {
+    fn safe_zip_extraction_unpacks_valid_archive_and_strips_single_wrapper_dir() {
         let temp = tempdir().expect("tempdir");
         let zip_path = temp.path().join("qemu.zip");
         let out_dir = temp.path().join("extracted");
@@ -55,7 +107,7 @@ mod tests {
             let mut writer = zip::ZipWriter::new(file);
             let options = SimpleFileOptions::default();
             writer
-                .start_file("qemu-system-x86_64.exe", options)
+                .start_file("qemu-9.2.0/qemu-system-x86_64.exe", options)
                 .expect("start file");
             writer.write_all(b"binary-stub").expect("write");
             writer.finish().expect("finish");
@@ -66,5 +118,97 @@ mod tests {
             fs::read(out_dir.join("qemu-system-x86_64.exe")).expect("read"),
             b"binary-stub"
         );
+    }
+
+    #[test]
+    fn local_archive_install_verifies_required_binaries_and_sha256() {
+        let temp = tempdir().expect("tempdir");
+        let platform = make_test_platform(temp.path(), ".exe");
+        let manager = DefaultRuntimeManager::new(platform.clone()).expect("manager");
+
+        let zip_path = temp.path().join("qemu-portable.zip");
+        {
+            let file = File::create(&zip_path).expect("create zip");
+            let mut writer = zip::ZipWriter::new(file);
+            let options = SimpleFileOptions::default();
+            writer
+                .start_file("qemu-9.2.0/qemu-system-x86_64.exe", options)
+                .expect("start");
+            writer.write_all(b"qemu-bin").expect("write");
+            writer
+                .start_file("qemu-9.2.0/qemu-img.exe", options)
+                .expect("start");
+            writer.write_all(b"img-bin").expect("write");
+            writer.finish().expect("finish");
+        }
+
+        let digest = sha256_file(&zip_path).expect("sha256");
+        let installed_dir = manager
+            .install_from_local_archive(&zip_path, Some(&digest), &|_| {})
+            .expect("local install should succeed");
+
+        assert_eq!(installed_dir, platform.directories().runtime_dir);
+        assert!(installed_dir.join("qemu-system-x86_64.exe").is_file());
+        assert!(installed_dir.join("qemu-img.exe").is_file());
+    }
+
+    #[test]
+    fn local_archive_install_rejects_missing_qemu_binaries() {
+        let temp = tempdir().expect("tempdir");
+        let platform = make_test_platform(temp.path(), ".exe");
+        let manager = DefaultRuntimeManager::new(platform).expect("manager");
+
+        let zip_path = temp.path().join("incomplete.zip");
+        {
+            let file = File::create(&zip_path).expect("create zip");
+            let mut writer = zip::ZipWriter::new(file);
+            let options = SimpleFileOptions::default();
+            writer.start_file("README.txt", options).expect("start");
+            writer.write_all(b"not qemu").expect("write");
+            writer.finish().expect("finish");
+        }
+
+        let err = manager
+            .install_from_local_archive(&zip_path, None, &|_| {})
+            .expect_err("should fail without qemu binaries");
+        assert!(err.to_string().contains("qemu-system-x86_64.exe"));
+    }
+
+    #[test]
+    fn runtime_manager_loads_override_manifest_when_present() {
+        let temp = tempdir().expect("tempdir");
+        let platform = make_test_platform(temp.path(), "");
+        fs::create_dir_all(&platform.directories().config_dir).expect("mkdir");
+
+        let override_toml = r#"
+schema_version = 1
+
+[[artifacts]]
+platform_id = "linux-x86_64"
+version = "9.2.1-custom"
+source_name = "Custom Local Mirror"
+download_url = "https://example.invalid/qemu.zip"
+sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+archive_size_bytes = 123456
+expected_binaries = ["qemu-system-x86_64", "qemu-img"]
+published = true
+"#;
+        fs::write(
+            platform
+                .directories()
+                .config_dir
+                .join("runtime-manifest.toml"),
+            override_toml,
+        )
+        .expect("write override");
+
+        let manager = DefaultRuntimeManager::with_manifest(
+            platform.clone(),
+            RuntimeManifest::from_toml(override_toml).expect("parse"),
+            "linux-x86_64".into(),
+        );
+        let plan = manager.current_install_plan().expect("plan");
+        assert_eq!(plan.version, "9.2.1-custom");
+        assert_eq!(plan.source_name, "Custom Local Mirror");
     }
 }

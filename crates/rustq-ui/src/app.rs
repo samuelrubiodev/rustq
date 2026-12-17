@@ -902,10 +902,15 @@ impl RustQApp {
 
     pub fn resolve_compat(&self, spec: &VmSpec) -> CompatResolution {
         let qemu = self.qemu_facts_for(spec.architecture);
+        let iso_facts = spec
+            .iso_path
+            .as_deref()
+            .map(|path| self.compat.iso_inspector.inspect(path));
         self.compat.engine.resolve(&CompatRequest {
             host: &self.host_facts,
             qemu: &qemu,
             spec,
+            iso_facts: iso_facts.as_ref(),
             policy: PolicyMode::Automatic,
         })
     }
@@ -1283,6 +1288,7 @@ impl RustQApp {
         let host_facts = self.host_facts.clone();
         let prober = self.compat.qemu_prober.clone();
         let engine = self.compat.engine.clone();
+        let iso_inspector = self.compat.iso_inspector.clone();
         let launcher = self.compat.planned_launcher.clone();
 
         cx.spawn(async move |this, cx| {
@@ -1295,10 +1301,15 @@ impl RustQApp {
                     };
                     let probed =
                         freshly_probed.then(|| (qemu_bin, spec.architecture, qemu_facts.clone()));
+                    let iso_facts = spec
+                        .iso_path
+                        .as_deref()
+                        .map(|path| iso_inspector.inspect(path));
                     let resolution = engine.resolve(&CompatRequest {
                         host: &host_facts,
                         qemu: &qemu_facts,
                         spec: &spec,
+                        iso_facts: iso_facts.as_ref(),
                         policy: PolicyMode::Automatic,
                     });
                     if resolution.readiness == LaunchReadiness::Blocked {
@@ -1388,6 +1399,7 @@ impl RustQApp {
         let host_facts = self.host_facts.clone();
         let prober = self.compat.qemu_prober.clone();
         let engine = self.compat.engine.clone();
+        let iso_inspector = self.compat.iso_inspector.clone();
         let launcher = self.compat.planned_launcher.clone();
         let runner = self.services.vm_runner.clone();
 
@@ -1402,10 +1414,15 @@ impl RustQApp {
                     };
                     let probed =
                         freshly_probed.then(|| (qemu_bin, spec.architecture, qemu_facts.clone()));
+                    let iso_facts = spec
+                        .iso_path
+                        .as_deref()
+                        .map(|path| iso_inspector.inspect(path));
                     let resolution = engine.resolve(&CompatRequest {
                         host: &host_facts,
                         qemu: &qemu_facts,
                         spec: &spec,
+                        iso_facts: iso_facts.as_ref(),
                         policy: PolicyMode::Automatic,
                     });
                     if resolution.readiness == LaunchReadiness::Blocked {

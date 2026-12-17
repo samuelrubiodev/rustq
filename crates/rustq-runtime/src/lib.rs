@@ -1,7 +1,13 @@
+pub mod compat_kb;
 pub mod installer;
 pub mod manifest;
 pub mod verify;
 
+pub use compat_kb::{
+    MAX_COMPAT_KB_BYTES, REMOTE_COMPAT_KB_FILENAME, REMOTE_COMPAT_KB_SHA256_URL,
+    REMOTE_COMPAT_KB_URL, parse_sha256_checksum_file, sync_remote_compat_kb,
+    sync_remote_compat_kb_from_urls, verify_and_install_remote_kb_bytes,
+};
 pub use installer::{DefaultRuntimeManager, extract_zip_safely};
 pub use manifest::{
     DEFAULT_MANIFEST_TOML, ManifestArtifact, REMOTE_MANIFEST_URL, RuntimeManifest,

@@ -11,9 +11,10 @@ use rustq_compat::{CompatServices, DefaultCompatEngine, KbRegistry};
 use rustq_core::{AppServices, PlatformProvider};
 use rustq_platform::{HostPlatform, TomlMachineCatalog, TomlSettingsRepository};
 use rustq_qemu::{
-    DefaultQemuDetector, LocalVmProcessManager, ProcessQemuFactsProber, QemuDiskManager,
+    DefaultIsoInspector, DefaultQemuDetector, LocalVmProcessManager, ProcessQemuFactsProber,
+    QemuDiskManager,
 };
-use rustq_runtime::DefaultRuntimeManager;
+use rustq_runtime::{DefaultRuntimeManager, REMOTE_COMPAT_KB_FILENAME};
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
@@ -23,41 +24,59 @@ fn init_logging() {
     let _ = tracing_subscriber::fmt().with_env_filter(filter).try_init();
 }
 
-fn load_compat_kb(config_dir: &Path) -> KbRegistry {
-    let embedded = KbRegistry::embedded();
-    let local_override = config_dir.join("compat-kb-local.toml");
-    if !local_override.is_file() {
-        return embedded;
+fn load_optional_kb_layer(path: &Path, layer_label: &str) -> Option<KbRegistry> {
+    if !path.is_file() {
+        return None;
     }
-
-    match std::fs::read_to_string(&local_override) {
+    match std::fs::read_to_string(path) {
         Ok(content) => match KbRegistry::from_toml(&content) {
-            Ok(local_kb) => {
+            Ok(kb) => {
                 info!(
-                    path = %local_override.display(),
-                    rules = local_kb.rules().len(),
-                    "loaded local compatibility KB overrides"
+                    layer = layer_label,
+                    path = %path.display(),
+                    rules = kb.rules().len(),
+                    "loaded compatibility KB layer"
                 );
-                KbRegistry::merge_layers(&[embedded, local_kb])
+                Some(kb)
             }
             Err(err) => {
                 warn!(
-                    path = %local_override.display(),
+                    layer = layer_label,
+                    path = %path.display(),
                     error = %err,
-                    "ignoring invalid local compatibility KB override; falling back to embedded KB"
+                    "ignoring invalid compatibility KB layer"
                 );
-                embedded
+                None
             }
         },
         Err(err) => {
             warn!(
-                path = %local_override.display(),
+                layer = layer_label,
+                path = %path.display(),
                 error = %err,
-                "failed to read local compatibility KB override; falling back to embedded KB"
+                "failed to read compatibility KB layer"
             );
-            embedded
+            None
         }
     }
+}
+
+fn load_compat_kb(config_dir: &Path) -> KbRegistry {
+    let mut layers = vec![KbRegistry::embedded()];
+
+    // Layer 2: Verified remote KB channel (overrides embedded)
+    let remote_path = config_dir.join(REMOTE_COMPAT_KB_FILENAME);
+    if let Some(remote_kb) = load_optional_kb_layer(&remote_path, "remote") {
+        layers.push(remote_kb);
+    }
+
+    // Layer 3: Local user overrides (highest priority)
+    let local_path = config_dir.join("compat-kb-local.toml");
+    if let Some(local_kb) = load_optional_kb_layer(&local_path, "local") {
+        layers.push(local_kb);
+    }
+
+    KbRegistry::merge_layers(&layers)
 }
 
 fn compose_services() -> Result<(AppServices, CompatServices)> {
@@ -91,9 +110,12 @@ fn compose_services() -> Result<(AppServices, CompatServices)> {
     ));
     let compat_engine = Arc::new(DefaultCompatEngine::with_kb(kb));
 
+    let iso_inspector = Arc::new(DefaultIsoInspector::new());
+
     let compat_services = CompatServices {
         host_facts: platform.clone(),
         qemu_prober,
+        iso_inspector,
         engine: compat_engine,
         planned_launcher: vm_runner.clone(),
     };

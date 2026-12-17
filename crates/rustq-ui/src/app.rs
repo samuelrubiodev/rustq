@@ -78,9 +78,9 @@ pub struct VmDraft {
 }
 
 impl VmDraft {
-    pub fn from_settings(s: &AppSettings) -> Self {
+    pub fn from_settings(s: &AppSettings, host_arch: Architecture) -> Self {
         Self {
-            architecture: Architecture::X86_64,
+            architecture: host_arch,
             cpu_cores: s.default_cpu_cores,
             memory_mib: s.default_memory_mib,
             disk_format: s.default_disk_format,
@@ -129,6 +129,8 @@ pub struct RustQApp {
     pub engine_state: EngineScanState,
     pub install_plan: Option<RuntimeInstallPlan>,
     pub runtime_state: RuntimeActionState,
+    pub manifest_refresh_busy: bool,
+    pub manifest_notice: Option<FeedbackNotice>,
     pub settings_notice: Option<FeedbackNotice>,
     pub machines: Vec<VmSpec>,
     pub running_vm_ids: HashSet<String>,
@@ -182,7 +184,7 @@ impl RustQApp {
         });
         let translator = Translator::new(saved_settings.language);
         let install_plan = services.runtime_manager.current_install_plan().ok();
-        let vm_draft = VmDraft::from_settings(&saved_settings);
+        let vm_draft = VmDraft::from_settings(&saved_settings, capabilities.default_architecture());
         let initial_placeholder = translator.t("create_vm.name_placeholder").to_string();
         let filter_placeholder = translator.t("dashboard.filter_placeholder").to_string();
 
@@ -426,6 +428,8 @@ impl RustQApp {
             engine_state: EngineScanState::Scanning,
             install_plan,
             runtime_state: RuntimeActionState::Idle,
+            manifest_refresh_busy: false,
+            manifest_notice: None,
             settings_notice: None,
             machines: Vec::new(),
             running_vm_ids: HashSet::new(),
@@ -830,7 +834,10 @@ impl RustQApp {
                 let storage_changed =
                     self.saved_settings.vm_storage_dir != self.draft_settings.vm_storage_dir;
                 self.saved_settings = self.draft_settings.clone();
-                self.vm_draft = VmDraft::from_settings(&self.saved_settings);
+                self.vm_draft = VmDraft::from_settings(
+                    &self.saved_settings,
+                    self.capabilities.default_architecture(),
+                );
                 self.sync_create_vm_inputs(cx);
                 self.settings_notice = Some(FeedbackNotice {
                     message: self.translator.t("settings.saved_notice").to_string(),
@@ -1130,7 +1137,7 @@ impl RustQApp {
                         app.active_vm_tab = VmDetailTab::General;
                         app.vm_name_input
                             .update(cx, |input, cx| input.set_value("", cx));
-                        app.vm_draft = VmDraft::from_settings(&app.saved_settings);
+                        app.vm_draft = VmDraft::from_settings(&app.saved_settings, app.capabilities.default_architecture());
                         app.sync_create_vm_inputs(cx);
                         app.dashboard_notice = Some(FeedbackNotice {
                             message: app.translator.t("dashboard.vm_created_notice").to_string(),
@@ -1397,6 +1404,72 @@ impl RustQApp {
                     }
                     Err(err) => {
                         app.runtime_state = RuntimeActionState::Failed(err.to_string());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+
+        cx.notify();
+    }
+
+    pub fn copy_downloads_command(&mut self, command: String, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(command));
+        self.manifest_notice = Some(FeedbackNotice {
+            message: self.translator.t("downloads.cmd_copied_notice").to_string(),
+            tone: Tone::Info,
+        });
+        cx.notify();
+    }
+
+    pub fn trigger_refresh_runtime_manifest(&mut self, cx: &mut Context<Self>) {
+        if self.manifest_refresh_busy {
+            return;
+        }
+        self.manifest_refresh_busy = true;
+        self.manifest_notice = Some(FeedbackNotice {
+            message: self
+                .translator
+                .t("downloads.manifest_refreshing")
+                .to_string(),
+            tone: Tone::Info,
+        });
+
+        let runtime_manager = self.services.runtime_manager.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { runtime_manager.refresh_remote_manifest() })
+                .await;
+
+            let _ = this.update(cx, |app, cx| {
+                app.manifest_refresh_busy = false;
+                match result {
+                    Ok(plan) => {
+                        let msg = if plan.published {
+                            format!(
+                                "{} {} ({})",
+                                app.translator.t("downloads.manifest_updated_ready"),
+                                plan.version,
+                                plan.platform_id
+                            )
+                        } else {
+                            app.translator
+                                .t("downloads.manifest_updated_pending")
+                                .to_string()
+                        };
+                        app.install_plan = Some(plan);
+                        app.manifest_notice = Some(FeedbackNotice {
+                            message: msg,
+                            tone: Tone::Success,
+                        });
+                    }
+                    Err(err) => {
+                        app.manifest_notice = Some(FeedbackNotice {
+                            message: err.to_string(),
+                            tone: Tone::Warning,
+                        });
                     }
                 }
                 cx.notify();

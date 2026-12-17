@@ -123,11 +123,27 @@ Every rule carries an explicit **confidence tier**:
 - **Long-Term WHPX Solution A (Non-SMM Secure Boot OVMF)**: Build and bundle a custom OVMF firmware in the `runtime-qemu` channel compiled with `-DSECURE_BOOT_ENABLE=TRUE -DSMM_REQUIRE=FALSE` and pre-enrolled Microsoft UEFI keys, allowing Windows 11 to pass its Secure Boot capability check under WHPX without requiring SMM.
 - **Long-Term WHPX Solution B (Zero-Friction Windows 11 Setup Assist)**: When creating a Windows 11 VM on WHPX without TPM 2.0 or Secure Boot available, optionally attach an auto-generated virtual floppy/ISO containing `autounattend.xml` (`BypassTPMCheck` / `BypassSecureBootCheck` under `LabConfig`) so users never have to open `regedit` manually.
 
+#### KB-002: Upstream QEMU Disables TPM 2.0 Emulation on Windows Hosts (`CONFIG_TPM=n`)
+
+| Field | Details |
+| :--- | :--- |
+| **Guest OS** | Windows 11 / Any guest requesting emulated TPM 2.0 on a Windows host |
+| **Accelerator** | All Windows accelerators (WHPX, TCG) |
+| **Host CPU** | All Windows x64 hosts |
+| **QEMU** | Upstream QEMU for Windows (`meson.build` line 224: `have_tpm = get_option('tpm').require(host_os != 'windows', error_message: 'TPM emulation only available on POSIX systems')`) |
+| **Issue** | Upstream QEMU explicitly disables `CONFIG_TPM` on Windows builds. Even if a `swtpm.exe` binary were compiled separately, `qemu-system-x86_64.exe` on Windows does not compile in `-tpmdev emulator`, `tpm-crb`, or `tpm-tis`, so Windows 11 Setup fails the TPM 2.0 requirement check. |
+| **Root Cause** | Upstream QEMU restricts TPM emulation (`backends/tpm/tpm_emulator.c`) to POSIX hosts (Linux and macOS). |
+| **Configuration** | `-tpmdev emulator,id=tpm0,chardev=chrtpm -device tpm-crb,tpmdev=tpm0` on Windows hosts |
+| **Solution** | On **Linux and macOS**, bundle `swtpm` directly inside the portable `runtime-qemu` packages so TPM 2.0 works out of the box. On **Windows**, have `rustq-compat` surface this upstream QEMU limitation clearly (instead of asking for a non-existent `swtpm.exe`) and offer automatic `autounattend.xml` Windows 11 setup bypass media. |
+| **Status** | Confirmed in upstream QEMU source; Linux/macOS `swtpm` bundling implemented; Windows `rustq-compat` handling planned next |
+| **Confidence Tier** | **Confirmed via testing** |
+
 ---
 
-## 5. Zero-Friction Auxiliary Components (`swtpm` / TPM 2.0)
+## 5. Zero-Friction Auxiliary Components (`swtpm` / TPM 2.0 & Windows 11 Assist)
 
 Users should never have to hunt for or manually compile auxiliary binaries just to boot a modern OS:
 
-- **QEMU runtime**: Continues to be downloaded externally or imported as a portable package (keeping the RustQ repository lightweight and decoupled from upstream QEMU releases).
-- **TPM 2.0 (`swtpm`)**: On Windows—where standard QEMU installers typically omit `swtpm.exe`—RustQ should make TPM 2.0 seamless in the future, either by **compiling and bundling `swtpm.exe` automatically in CI** inside the portable Windows artifact, or by **downloading a verified `swtpm` binary on demand** directly from the app.
+- **Portable QEMU + `swtpm` runtime channel**:
+  - **Linux & macOS (POSIX)**: The `runtime-qemu` channel bundles both relocatable QEMU and **`swtpm`** (with all shared libraries) inside the portable ZIP, giving users 1-click TPM 2.0 with zero manual setup.
+  - **Windows**: Because upstream QEMU disables `CONFIG_TPM` on Windows (`KB-002`) and WHPX lacks SMM + `pflash` for upstream Secure Boot (`KB-001`), `rustq-compat` will handle Windows 11 installations seamlessly via a built-in, zero-dependency **`autounattend.xml` bypass ISO generator** (and clear platform capability notices in the UI).

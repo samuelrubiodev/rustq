@@ -3,7 +3,10 @@ pub mod manifest;
 pub mod verify;
 
 pub use installer::{DefaultRuntimeManager, extract_zip_safely};
-pub use manifest::{DEFAULT_MANIFEST_TOML, ManifestArtifact, RuntimeManifest, current_platform_id};
+pub use manifest::{
+    DEFAULT_MANIFEST_TOML, ManifestArtifact, REMOTE_MANIFEST_URL, RuntimeManifest,
+    current_platform_id,
+};
 pub use verify::{is_valid_sha256_hex, sha256_bytes, sha256_file, verify_sha256_file};
 
 #[cfg(test)]
@@ -41,6 +44,7 @@ mod tests {
                 available_accelerators: vec![AcceleratorKind::Tcg],
                 cpu_model: None,
                 cpu_profile: rustq_core::HostCpuProfile::Generic,
+                hypervisor_note: None,
             }
         }
 
@@ -213,5 +217,74 @@ published = true
         let plan = manager.current_install_plan().expect("plan");
         assert_eq!(plan.version, "9.2.1-custom");
         assert_eq!(plan.source_name, "Custom Local Mirror");
+    }
+
+    #[test]
+    fn bundled_manifest_covers_all_desktop_platforms() {
+        let manifest = RuntimeManifest::bundled().expect("bundled manifest");
+        for platform_id in [
+            "windows-x86_64",
+            "linux-x86_64",
+            "linux-aarch64",
+            "macos-aarch64",
+            "macos-x86_64",
+        ] {
+            let entry = manifest
+                .for_platform(platform_id)
+                .unwrap_or_else(|| panic!("missing manifest entry for {platform_id}"));
+            assert!(!entry.expected_binaries.is_empty());
+            assert!(entry.download_url.starts_with("https://"));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn safe_zip_extraction_sets_executable_bit_for_unix_qemu_binaries() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempdir().expect("tempdir");
+        let zip_path = temp.path().join("qemu-unix.zip");
+        let out_dir = temp.path().join("extracted");
+
+        {
+            let file = File::create(&zip_path).expect("create zip");
+            let mut writer = zip::ZipWriter::new(file);
+            let options = SimpleFileOptions::default().unix_permissions(0o644);
+            writer
+                .start_file("qemu-9.2.0/bin/qemu-system-x86_64", options)
+                .expect("start file");
+            writer
+                .write_all(
+                    b"#!/bin/sh
+echo ok
+",
+                )
+                .expect("write");
+            writer
+                .start_file("qemu-9.2.0/share/qemu/edk2-x86_64-code.fd", options)
+                .expect("start fd");
+            writer.write_all(b"firmware").expect("write fd");
+            writer.finish().expect("finish");
+        }
+
+        extract_zip_safely(&zip_path, &out_dir).expect("extract");
+        let bin_mode = fs::metadata(out_dir.join("bin/qemu-system-x86_64"))
+            .expect("bin meta")
+            .permissions()
+            .mode();
+        let fw_mode = fs::metadata(out_dir.join("share/qemu/edk2-x86_64-code.fd"))
+            .expect("fw meta")
+            .permissions()
+            .mode();
+        assert_ne!(
+            bin_mode & 0o111,
+            0,
+            "qemu binary must be executable on Unix"
+        );
+        assert_eq!(
+            fw_mode & 0o111,
+            0,
+            "firmware image must not be marked executable"
+        );
     }
 }

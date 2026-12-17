@@ -8,9 +8,7 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use rustq_compat::{HostFacts, HostFactsProvider};
-use rustq_core::{
-    AppDirectories, CoreError, CoreResult, HostCapabilities, HostCpuProfile, PlatformProvider,
-};
+use rustq_core::{AppDirectories, CoreError, CoreResult, HostCapabilities, PlatformProvider};
 
 pub use catalog::TomlMachineCatalog;
 pub use paths::{PORTABLE_FLAG_FILE, ensure_directories, resolve_directories};
@@ -68,8 +66,6 @@ impl PlatformProvider for HostPlatform {
                     .unwrap_or(4);
 
                 let cpu_model = os::host_cpu_model();
-                let cpu_profile =
-                    HostCpuProfile::classify(cpu_model.as_deref(), std::env::consts::ARCH);
                 HostCapabilities {
                     os_name: os::os_display_name(),
                     arch: std::env::consts::ARCH.to_string(),
@@ -77,7 +73,6 @@ impl PlatformProvider for HostPlatform {
                     total_memory_mib: os::total_memory_mib(),
                     available_accelerators: os::available_accelerators(),
                     cpu_model,
-                    cpu_profile,
                     hypervisor_note: os::hypervisor_note(),
                 }
             })

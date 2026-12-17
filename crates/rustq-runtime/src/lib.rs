@@ -43,7 +43,6 @@ mod tests {
                 total_memory_mib: Some(16_384),
                 available_accelerators: vec![AcceleratorKind::Tcg],
                 cpu_model: None,
-                cpu_profile: rustq_core::HostCpuProfile::Generic,
                 hypervisor_note: None,
             }
         }

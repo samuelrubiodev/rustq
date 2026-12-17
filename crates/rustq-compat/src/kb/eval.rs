@@ -18,7 +18,9 @@ pub struct KbEvalContext<'a> {
 }
 
 pub fn matches_rule(rule: &KbRule, ctx: &KbEvalContext<'_>) -> bool {
-    eval_predicate(&rule.when, ctx)
+    rule.when
+        .as_ref()
+        .is_some_and(|pred| eval_predicate(pred, ctx))
 }
 
 pub fn eval_predicate(predicate: &Predicate, ctx: &KbEvalContext<'_>) -> bool {

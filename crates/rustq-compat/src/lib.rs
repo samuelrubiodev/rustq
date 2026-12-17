@@ -1,13 +1,23 @@
+#![forbid(unsafe_code)]
+
 pub mod contract;
+pub mod diagnostics;
 pub mod facts;
 pub mod guest;
 pub mod kb;
 pub mod plan;
 pub mod ports;
 pub mod preflight;
+pub mod recovery;
 pub mod solver;
 
+use rustq_core::VmSpec;
+
 pub use contract::AcceleratorContract;
+pub use diagnostics::{
+    CauseCertainty, DiagnosedCause, DiagnosisReport, DiagnosticEvidence, ExecutionSnapshot,
+    MAX_LOG_EXCERPT_LINES, diagnose, sanitize_log_line, sanitize_logs_for_issue, split_tagged_logs,
+};
 pub use facts::{
     AccelBits, BinaryFingerprint, CpuFeatureBits, CpuTopology, CpuVendor, DeviceBits, DisplayBits,
     FirmwareArtifact, FirmwareDeliveryBits, FirmwareMetaSource, HostCpuFacts, HostFacts,
@@ -23,6 +33,10 @@ pub use plan::{
 };
 pub use ports::{
     CompatEngine, CompatServices, HostFactsProvider, PlannedVmLauncher, QemuFactsProber,
+};
+pub use recovery::{
+    AttemptOutcome, MAX_AUTO_ATTEMPTS, RecoveryAttempt, RecoveryCandidate, RecoveryMutation,
+    RecoverySession, RecoverySource, SafeToggleFlag, apply_mutation,
 };
 pub use solver::rank::{
     CandidateRank, RankedCandidate, RejectedCandidate, RejectionReason, ScoreFactor,
@@ -59,5 +73,18 @@ impl DefaultCompatEngine {
 impl CompatEngine for DefaultCompatEngine {
     fn resolve(&self, req: &CompatRequest<'_>) -> CompatResolution {
         solver::solve(&self.kb, req)
+    }
+
+    fn diagnose(&self, snapshot: &ExecutionSnapshot<'_>) -> DiagnosisReport {
+        diagnostics::diagnose(&self.kb, snapshot)
+    }
+
+    fn start_recovery(
+        &self,
+        baseline_spec: VmSpec,
+        diagnosis: &DiagnosisReport,
+        resolution: &CompatResolution,
+    ) -> RecoverySession {
+        RecoverySession::new(baseline_spec, diagnosis, resolution)
     }
 }

@@ -313,7 +313,10 @@ fn apply_rule_effects(rule: &KbRule, out: &mut ActiveKbEffects, trace: &mut Deci
             }
         }
         ConfidenceTier::Confirmed => {
-            if predicate_mentions_tpm_emulator_missing(&rule.when)
+            if rule
+                .when
+                .as_ref()
+                .is_some_and(predicate_mentions_tpm_emulator_missing)
                 && out.tpm_emulator_missing_rule.is_none()
             {
                 out.tpm_emulator_missing_rule = Some(rule.id.clone());

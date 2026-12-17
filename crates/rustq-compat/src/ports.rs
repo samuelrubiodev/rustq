@@ -1,9 +1,11 @@
 use std::sync::Arc;
 
-use rustq_core::{Architecture, CoreResult, QemuInstallation, VmProcessInfo};
+use rustq_core::{Architecture, CoreResult, QemuInstallation, VmProcessInfo, VmSpec};
 
+use crate::diagnostics::{DiagnosisReport, ExecutionSnapshot};
 use crate::facts::{HostFacts, QemuFacts};
 use crate::plan::{CompatRequest, CompatResolution, LaunchPlan};
+use crate::recovery::RecoverySession;
 
 /// Provides immutable host hardware, OS, and hypervisor facts.
 pub trait HostFactsProvider: Send + Sync {
@@ -15,9 +17,18 @@ pub trait QemuFactsProber: Send + Sync {
     fn probe(&self, installation: &QemuInstallation, arch: Architecture) -> QemuFacts;
 }
 
-/// Pure compatibility solver interface.
+/// Pure compatibility solver, diagnostics, and recovery engine interface.
 pub trait CompatEngine: Send + Sync {
     fn resolve(&self, req: &CompatRequest<'_>) -> CompatResolution;
+
+    fn diagnose(&self, snapshot: &ExecutionSnapshot<'_>) -> DiagnosisReport;
+
+    fn start_recovery(
+        &self,
+        baseline_spec: VmSpec,
+        diagnosis: &DiagnosisReport,
+        resolution: &CompatResolution,
+    ) -> RecoverySession;
 }
 
 /// Launches or previews a VM directly from a resolved [`LaunchPlan`].

@@ -8,6 +8,7 @@ use crate::facts::SemVer;
 use crate::kb::eval::{KbEvalContext, matches_rule};
 use crate::kb::schema::{
     KbDocument, KbRule, Predicate, PredicateAtom, RuleEffect, SUPPORTED_KB_SCHEMA_VERSION,
+    SymptomSpec,
 };
 
 pub const DEFAULT_KB_TOML: &str = include_str!("../../data/default-kb.toml");
@@ -21,6 +22,10 @@ pub enum KbError {
     EmptyEffects { rule_id: String },
     NonPositiveWeight { rule_id: String, value: i16 },
     InvalidSemVer { rule_id: String, raw: String },
+    EmptySymptomSignals { rule_id: String },
+    EmptySymptomPattern { rule_id: String },
+    EmptySymptomSummaryKey { rule_id: String },
+    ZeroBootStallThreshold { rule_id: String },
 }
 
 impl fmt::Display for KbError {
@@ -36,7 +41,10 @@ impl fmt::Display for KbError {
             Self::EmptyRuleId => write!(f, "KB rule id cannot be empty"),
             Self::DuplicateRuleId(id) => write!(f, "duplicate KB rule id: '{id}'"),
             Self::EmptyEffects { rule_id } => {
-                write!(f, "KB rule '{rule_id}' must declare at least one effect")
+                write!(
+                    f,
+                    "KB rule '{rule_id}' must declare at least one effect or symptom"
+                )
             }
             Self::NonPositiveWeight { rule_id, value } => {
                 write!(
@@ -48,6 +56,27 @@ impl fmt::Display for KbError {
                 write!(
                     f,
                     "KB rule '{rule_id}' contains invalid SemVer predicate: '{raw}'"
+                )
+            }
+            Self::EmptySymptomSignals { rule_id } => {
+                write!(
+                    f,
+                    "KB rule '{rule_id}' symptom must declare at least one observable signal"
+                )
+            }
+            Self::EmptySymptomPattern { rule_id } => {
+                write!(
+                    f,
+                    "KB rule '{rule_id}' symptom contains an empty or whitespace-only pattern"
+                )
+            }
+            Self::EmptySymptomSummaryKey { rule_id } => {
+                write!(f, "KB rule '{rule_id}' symptom summary_key cannot be empty")
+            }
+            Self::ZeroBootStallThreshold { rule_id } => {
+                write!(
+                    f,
+                    "KB rule '{rule_id}' symptom boot_stall_after_secs must be greater than 0"
                 )
             }
         }
@@ -125,12 +154,14 @@ fn validate_document(doc: &KbDocument) -> Result<(), KbError> {
         if !seen_ids.insert(id.to_string()) {
             return Err(KbError::DuplicateRuleId(id.to_string()));
         }
-        if rule.effects.is_empty() {
+        if rule.effects.is_empty() && rule.symptom.is_none() {
             return Err(KbError::EmptyEffects {
                 rule_id: id.to_string(),
             });
         }
-        validate_predicate(id, &rule.when)?;
+        if let Some(when) = &rule.when {
+            validate_predicate(id, when)?;
+        }
         for effect in &rule.effects {
             match effect {
                 RuleEffect::PenalizeCpuModels { penalty, .. } if *penalty <= 0 => {
@@ -148,7 +179,50 @@ fn validate_document(doc: &KbDocument) -> Result<(), KbError> {
                 _ => {}
             }
         }
+        if let Some(symptom) = &rule.symptom {
+            validate_symptom(id, symptom)?;
+        }
     }
+    Ok(())
+}
+
+fn validate_symptom(rule_id: &str, symptom: &SymptomSpec) -> Result<(), KbError> {
+    let has_signal = !symptom.fatal_stderr_any.is_empty()
+        || !symptom.stderr_contains_any.is_empty()
+        || !symptom.stdout_contains_any.is_empty()
+        || symptom.boot_stall_after_secs.is_some();
+
+    if !has_signal {
+        return Err(KbError::EmptySymptomSignals {
+            rule_id: rule_id.to_string(),
+        });
+    }
+
+    if symptom.boot_stall_after_secs == Some(0) {
+        return Err(KbError::ZeroBootStallThreshold {
+            rule_id: rule_id.to_string(),
+        });
+    }
+
+    if symptom.summary_key.trim().is_empty() {
+        return Err(KbError::EmptySymptomSummaryKey {
+            rule_id: rule_id.to_string(),
+        });
+    }
+
+    for pattern in symptom
+        .fatal_stderr_any
+        .iter()
+        .chain(symptom.stderr_contains_any.iter())
+        .chain(symptom.stdout_contains_any.iter())
+    {
+        if pattern.trim().is_empty() {
+            return Err(KbError::EmptySymptomPattern {
+                rule_id: rule_id.to_string(),
+            });
+        }
+    }
+
     Ok(())
 }
 

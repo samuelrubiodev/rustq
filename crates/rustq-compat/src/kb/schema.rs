@@ -1,8 +1,11 @@
-use rustq_core::{AcceleratorKind, Architecture, GuestOsProfile};
+use rustq_core::{
+    AcceleratorKind, Architecture, CpuModelPreset, GuestOsProfile, WhpxIrqchipMode,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::facts::CpuVendor;
 use crate::plan::{CompatActionKind, DiagnosticSeverity};
+use crate::recovery::{RecoveryMutation, SafeToggleFlag};
 
 pub const SUPPORTED_KB_SCHEMA_VERSION: u32 = 1;
 
@@ -21,8 +24,12 @@ pub struct KbRule {
     pub confidence: ConfidenceTier,
     #[serde(default)]
     pub description: String,
-    pub when: Predicate,
+    #[serde(default)]
+    pub when: Option<Predicate>,
+    #[serde(default)]
     pub effects: Vec<RuleEffect>,
+    #[serde(default)]
+    pub symptom: Option<SymptomSpec>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -56,6 +63,92 @@ pub enum FirmwareTrait {
     RequiresSmm,
     SecureBoot,
     EnrolledMsKeys,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FirmwareDeliveryMatch {
+    LegacyBios,
+    SplitPflash,
+    CombinedBios,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct PlanSymptomFilter {
+    #[serde(default)]
+    pub accelerator: Option<AcceleratorKind>,
+    #[serde(default)]
+    pub cpu_models_any: Vec<String>,
+    #[serde(default)]
+    pub firmware_delivery: Option<FirmwareDeliveryMatch>,
+    #[serde(default)]
+    pub tpm_enabled: Option<bool>,
+    #[serde(default)]
+    pub hyperv_enabled: Option<bool>,
+    #[serde(default)]
+    pub whpx_irqchip_off: Option<bool>,
+    #[serde(default)]
+    pub guest_arch: Option<Architecture>,
+}
+
+/// Serializable TOML hint for Level 3 recovery mapped 1:1 to [`RecoveryMutation`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum KbRecoveryHint {
+    SetCpuModel {
+        model: CpuModelPreset,
+    },
+    SetWhpxIrqchip {
+        mode: WhpxIrqchipMode,
+    },
+    #[serde(rename = "disable_hyperv_enlightenments")]
+    DisableHyperVEnlightenments,
+    FallbackStandardUefi,
+    SwitchAccelerator {
+        accelerator: AcceleratorKind,
+    },
+    AttachWin11AssistMedia,
+    ToggleSafeFlag {
+        flag: SafeToggleFlag,
+    },
+}
+
+impl KbRecoveryHint {
+    pub fn to_mutation(&self) -> RecoveryMutation {
+        match self {
+            Self::SetCpuModel { model } => RecoveryMutation::SetCpuModel(*model),
+            Self::SetWhpxIrqchip { mode } => RecoveryMutation::SetWhpxIrqchip(*mode),
+            Self::DisableHyperVEnlightenments => RecoveryMutation::DisableHyperVEnlightenments,
+            Self::FallbackStandardUefi => RecoveryMutation::FallbackStandardUefi,
+            Self::SwitchAccelerator { accelerator } => {
+                RecoveryMutation::SwitchAccelerator(*accelerator)
+            }
+            Self::AttachWin11AssistMedia => RecoveryMutation::AttachWin11AssistMedia,
+            Self::ToggleSafeFlag { flag } => RecoveryMutation::ToggleSafeFlag(*flag),
+        }
+    }
+}
+
+/// Declarative runtime symptom signature evaluated by Level 2 diagnostics.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SymptomSpec {
+    #[serde(default)]
+    pub fatal_stderr_any: Vec<String>,
+    #[serde(default)]
+    pub stderr_contains_any: Vec<String>,
+    #[serde(default)]
+    pub stdout_contains_any: Vec<String>,
+    #[serde(default)]
+    pub exit_codes: Vec<i32>,
+    #[serde(default)]
+    pub boot_stall_after_secs: Option<u64>,
+    #[serde(default)]
+    pub plan_requires: Option<PlanSymptomFilter>,
+    pub summary_key: String,
+    #[serde(default)]
+    pub suggested_action: Option<CompatActionKind>,
+    #[serde(default)]
+    pub suggested_mutations: Vec<KbRecoveryHint>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

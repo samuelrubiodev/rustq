@@ -1074,9 +1074,20 @@ pub struct HostCapabilities {
     pub available_accelerators: Vec<AcceleratorKind>,
     pub cpu_model: Option<String>,
     pub cpu_profile: HostCpuProfile,
+    /// Optional actionable diagnostic when a native hypervisor (e.g. `/dev/kvm`, HVF) is unavailable or lacks permissions.
+    pub hypervisor_note: Option<String>,
 }
 
 impl HostCapabilities {
+    /// Returns the native guest architecture matching this host CPU (`aarch64` on ARM64, otherwise `x86_64`).
+    pub fn default_architecture(&self) -> Architecture {
+        if self.arch.eq_ignore_ascii_case("aarch64") || self.arch.eq_ignore_ascii_case("arm64") {
+            Architecture::Aarch64
+        } else {
+            Architecture::X86_64
+        }
+    }
+
     /// Returns detected host RAM rounded to the nearest whole GiB (minimum 1 GiB).
     pub fn total_memory_gib(&self) -> Option<u32> {
         self.total_memory_mib
@@ -1144,6 +1155,8 @@ pub struct RuntimeInstallPlan {
     pub archive_size_bytes: u64,
     pub destination_dir: PathBuf,
     pub expected_binaries: Vec<String>,
+    #[serde(default)]
+    pub published: bool,
 }
 
 /// Progress update emitted during a runtime download/install operation.

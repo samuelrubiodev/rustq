@@ -9,6 +9,7 @@ description = "OS-specific paths, portable mode detection, capability probing, a
 
 [dependencies]
 dirs = { workspace = true }
+rustq-compat = { workspace = true }
 rustq-core = { workspace = true }
 toml = { workspace = true }
 

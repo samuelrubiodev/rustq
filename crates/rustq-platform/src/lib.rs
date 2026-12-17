@@ -1,4 +1,5 @@
 pub mod catalog;
+pub mod facts;
 pub mod os;
 pub mod paths;
 pub mod storage;
@@ -6,6 +7,7 @@ pub mod storage;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
+use rustq_compat::{HostFacts, HostFactsProvider};
 use rustq_core::{
     AppDirectories, CoreError, CoreResult, HostCapabilities, HostCpuProfile, PlatformProvider,
 };
@@ -19,6 +21,7 @@ pub use storage::TomlSettingsRepository;
 pub struct HostPlatform {
     directories: AppDirectories,
     cached_capabilities: OnceLock<HostCapabilities>,
+    cached_host_facts: OnceLock<HostFacts>,
 }
 
 impl HostPlatform {
@@ -38,6 +41,7 @@ impl HostPlatform {
         Ok(Self {
             directories,
             cached_capabilities: OnceLock::new(),
+            cached_host_facts: OnceLock::new(),
         })
     }
 
@@ -46,6 +50,7 @@ impl HostPlatform {
         Self {
             directories,
             cached_capabilities: OnceLock::new(),
+            cached_host_facts: OnceLock::new(),
         }
     }
 }
@@ -91,6 +96,14 @@ impl PlatformProvider for HostPlatform {
         std::env::var_os("PATH")
             .map(|val| std::env::split_paths(&val).collect())
             .unwrap_or_default()
+    }
+}
+
+impl HostFactsProvider for HostPlatform {
+    fn host_facts(&self) -> HostFacts {
+        self.cached_host_facts
+            .get_or_init(facts::probe_host_facts)
+            .clone()
     }
 }
 
@@ -181,6 +194,7 @@ mod tests {
             network: NetworkConfig::default(),
             qemu_tuning: QemuTuningConfig::default(),
             security: SecurityConfig::default(),
+            guest_os: rustq_core::GuestOsProfile::default(),
         };
 
         catalog

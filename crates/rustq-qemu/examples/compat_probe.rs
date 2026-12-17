@@ -2,7 +2,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rustq_compat::{
-    CompatEngine, CompatRequest, DefaultCompatEngine, FirmwarePlan, HostFactsProvider, PolicyMode,
+    CompatEngine, CompatRequest, DefaultCompatEngine, FirmwarePlan, HostFactsProvider,
+    PlannedVmLauncher, PolicyMode,
 };
 use rustq_core::{
     AcceleratorKind, AppSettings, Architecture, BootOrder, DiskFormat, FirmwareMode,
@@ -11,7 +12,7 @@ use rustq_core::{
 };
 use rustq_platform::HostPlatform;
 use rustq_qemu::{
-    DefaultQemuDetector, OvmfLocator, ProcessQemuFactsProber, QemuCommandBuilder, emit_launch_plan,
+    DefaultQemuDetector, LocalVmProcessManager, ProcessQemuFactsProber, emit_launch_plan,
 };
 use serde::Serialize;
 
@@ -35,7 +36,7 @@ struct JsonOutput<'a> {
     cached_hit: bool,
     resolution: &'a rustq_compat::CompatResolution,
     emitted_args: Vec<String>,
-    shadow_legacy_args: Option<Vec<String>>,
+    preview_command: Option<String>,
 }
 
 fn parse_args() -> CliArgs {
@@ -206,25 +207,9 @@ fn main() {
     };
     let emitted_args = emit_launch_plan(&resolution.plan, None, tpm_sock);
 
-    let shadow_legacy_args = if args.shadow_diff {
-        let caps = platform.capabilities();
-        let ovmf = OvmfLocator::locate_for_security(
-            qemu_binary.parent(),
-            spec.architecture,
-            spec.security.secure_boot && resolution.plan.accelerator != AcceleratorKind::Whpx,
-        );
-        let ovmf_ref = ovmf
-            .as_ref()
-            .map(|o| (o.code_path.as_path(), o.vars_template_path.as_deref()));
-        QemuCommandBuilder::build_run_args_with_options(
-            &spec,
-            resolution.plan.accelerator,
-            caps.cpu_profile,
-            None,
-            ovmf_ref,
-            tpm_sock,
-        )
-        .ok()
+    let preview_command = if args.shadow_diff {
+        let launcher = LocalVmProcessManager::new(platform.clone());
+        launcher.preview_plan(None, &resolution.plan).ok()
     } else {
         None
     };
@@ -238,7 +223,7 @@ fn main() {
             cached_hit: second_metrics.cache_hit,
             resolution: &resolution,
             emitted_args,
-            shadow_legacy_args,
+            preview_command,
         };
         println!(
             "{}",
@@ -327,20 +312,8 @@ fn main() {
     }
     println!("Emitted QEMU args:\n  {}", emitted_args.join(" "));
 
-    if let Some(legacy) = shadow_legacy_args {
-        println!("\n=== Section 4: Shadow Diff (compat vs legacy QemuCommandBuilder) ===");
-        if emitted_args == legacy {
-            println!("Exact token-for-token parity (0 differences).");
-        } else {
-            let max_len = emitted_args.len().max(legacy.len());
-            for i in 0..max_len {
-                let a = emitted_args.get(i).map(String::as_str).unwrap_or("<none>");
-                let b = legacy.get(i).map(String::as_str).unwrap_or("<none>");
-                if a != b {
-                    println!("  [{i}] compat: {a}");
-                    println!("  [{i}] legacy: {b}");
-                }
-            }
-        }
+    if let Some(preview) = preview_command {
+        println!("\n=== Section 4: PlannedVmLauncher Preview (Single-IR) ===");
+        println!("  {preview}");
     }
 }

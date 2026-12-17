@@ -12,15 +12,15 @@ use rustq_compat::{
 };
 use rustq_core::{
     AcceleratorKind, Architecture, BootOrder, CpuModelPreset, DiskFormat, FirmwareMode,
-    GuestOsProfile, HostCpuProfile, NetworkConfig, QemuTuningConfig, Resolution, SecurityConfig,
-    VmSpec, WhpxIrqchipMode,
+    GuestOsProfile, NetworkConfig, QemuTuningConfig, Resolution, SecurityConfig, VmSpec,
+    WhpxIrqchipMode,
 };
 use rustq_qemu::firmware_meta::parse_firmware_json;
 use rustq_qemu::probe::{
     CACHE_FILE_NAME, compute_fingerprint, parse_accelerators, parse_cpu_models, parse_devices,
     parse_displays, parse_machines, parse_tpm_backends,
 };
-use rustq_qemu::{ProcessQemuFactsProber, QemuCommandBuilder, emit_launch_plan};
+use rustq_qemu::{ProcessQemuFactsProber, emit_launch_plan};
 use tempfile::tempdir;
 
 #[test]
@@ -216,7 +216,7 @@ fn v6_fingerprint_cache_hit_and_invalidation_on_size_change() {
 }
 
 #[test]
-fn v6_emit_launch_plan_shadow_parity_for_linux_kvm() {
+fn v6_emit_launch_plan_deterministic_linux_kvm() {
     let host = HostFacts {
         os: HostOsInfo::Linux {
             kernel: Some(SemVer::new(6, 12, 0)),
@@ -304,18 +304,47 @@ fn v6_emit_launch_plan_shadow_parity_for_linux_kvm() {
     });
 
     let emitted = emit_launch_plan(&res.plan, Some(4444), None);
-    let legacy = QemuCommandBuilder::build_run_args_with_options(
-        &spec,
-        AcceleratorKind::Kvm,
-        HostCpuProfile::Generic,
-        Some(4444),
-        None,
-        None,
-    )
-    .expect("legacy command build");
+    let expected: Vec<String> = vec![
+        "-name",
+        "Linux Lab",
+        "-machine",
+        "q35",
+        "-accel",
+        "kvm",
+        "-cpu",
+        "host",
+        "-smp",
+        "4",
+        "-m",
+        "4096M",
+        "-drive",
+        "file=disk.qcow2,format=qcow2,if=virtio",
+        "-cdrom",
+        "debian.iso",
+        "-boot",
+        "order=dc",
+        "-vga",
+        "none",
+        "-device",
+        "virtio-vga,edid=on,xres=1920,yres=1080",
+        "-display",
+        "gtk,zoom-to-fit=on",
+        "-device",
+        "qemu-xhci",
+        "-device",
+        "usb-tablet",
+        "-device",
+        "usb-kbd",
+        "-netdev",
+        "user,id=net0",
+        "-device",
+        "e1000,netdev=net0",
+        "-qmp",
+        "tcp:127.0.0.1:4444,server=on,wait=off",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
 
-    #[cfg(not(target_os = "macos"))]
-    assert_eq!(emitted, legacy);
-    #[cfg(target_os = "macos")]
-    assert_eq!(emitted.len(), legacy.len());
+    assert_eq!(emitted, expected);
 }

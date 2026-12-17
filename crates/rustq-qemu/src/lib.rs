@@ -13,7 +13,7 @@ pub mod version;
 pub use command::QemuCommandBuilder;
 pub use detector::{BinaryProber, DefaultQemuDetector, ProcessBinaryProber};
 pub use disk::QemuDiskManager;
-pub use emit::emit_launch_plan;
+pub use emit::{EmittedFirmwarePaths, emit_launch_plan, emit_launch_plan_with_paths};
 pub use firmware::OvmfLocator;
 pub use firmware_meta::{discover_firmwares, parse_firmware_json, relocate_firmware_path};
 pub use probe::{ProbeMetrics, ProcessQemuFactsProber};
@@ -24,13 +24,24 @@ pub use version::parse_qemu_version;
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
 
+    use rustq_compat::facts::{
+        AcceleratorAvailability, AcceleratorProbe, CpuFeatureBits, CpuTopology, CpuVendor,
+    };
+    use rustq_compat::{
+        AccelBits, BinaryFingerprint, CompatEngine, CompatRequest, DefaultCompatEngine, DeviceBits,
+        DisplayBits, FirmwareArtifact, FirmwareDeliveryBits, FirmwareMetaSource, FirmwarePlan,
+        HostCpuFacts, HostFacts, HostMemoryFacts, HostOsInfo, IsaLevel, KvmAccessState,
+        PlannedVmLauncher, PolicyMode, ProbeCompleteness, QemuFacts, SemVer, SwtpmFacts,
+        TpmBackendBits, TriState,
+    };
     use rustq_core::{
         AcceleratorKind, AppDirectories, AppSettings, Architecture, BootOrder, CpuModelPreset,
-        DiskFormat, FirmwareMode, HostCapabilities, HostCpuProfile, NetworkConfig, NetworkMode,
+        DiskFormat, FirmwareMode, GuestOsProfile, HostCapabilities, NetworkConfig, NetworkMode,
         NicModel, PlatformProvider, PortForwardRule, PortProtocol, QemuDetectionReport,
         QemuDetector, QemuSource, QemuTuningConfig, Resolution, SecurityConfig, StorageMode,
         TpmModel, VmProcessManager, VmSpec, WhpxIrqchipMode,
@@ -58,7 +69,6 @@ mod tests {
                 total_memory_mib: Some(16_384),
                 available_accelerators: vec![AcceleratorKind::Auto, AcceleratorKind::Tcg],
                 cpu_model: Some("Test CPU".into()),
-                cpu_profile: HostCpuProfile::Generic,
                 hypervisor_note: None,
             }
         }
@@ -111,7 +121,126 @@ mod tests {
             network: NetworkConfig::default(),
             qemu_tuning: QemuTuningConfig::default(),
             security: SecurityConfig::default(),
-            guest_os: rustq_core::GuestOsProfile::default(),
+            guest_os: GuestOsProfile::default(),
+        }
+    }
+
+    fn sample_linux_host() -> HostFacts {
+        HostFacts {
+            os: HostOsInfo::Linux {
+                kernel: Some(SemVer::new(6, 12, 0)),
+                kvm_access: KvmAccessState::Accessible,
+            },
+            arch: Architecture::X86_64,
+            cpu: HostCpuFacts {
+                vendor: CpuVendor::Intel,
+                topology: CpuTopology::Uniform {
+                    logical_cpus: 8,
+                    physical_cores: Some(4),
+                },
+                isa_level: IsaLevel::X86V3,
+                features: CpuFeatureBits::SSE4_2,
+                logical_cpus: 8,
+                brand_string: Some("Test Intel CPU".into()),
+            },
+            memory: HostMemoryFacts {
+                total_mib: Some(16_384),
+                available_mib: Some(12_000),
+            },
+            accelerators: vec![
+                AcceleratorProbe {
+                    kind: AcceleratorKind::Kvm,
+                    availability: AcceleratorAvailability::Available,
+                },
+                AcceleratorProbe {
+                    kind: AcceleratorKind::Tcg,
+                    availability: AcceleratorAvailability::Available,
+                },
+            ],
+        }
+    }
+
+    fn sample_windows_hybrid_host() -> HostFacts {
+        HostFacts {
+            os: HostOsInfo::Windows {
+                build: Some(26200),
+                whpx_enabled: TriState::Yes,
+            },
+            arch: Architecture::X86_64,
+            cpu: HostCpuFacts {
+                vendor: CpuVendor::Intel,
+                topology: CpuTopology::Hybrid {
+                    logical_cpus: 16,
+                    p_cores: Some(6),
+                    e_cores: Some(4),
+                },
+                isa_level: IsaLevel::X86V3,
+                features: CpuFeatureBits::SSE4_2,
+                logical_cpus: 16,
+                brand_string: Some("13th Gen Intel Core i7-13620H".into()),
+            },
+            memory: HostMemoryFacts {
+                total_mib: Some(16_384),
+                available_mib: Some(10_000),
+            },
+            accelerators: vec![
+                AcceleratorProbe {
+                    kind: AcceleratorKind::Whpx,
+                    availability: AcceleratorAvailability::Available,
+                },
+                AcceleratorProbe {
+                    kind: AcceleratorKind::Tcg,
+                    availability: AcceleratorAvailability::Available,
+                },
+            ],
+        }
+    }
+
+    fn sample_qemu_facts(
+        arch: Architecture,
+        accels: AccelBits,
+        firmwares: Vec<FirmwareArtifact>,
+        with_tpm: bool,
+    ) -> QemuFacts {
+        QemuFacts {
+            fingerprint: BinaryFingerprint {
+                path: PathBuf::from(format!("/usr/bin/{}", arch.qemu_binary_stem())),
+                size_bytes: 10_000_000,
+                mtime_unix_secs: 1_700_000_000,
+            },
+            version: SemVer::new(9, 2, 0),
+            target_arch: arch,
+            completeness: ProbeCompleteness::Complete,
+            accelerators: accels,
+            machines: BTreeSet::from(["q35".to_string(), "pc".to_string(), "virt".to_string()]),
+            cpu_models: BTreeSet::from([
+                "host".to_string(),
+                "max".to_string(),
+                "Westmere".to_string(),
+                "cortex-a72".to_string(),
+            ]),
+            devices: DeviceBits::VIRTIO_VGA
+                .union(DeviceBits::VIRTIO_GPU_PCI)
+                .union(DeviceBits::VIRTIO_NET_PCI)
+                .union(DeviceBits::E1000)
+                .union(DeviceBits::TPM_CRB)
+                .union(DeviceBits::TPM_TIS)
+                .union(DeviceBits::TPM_TIS_DEVICE),
+            tpm_backends: if with_tpm {
+                TpmBackendBits::EMULATOR
+            } else {
+                TpmBackendBits::EMPTY
+            },
+            displays: DisplayBits::GTK.union(DisplayBits::SDL),
+            firmwares,
+            swtpm: if with_tpm {
+                Some(SwtpmFacts {
+                    binary_path: PathBuf::from("/usr/bin/swtpm"),
+                    version: Some(SemVer::new(0, 8, 1)),
+                })
+            } else {
+                None
+            },
         }
     }
 
@@ -202,11 +331,24 @@ mod tests {
     }
 
     #[test]
-    fn builds_valid_qemu_run_and_disk_commands() {
+    fn emits_valid_qemu_run_and_disk_commands() {
         let spec = sample_spec();
+        let host = sample_windows_hybrid_host();
+        let qemu = sample_qemu_facts(
+            Architecture::X86_64,
+            AccelBits::WHPX.union(AccelBits::TCG),
+            Vec::new(),
+            false,
+        );
+        let engine = DefaultCompatEngine::new();
+        let resolution = engine.resolve(&CompatRequest {
+            host: &host,
+            qemu: &qemu,
+            spec: &spec,
+            policy: PolicyMode::Automatic,
+        });
 
-        let args =
-            QemuCommandBuilder::build_run_args(&spec, AcceleratorKind::Whpx).expect("build args");
+        let args = emit_launch_plan(&resolution.plan, None, None);
         assert!(args.contains(&"-machine".to_string()));
         assert!(args.contains(&"q35".to_string()));
         assert!(args.contains(&"-accel".to_string()));
@@ -216,9 +358,6 @@ mod tests {
         assert!(args.contains(&"none".to_string()));
         assert!(args.contains(&"virtio-vga,edid=on,xres=1920,yres=1080".to_string()));
         assert!(args.contains(&"-display".to_string()));
-        #[cfg(target_os = "macos")]
-        assert!(args.contains(&"cocoa".to_string()));
-        #[cfg(not(target_os = "macos"))]
         assert!(args.iter().any(|a| a.contains("zoom-to-fit=on")));
         assert!(args.contains(&"qemu-xhci".to_string()));
         assert!(args.contains(&"usb-tablet".to_string()));
@@ -237,8 +376,9 @@ mod tests {
     }
 
     #[test]
-    fn builds_uefi_pflash_boot_order_and_port_forwarding_args() {
+    fn emits_uefi_pflash_boot_order_and_port_forwarding_args_with_per_vm_nvram() {
         let mut spec = sample_spec();
+        spec.accelerator = AcceleratorKind::Kvm;
         spec.firmware = FirmwareMode::Uefi;
         spec.boot_order = BootOrder::BootMenu;
         spec.network = NetworkConfig {
@@ -260,21 +400,53 @@ mod tests {
             ],
         };
 
-        let code = Path::new("/fw/OVMF_CODE.fd");
-        let vars = Path::new("/vms/debian-lab/ovmf-vars.fd");
-        let args = QemuCommandBuilder::build_run_args_full(
-            &spec,
-            AcceleratorKind::Kvm,
+        let host = sample_linux_host();
+        let qemu = sample_qemu_facts(
+            Architecture::X86_64,
+            AccelBits::KVM.union(AccelBits::TCG),
+            vec![FirmwareArtifact {
+                id: "ovmf-std".into(),
+                arch: Architecture::X86_64,
+                code_path: PathBuf::from("/fw/OVMF_CODE.fd"),
+                vars_template_path: Some(PathBuf::from("/fw/OVMF_VARS_TEMPLATE.fd")),
+                secure_boot: false,
+                requires_smm: false,
+                enrolled_ms_keys: false,
+                delivery_modes: FirmwareDeliveryBits::SPLIT_PFLASH
+                    .union(FirmwareDeliveryBits::COMBINED_BIOS),
+                metadata_source: FirmwareMetaSource::QemuJsonDescriptor,
+            }],
+            false,
+        );
+
+        let engine = DefaultCompatEngine::new();
+        let resolution = engine.resolve(&CompatRequest {
+            host: &host,
+            qemu: &qemu,
+            spec: &spec,
+            policy: PolicyMode::Automatic,
+        });
+
+        let per_vm_nvram = Path::new("/vms/debian-lab/ovmf-vars.fd");
+        let args = emit_launch_plan_with_paths(
+            &resolution.plan,
             None,
-            Some((code, Some(vars))),
-        )
-        .expect("uefi + net args");
+            None,
+            EmittedFirmwarePaths {
+                combined_bios_path: None,
+                nvram_path: Some(per_vm_nvram),
+            },
+        );
 
         assert!(
             args.contains(&"if=pflash,format=raw,readonly=on,file=/fw/OVMF_CODE.fd".to_string())
         );
         assert!(
             args.contains(&"if=pflash,format=raw,file=/vms/debian-lab/ovmf-vars.fd".to_string())
+        );
+        assert!(
+            !args.iter().any(|a| a.contains("/fw/OVMF_VARS_TEMPLATE.fd")),
+            "emitter must use the per-VM writable NVRAM copy rather than the global template"
         );
         assert!(args.contains(&"order=dc,menu=on".to_string()));
         assert!(
@@ -284,12 +456,22 @@ mod tests {
     }
 
     #[test]
-    fn builds_isolated_network_args() {
+    fn emits_isolated_network_args() {
         let mut spec = sample_spec();
+        spec.accelerator = AcceleratorKind::Tcg;
         spec.network.mode = NetworkMode::Isolated;
 
-        let args =
-            QemuCommandBuilder::build_run_args(&spec, AcceleratorKind::Tcg).expect("isolated");
+        let host = sample_linux_host();
+        let qemu = sample_qemu_facts(Architecture::X86_64, AccelBits::TCG, Vec::new(), false);
+        let engine = DefaultCompatEngine::new();
+        let resolution = engine.resolve(&CompatRequest {
+            host: &host,
+            qemu: &qemu,
+            spec: &spec,
+            policy: PolicyMode::Automatic,
+        });
+
+        let args = emit_launch_plan(&resolution.plan, None, None);
         assert!(args.contains(&"-nic".to_string()));
         assert!(args.contains(&"none".to_string()));
         assert!(!args.contains(&"-netdev".to_string()));
@@ -317,16 +499,26 @@ mod tests {
     }
 
     #[test]
-    fn builds_aarch64_gpu_and_usb_input_args() {
+    fn emits_aarch64_gpu_and_usb_input_args() {
         let mut spec = sample_spec();
         spec.id = "arm-lab".into();
         spec.name = "ARM Lab".into();
         spec.architecture = Architecture::Aarch64;
+        spec.accelerator = AcceleratorKind::Tcg;
         spec.iso_path = None;
         spec.guest_resolution = Resolution::new(1280, 720);
 
-        let args =
-            QemuCommandBuilder::build_run_args(&spec, AcceleratorKind::Tcg).expect("arm args");
+        let host = sample_linux_host();
+        let qemu = sample_qemu_facts(Architecture::Aarch64, AccelBits::TCG, Vec::new(), false);
+        let engine = DefaultCompatEngine::new();
+        let resolution = engine.resolve(&CompatRequest {
+            host: &host,
+            qemu: &qemu,
+            spec: &spec,
+            policy: PolicyMode::Automatic,
+        });
+
+        let args = emit_launch_plan(&resolution.plan, None, None);
         assert!(args.contains(&"virt".to_string()));
         assert!(args.contains(&"virtio-gpu-pci,edid=on,xres=1280,yres=720".to_string()));
         assert!(args.contains(&"qemu-xhci".to_string()));
@@ -335,7 +527,7 @@ mod tests {
     }
 
     #[test]
-    fn process_manager_generates_command_preview() {
+    fn process_manager_generates_command_preview_via_planned_launcher() {
         let temp = tempdir().expect("tempdir");
         let platform = Arc::new(FakePlatform {
             dirs: AppDirectories {
@@ -361,10 +553,44 @@ mod tests {
         assert!(preview.starts_with("qemu-system-x86_64.exe "));
         assert!(preview.contains("\"Ubuntu Dev\""));
         assert!(preview.contains("-accel tcg"));
+
+        // PlannedVmLauncher::preview_plan uses per-VM NVRAM path without writing to disk.
+        let host = sample_linux_host();
+        let qemu = sample_qemu_facts(
+            Architecture::X86_64,
+            AccelBits::KVM.union(AccelBits::TCG),
+            vec![FirmwareArtifact {
+                id: "ovmf-std".into(),
+                arch: Architecture::X86_64,
+                code_path: PathBuf::from("/fw/OVMF_CODE.fd"),
+                vars_template_path: Some(PathBuf::from("/fw/OVMF_VARS_TEMPLATE.fd")),
+                secure_boot: false,
+                requires_smm: false,
+                enrolled_ms_keys: false,
+                delivery_modes: FirmwareDeliveryBits::SPLIT_PFLASH
+                    .union(FirmwareDeliveryBits::COMBINED_BIOS),
+                metadata_source: FirmwareMetaSource::QemuJsonDescriptor,
+            }],
+            false,
+        );
+        spec.accelerator = AcceleratorKind::Kvm;
+        spec.firmware = FirmwareMode::Uefi;
+        spec.disk_path = temp.path().join("machines/ubuntu-dev/disk.qcow2");
+        let resolution = DefaultCompatEngine::new().resolve(&CompatRequest {
+            host: &host,
+            qemu: &qemu,
+            spec: &spec,
+            policy: PolicyMode::Automatic,
+        });
+        let planned_preview = manager
+            .preview_plan(None, &resolution.plan)
+            .expect("planned preview");
+        assert!(planned_preview.contains("ovmf-vars.fd"));
+        assert!(!planned_preview.contains("OVMF_VARS_TEMPLATE.fd"));
     }
 
     #[test]
-    fn builds_qmp_and_extra_disk_arguments() {
+    fn emits_qmp_and_extra_disk_arguments() {
         let mut spec = sample_spec();
         spec.id = "lab-qmp".into();
         spec.name = "Lab QMP".into();
@@ -375,9 +601,21 @@ mod tests {
             size_gib: 20,
         }];
 
-        let args =
-            QemuCommandBuilder::build_run_args_with_qmp(&spec, AcceleratorKind::Whpx, Some(4444))
-                .expect("qmp args");
+        let host = sample_windows_hybrid_host();
+        let qemu = sample_qemu_facts(
+            Architecture::X86_64,
+            AccelBits::WHPX.union(AccelBits::TCG),
+            Vec::new(),
+            false,
+        );
+        let resolution = DefaultCompatEngine::new().resolve(&CompatRequest {
+            host: &host,
+            qemu: &qemu,
+            spec: &spec,
+            policy: PolicyMode::Automatic,
+        });
+
+        let args = emit_launch_plan(&resolution.plan, Some(4444), None);
 
         assert!(args.iter().any(|a| a.contains("data-1.qcow2")));
         assert!(args.contains(&"-qmp".to_string()));
@@ -402,40 +640,60 @@ mod tests {
             extra_args: vec!["-rtc".into(), "base=localtime".into(), "-no-reboot".into()],
         };
 
-        let args = QemuCommandBuilder::build_run_args_for_host(
-            &spec,
-            AcceleratorKind::Whpx,
-            HostCpuProfile::IntelHybrid,
-            None,
-            None,
-        )
-        .expect("build hybrid whpx args");
+        let host = sample_windows_hybrid_host();
+        let qemu = sample_qemu_facts(
+            Architecture::X86_64,
+            AccelBits::WHPX.union(AccelBits::TCG),
+            Vec::new(),
+            false,
+        );
+        let engine = DefaultCompatEngine::new();
+
+        let res = engine.resolve(&CompatRequest {
+            host: &host,
+            qemu: &qemu,
+            spec: &spec,
+            policy: PolicyMode::Automatic,
+        });
+        let args = emit_launch_plan(&res.plan, None, None);
 
         assert!(args.contains(&"whpx".to_string()));
         assert!(!args.contains(&"whpx,kernel-irqchip=off".to_string()));
+        let cpu_idx = args
+            .iter()
+            .position(|a| a == "-cpu")
+            .expect("expected -cpu argument");
+        let cpu_val = &args[cpu_idx + 1];
+        assert!(cpu_val.starts_with("Westmere,"));
+        for token in [
+            "-svm",
+            "-vmx",
+            "-tsc-deadline",
+            "-arat",
+            "hv_relaxed",
+            "hv_vapic",
+            "hv_spinlocks=0x1fff",
+        ] {
+            assert!(
+                cpu_val.split(',').any(|part| part == token),
+                "expected CPU token '{token}' in '{cpu_val}'"
+            );
+        }
+        assert!(args.contains(&"-rtc".to_string()));
+        assert!(args.contains(&"base=localtime".to_string()));
+        assert!(args.contains(&"-no-reboot".to_string()));
 
         // Explicit legacy fallback still emits kernel-irqchip=off.
         let mut legacy_spec = spec.clone();
         legacy_spec.qemu_tuning.whpx_irqchip = WhpxIrqchipMode::Off;
-        let legacy_args = QemuCommandBuilder::build_run_args_for_host(
-            &legacy_spec,
-            AcceleratorKind::Whpx,
-            HostCpuProfile::IntelHybrid,
-            None,
-            None,
-        )
-        .expect("build legacy whpx args");
+        let legacy_res = engine.resolve(&CompatRequest {
+            host: &host,
+            qemu: &qemu,
+            spec: &legacy_spec,
+            policy: PolicyMode::Automatic,
+        });
+        let legacy_args = emit_launch_plan(&legacy_res.plan, None, None);
         assert!(legacy_args.contains(&"whpx,kernel-irqchip=off".to_string()));
-        assert!(args.contains(&"-cpu".to_string()));
-        assert!(
-            args.contains(
-                &"Westmere,-svm,-vmx,-tsc-deadline,-arat,hv_relaxed,hv_vapic,hv_spinlocks=0x1fff"
-                    .to_string()
-            )
-        );
-        assert!(args.contains(&"-rtc".to_string()));
-        assert!(args.contains(&"base=localtime".to_string()));
-        assert!(args.contains(&"-no-reboot".to_string()));
     }
 
     #[test]
@@ -457,14 +715,46 @@ mod tests {
 
         let mut spec = sample_spec();
         spec.firmware = FirmwareMode::Uefi;
-        let args = QemuCommandBuilder::build_run_args_for_host(
-            &spec,
-            AcceleratorKind::Whpx,
-            HostCpuProfile::IntelHybrid,
+        spec.disk_path = vm_dir.join("disk.qcow2");
+
+        let host = sample_windows_hybrid_host();
+        let qemu = sample_qemu_facts(
+            Architecture::X86_64,
+            AccelBits::WHPX.union(AccelBits::TCG),
+            vec![FirmwareArtifact {
+                id: "ovmf-std".into(),
+                arch: Architecture::X86_64,
+                code_path: code,
+                vars_template_path: Some(vars),
+                secure_boot: false,
+                requires_smm: false,
+                enrolled_ms_keys: false,
+                delivery_modes: FirmwareDeliveryBits::SPLIT_PFLASH
+                    .union(FirmwareDeliveryBits::COMBINED_BIOS),
+                metadata_source: FirmwareMetaSource::QemuJsonDescriptor,
+            }],
+            false,
+        );
+        let resolution = DefaultCompatEngine::new().resolve(&CompatRequest {
+            host: &host,
+            qemu: &qemu,
+            spec: &spec,
+            policy: PolicyMode::Automatic,
+        });
+        assert!(matches!(
+            resolution.plan.firmware,
+            FirmwarePlan::CombinedBios { .. }
+        ));
+
+        let args = emit_launch_plan_with_paths(
+            &resolution.plan,
             None,
-            Some((combined.as_path(), None)),
-        )
-        .expect("whpx uefi args");
+            None,
+            EmittedFirmwarePaths {
+                combined_bios_path: Some(combined.as_path()),
+                nvram_path: None,
+            },
+        );
 
         assert!(args.contains(&"-bios".to_string()));
         assert!(args.contains(&combined.display().to_string()));
@@ -472,28 +762,53 @@ mod tests {
     }
 
     #[test]
-    fn builds_secure_boot_smm_and_tpm2_arguments_for_kvm_and_whpx() {
+    fn emits_secure_boot_smm_and_tpm2_arguments_for_kvm_whpx_and_aarch64() {
         let mut spec = sample_spec();
         spec.firmware = FirmwareMode::Uefi;
+        spec.accelerator = AcceleratorKind::Kvm;
         spec.security = SecurityConfig {
             secure_boot: true,
             tpm_enabled: true,
             tpm_model: TpmModel::Crb,
         };
 
-        let code = Path::new("/fw/OVMF_CODE_4M.secboot.fd");
-        let vars = Path::new("/vms/win11/ovmf-secboot-vars.fd");
-        let sock = Path::new("/vms/win11/tpm2/swtpm.sock");
+        let sec_fw = FirmwareArtifact {
+            id: "ovmf-secboot".into(),
+            arch: Architecture::X86_64,
+            code_path: PathBuf::from("/fw/OVMF_CODE_4M.secboot.fd"),
+            vars_template_path: Some(PathBuf::from("/fw/OVMF_VARS_4M.ms.fd")),
+            secure_boot: true,
+            requires_smm: true,
+            enrolled_ms_keys: true,
+            delivery_modes: FirmwareDeliveryBits::SPLIT_PFLASH
+                .union(FirmwareDeliveryBits::COMBINED_BIOS),
+            metadata_source: FirmwareMetaSource::QemuJsonDescriptor,
+        };
 
-        let kvm_args = QemuCommandBuilder::build_run_args_with_options(
-            &spec,
-            AcceleratorKind::Kvm,
-            HostCpuProfile::Generic,
+        let engine = DefaultCompatEngine::new();
+        let sock = Path::new("/vms/win11/tpm2/swtpm.sock");
+        let vars = Path::new("/vms/win11/ovmf-secboot-vars.fd");
+
+        let kvm_res = engine.resolve(&CompatRequest {
+            host: &sample_linux_host(),
+            qemu: &sample_qemu_facts(
+                Architecture::X86_64,
+                AccelBits::KVM.union(AccelBits::TCG),
+                vec![sec_fw.clone()],
+                true,
+            ),
+            spec: &spec,
+            policy: PolicyMode::Automatic,
+        });
+        let kvm_args = emit_launch_plan_with_paths(
+            &kvm_res.plan,
             None,
-            Some((code, Some(vars))),
             Some(sock),
-        )
-        .expect("kvm secboot + tpm2");
+            EmittedFirmwarePaths {
+                combined_bios_path: None,
+                nvram_path: Some(vars),
+            },
+        );
 
         assert!(kvm_args.contains(&"q35,smm=on".to_string()));
         assert!(kvm_args.contains(&"driver=cfi.pflash01,property=secure,value=on".to_string()));
@@ -502,16 +817,41 @@ mod tests {
         assert!(kvm_args.contains(&"emulator,id=tpm0,chardev=chrtpm".to_string()));
         assert!(kvm_args.contains(&"tpm-crb,tpmdev=tpm0".to_string()));
 
-        // Under WHPX, Secure Boot avoids smm=on and split pflash while still attaching TPM 2.0.
-        let whpx_args = QemuCommandBuilder::build_run_args_with_options(
-            &spec,
-            AcceleratorKind::Whpx,
-            HostCpuProfile::IntelHybrid,
+        // Under WHPX, Secure Boot avoids smm=on and split pflash while still attaching TPM 2.0 when available.
+        let mut whpx_spec = spec.clone();
+        whpx_spec.accelerator = AcceleratorKind::Whpx;
+        let std_fw = FirmwareArtifact {
+            id: "ovmf-std".into(),
+            arch: Architecture::X86_64,
+            code_path: PathBuf::from("/fw/OVMF_CODE_4M.fd"),
+            vars_template_path: Some(PathBuf::from("/fw/OVMF_VARS_4M.fd")),
+            secure_boot: false,
+            requires_smm: false,
+            enrolled_ms_keys: false,
+            delivery_modes: FirmwareDeliveryBits::SPLIT_PFLASH
+                .union(FirmwareDeliveryBits::COMBINED_BIOS),
+            metadata_source: FirmwareMetaSource::QemuJsonDescriptor,
+        };
+        let whpx_res = engine.resolve(&CompatRequest {
+            host: &sample_windows_hybrid_host(),
+            qemu: &sample_qemu_facts(
+                Architecture::X86_64,
+                AccelBits::WHPX.union(AccelBits::TCG),
+                vec![sec_fw, std_fw],
+                true,
+            ),
+            spec: &whpx_spec,
+            policy: PolicyMode::Automatic,
+        });
+        let whpx_args = emit_launch_plan_with_paths(
+            &whpx_res.plan,
             None,
-            Some((Path::new("/vms/win11/ovmf-whpx-secboot.fd"), None)),
             Some(sock),
-        )
-        .expect("whpx secboot + tpm2");
+            EmittedFirmwarePaths {
+                combined_bios_path: Some(Path::new("/vms/win11/ovmf-whpx-secboot.fd")),
+                nvram_path: None,
+            },
+        );
 
         assert!(whpx_args.contains(&"q35".to_string()));
         assert!(!whpx_args.contains(&"q35,smm=on".to_string()));
@@ -521,15 +861,34 @@ mod tests {
         // AArch64 maps TPM 2.0 to tpm-tis-device.
         let mut arm_spec = spec;
         arm_spec.architecture = Architecture::Aarch64;
-        let arm_args = QemuCommandBuilder::build_run_args_with_options(
-            &arm_spec,
-            AcceleratorKind::Tcg,
-            HostCpuProfile::Arm64,
+        arm_spec.accelerator = AcceleratorKind::Tcg;
+        let arm_fw = FirmwareArtifact {
+            id: "edk2-aarch64".into(),
+            arch: Architecture::Aarch64,
+            code_path: PathBuf::from("/fw/edk2-aarch64-code.fd"),
+            vars_template_path: Some(PathBuf::from("/fw/edk2-arm-vars.fd")),
+            secure_boot: false,
+            requires_smm: false,
+            enrolled_ms_keys: false,
+            delivery_modes: FirmwareDeliveryBits::SPLIT_PFLASH
+                .union(FirmwareDeliveryBits::COMBINED_BIOS),
+            metadata_source: FirmwareMetaSource::QemuJsonDescriptor,
+        };
+        let arm_res = engine.resolve(&CompatRequest {
+            host: &sample_linux_host(),
+            qemu: &sample_qemu_facts(Architecture::Aarch64, AccelBits::TCG, vec![arm_fw], true),
+            spec: &arm_spec,
+            policy: PolicyMode::Automatic,
+        });
+        let arm_args = emit_launch_plan_with_paths(
+            &arm_res.plan,
             None,
-            Some((code, Some(vars))),
             Some(sock),
-        )
-        .expect("arm tpm2");
+            EmittedFirmwarePaths {
+                combined_bios_path: None,
+                nvram_path: Some(vars),
+            },
+        );
         assert!(arm_args.contains(&"tpm-tis-device,tpmdev=tpm0".to_string()));
     }
 

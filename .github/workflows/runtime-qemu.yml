@@ -127,6 +127,7 @@ jobs:
       - name: Merge unified runtime-manifest.toml and publish release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           {

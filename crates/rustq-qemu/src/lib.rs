@@ -209,6 +209,9 @@ mod tests {
         assert!(args.contains(&"none".to_string()));
         assert!(args.contains(&"virtio-vga,edid=on,xres=1920,yres=1080".to_string()));
         assert!(args.contains(&"-display".to_string()));
+        #[cfg(target_os = "macos")]
+        assert!(args.contains(&"cocoa".to_string()));
+        #[cfg(not(target_os = "macos"))]
         assert!(args.iter().any(|a| a.contains("zoom-to-fit=on")));
         assert!(args.contains(&"qemu-xhci".to_string()));
         assert!(args.contains(&"usb-tablet".to_string()));

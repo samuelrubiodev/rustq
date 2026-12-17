@@ -1,5 +1,6 @@
 use rustq_core::{Architecture, CpuModelPreset};
 
+use crate::contract::AcceleratorContract;
 use crate::facts::{HostFacts, IsaLevel};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,10 +24,20 @@ pub struct CpuCatalogEntry {
 }
 
 impl CpuCatalogEntry {
-    pub fn effective_isa(&self, host: &HostFacts) -> IsaLevel {
+    pub fn effective_isa(&self, host: &HostFacts, contract: &AcceleratorContract) -> IsaLevel {
         match self.isa {
             CatalogIsa::Fixed(level) => level,
-            CatalogIsa::HostInherited | CatalogIsa::HostOrMax => host.cpu.isa_level,
+            CatalogIsa::HostInherited => host.cpu.isa_level,
+            CatalogIsa::HostOrMax => {
+                if contract.enforces_host_isa_ceiling {
+                    host.cpu.isa_level
+                } else {
+                    match self.arch {
+                        Architecture::X86_64 => IsaLevel::X86V4,
+                        Architecture::Aarch64 => IsaLevel::Arm64V9,
+                    }
+                }
+            }
         }
     }
 }

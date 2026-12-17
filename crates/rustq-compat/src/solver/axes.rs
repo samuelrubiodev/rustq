@@ -1,14 +1,19 @@
-use rustq_core::{AcceleratorKind, Architecture, CpuModelPreset, FirmwareMode, WhpxIrqchipMode};
+use rustq_core::{
+    AcceleratorKind, Architecture, CpuModelPreset, FirmwareMode, NetworkMode, NicModel, TpmModel,
+    WhpxIrqchipMode,
+};
 
 use crate::contract::AcceleratorContract;
 use crate::facts::{
     AcceleratorAvailability, DeviceBits, DisplayBits, FirmwareArtifact, FirmwareDeliveryBits,
-    ProbeCompleteness, TpmBackendBits,
+    HostOsInfo, ProbeCompleteness, TpmBackendBits,
 };
 use crate::guest::{FirmwarePolicy, GuestRequirements, SecurityRequirement};
 use crate::kb::KbRegistry;
 use crate::kb::eval::KbEvalContext;
-use crate::kb::schema::{ConfidenceTier, FirmwareTrait, KbRule, RuleEffect};
+use crate::kb::schema::{
+    ConfidenceTier, FirmwareTrait, KbRule, Predicate, PredicateAtom, RuleEffect,
+};
 use crate::plan::{
     AuxMediaPlan, AxisDecision, CompatActionKind, CompatDiagnostic, CompatRequest, CpuPlan,
     DecisionTrace, DevicePlan, DiagnosticSeverity, DisplayBackend, FirmwarePlan, MachinePlan,
@@ -33,6 +38,8 @@ pub struct ActiveKbEffects {
     pub cpu_bonuses: Vec<(String, i16, String, String)>,
     pub stripped_cpu_flags: Vec<String>,
     pub diagnostics: Vec<CompatDiagnostic>,
+    pub firmware_degradation_diagnostics: Vec<CompatDiagnostic>,
+    pub tpm_emulator_missing_rule: Option<String>,
 }
 
 pub fn resolve_accelerator(
@@ -219,6 +226,8 @@ pub fn evaluate_kb(
         cpu_bonuses: Vec::new(),
         stripped_cpu_flags: Vec::new(),
         diagnostics: Vec::new(),
+        firmware_degradation_diagnostics: Vec::new(),
+        tpm_emulator_missing_rule: None,
     };
 
     for rule in matched {
@@ -229,7 +238,22 @@ pub fn evaluate_kb(
     effects
 }
 
+fn predicate_mentions_tpm_emulator_missing(p: &Predicate) -> bool {
+    match p {
+        Predicate::All { all } => all.iter().any(predicate_mentions_tpm_emulator_missing),
+        Predicate::Any { any } => any.iter().any(predicate_mentions_tpm_emulator_missing),
+        Predicate::Not { not } => predicate_mentions_tpm_emulator_missing(not),
+        Predicate::Atom(PredicateAtom::QemuSupportsTpmEmulator(false)) => true,
+        Predicate::Atom(_) => false,
+    }
+}
+
 fn apply_rule_effects(rule: &KbRule, out: &mut ActiveKbEffects, trace: &mut DecisionTrace) {
+    let defers_to_firmware_degradation = rule
+        .effects
+        .iter()
+        .any(|e| matches!(e, RuleEffect::ForbidFirmwareTrait { .. }));
+
     match rule.confidence {
         ConfidenceTier::Hypothesis => {
             trace.notes.push(format!(
@@ -289,6 +313,11 @@ fn apply_rule_effects(rule: &KbRule, out: &mut ActiveKbEffects, trace: &mut Deci
             }
         }
         ConfidenceTier::Confirmed => {
+            if predicate_mentions_tpm_emulator_missing(&rule.when)
+                && out.tpm_emulator_missing_rule.is_none()
+            {
+                out.tpm_emulator_missing_rule = Some(rule.id.clone());
+            }
             for effect in &rule.effects {
                 match effect {
                     RuleEffect::ForbidFirmwareTrait {
@@ -335,14 +364,19 @@ fn apply_rule_effects(rule: &KbRule, out: &mut ActiveKbEffects, trace: &mut Deci
                         summary_key,
                         action,
                     } => {
-                        out.diagnostics.push(CompatDiagnostic {
+                        let diag = CompatDiagnostic {
                             code: rule.id.clone(),
                             severity: *severity,
                             confidence: ConfidenceTier::Confirmed,
                             summary_key: summary_key.clone(),
                             detail: rule.description.clone(),
                             action: *action,
-                        });
+                        };
+                        if defers_to_firmware_degradation {
+                            out.firmware_degradation_diagnostics.push(diag);
+                        } else {
+                            out.diagnostics.push(diag);
+                        }
                     }
                 }
             }
@@ -593,6 +627,9 @@ pub fn resolve_firmware(
     survivors.sort_by_key(|a| std::cmp::Reverse(a.2.rank));
 
     if survivors.is_empty() {
+        if secure_boot_wanted {
+            diagnostics.extend(kb_effects.firmware_degradation_diagnostics.iter().cloned());
+        }
         diagnostics.push(CompatDiagnostic {
             code: "COMPAT-FW-NONE".to_string(),
             severity: match req.policy {
@@ -628,6 +665,7 @@ pub fn resolve_firmware(
     let secure_boot_degraded = secure_boot_wanted && !chosen_fw.secure_boot;
 
     if secure_boot_degraded {
+        diagnostics.extend(kb_effects.firmware_degradation_diagnostics.iter().cloned());
         let unsat_summary = rejected
             .iter()
             .map(|r| format!("{}: {:?}", r.id, r.reasons))
@@ -686,6 +724,7 @@ pub fn resolve_firmware(
 pub fn resolve_security_and_assist(
     req: &CompatRequest<'_>,
     guest: &GuestRequirements,
+    kb_effects: &ActiveKbEffects,
     secure_boot_degraded: bool,
     diagnostics: &mut Vec<CompatDiagnostic>,
     trace: &mut DecisionTrace,
@@ -695,12 +734,22 @@ pub fn resolve_security_and_assist(
 
     let (preferred_tpm_device, preferred_tpm_bit) = match req.spec.architecture {
         Architecture::X86_64 => {
-            if req.qemu.devices.contains(DeviceBits::TPM_CRB) {
-                ("tpm-crb", DeviceBits::TPM_CRB)
-            } else if req.qemu.devices.contains(DeviceBits::TPM_TIS) {
-                ("tpm-tis", DeviceBits::TPM_TIS)
+            let (primary, fallback) = match req.spec.security.tpm_model {
+                TpmModel::Crb => (
+                    ("tpm-crb", DeviceBits::TPM_CRB),
+                    ("tpm-tis", DeviceBits::TPM_TIS),
+                ),
+                TpmModel::Tis => (
+                    ("tpm-tis", DeviceBits::TPM_TIS),
+                    ("tpm-crb", DeviceBits::TPM_CRB),
+                ),
+            };
+            if req.qemu.devices.contains(primary.1) {
+                primary
+            } else if req.qemu.devices.contains(fallback.1) {
+                fallback
             } else {
-                ("tpm-crb", DeviceBits::TPM_CRB)
+                primary
             }
         }
         Architecture::Aarch64 => ("tpm-tis-device", DeviceBits::TPM_TIS_DEVICE),
@@ -712,12 +761,9 @@ pub fn resolve_security_and_assist(
     if tpm_wanted {
         let mut native_reasons = Vec::new();
         if !req.qemu.tpm_backends.contains(TpmBackendBits::EMULATOR) {
-            let kb002 = trace
-                .matched_rules
-                .iter()
-                .find(|id| id.as_str() == "KB-002")
-                .cloned();
-            native_reasons.push(RejectionReason::QemuMissingTpmEmulator { rule_id: kb002 });
+            native_reasons.push(RejectionReason::QemuMissingTpmEmulator {
+                rule_id: kb_effects.tpm_emulator_missing_rule.clone(),
+            });
         }
         if !req.qemu.devices.contains(preferred_tpm_bit) {
             native_reasons.push(RejectionReason::QemuMissingTpmDevice {
@@ -813,7 +859,13 @@ pub fn resolve_security_and_assist(
             },
             confidence: ConfidenceTier::Confirmed,
             summary_key: "compat.tpm.degraded".to_string(),
-            detail: format!("Native TPM 2.0 unavailable ({unsat}); TPM disabled."),
+            detail: if chosen_id == "assisted_bypass" {
+                format!(
+                    "Native TPM 2.0 unavailable ({unsat}); planning assisted unattended bypass media instead."
+                )
+            } else {
+                format!("Native TPM 2.0 unavailable ({unsat}); TPM disabled.")
+            },
             action: if guest.tpm2 == SecurityRequirement::RequiredOrAssistedBypass {
                 Some(CompatActionKind::AttachWin11Assist)
             } else {
@@ -870,7 +922,7 @@ pub fn resolve_cpu(
         }
 
         if req.spec.architecture == Architecture::X86_64 {
-            let model_isa = entry.effective_isa(req.host);
+            let model_isa = entry.effective_isa(req.host, contract);
             if contract.enforces_host_isa_ceiling
                 && !entry.is_passthrough
                 && model_isa > req.host.cpu.isa_level
@@ -1030,12 +1082,49 @@ pub fn resolve_cpu(
 pub fn resolve_devices(
     req: &CompatRequest<'_>,
     guest: &GuestRequirements,
+    diagnostics: &mut Vec<CompatDiagnostic>,
     trace: &mut DecisionTrace,
 ) -> DevicePlan {
-    let gpu_device = match req.spec.architecture {
-        Architecture::X86_64 => "virtio-vga".to_string(),
-        Architecture::Aarch64 => "virtio-gpu-pci".to_string(),
+    let (gpu_device, gpu_bit) = match req.spec.architecture {
+        Architecture::X86_64 => ("virtio-vga".to_string(), DeviceBits::VIRTIO_VGA),
+        Architecture::Aarch64 => ("virtio-gpu-pci".to_string(), DeviceBits::VIRTIO_GPU_PCI),
     };
+
+    if req.qemu.completeness == ProbeCompleteness::Complete && req.qemu.devices != DeviceBits::EMPTY
+    {
+        if !req.qemu.devices.contains(gpu_bit) {
+            diagnostics.push(CompatDiagnostic {
+                code: "COMPAT-DEV-GPU-MISSING".to_string(),
+                severity: DiagnosticSeverity::Warning,
+                confidence: ConfidenceTier::Confirmed,
+                summary_key: "compat.devices.gpu_missing".to_string(),
+                detail: format!(
+                    "Expected GPU device '{gpu_device}' was not reported by QEMU -device help."
+                ),
+                action: None,
+            });
+        }
+        if req.spec.network.mode == NetworkMode::UserNat {
+            let nic_bit = match req.spec.network.model {
+                NicModel::VirtioNet => DeviceBits::VIRTIO_NET_PCI,
+                NicModel::E1000 => DeviceBits::E1000,
+                NicModel::Rtl8139 => DeviceBits::RTL8139,
+            };
+            if !req.qemu.devices.contains(nic_bit) {
+                diagnostics.push(CompatDiagnostic {
+                    code: "COMPAT-DEV-NIC-MISSING".to_string(),
+                    severity: DiagnosticSeverity::Warning,
+                    confidence: ConfidenceTier::Confirmed,
+                    summary_key: "compat.devices.nic_missing".to_string(),
+                    detail: format!(
+                        "Requested NIC device '{}' was not reported by QEMU -device help.",
+                        req.spec.network.model.qemu_device()
+                    ),
+                    action: None,
+                });
+            }
+        }
+    }
 
     let display_candidates = [
         (DisplayBackend::Cocoa, DisplayBits::COCOA),
@@ -1044,11 +1133,17 @@ pub fn resolve_devices(
         (DisplayBackend::None, DisplayBits::NONE),
     ];
 
+    let fallback_display = if matches!(req.host.os, HostOsInfo::MacOs { .. }) {
+        DisplayBackend::Cocoa
+    } else {
+        DisplayBackend::Gtk
+    };
+
     let display_backend = display_candidates
         .iter()
         .find(|(_, bit)| req.qemu.displays.contains(*bit))
         .map(|(backend, _)| *backend)
-        .unwrap_or(DisplayBackend::Gtk);
+        .unwrap_or(fallback_display);
 
     let zoom_to_fit = display_backend == DisplayBackend::Gtk;
 

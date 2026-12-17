@@ -46,6 +46,7 @@ pub fn solve(kb: &KbRegistry, req: &CompatRequest<'_>) -> CompatResolution {
     let (tpm, auxiliary_media) = axes::resolve_security_and_assist(
         req,
         &guest,
+        &kb_effects,
         fw_res.secure_boot_degraded,
         &mut diagnostics,
         &mut trace,
@@ -62,7 +63,7 @@ pub fn solve(kb: &KbRegistry, req: &CompatRequest<'_>) -> CompatResolution {
     );
 
     // Axis 6: Devices
-    let devices = axes::resolve_devices(req, &guest, &mut trace);
+    let devices = axes::resolve_devices(req, &guest, &mut diagnostics, &mut trace);
 
     // Axis 7: Structural Preflight Checks
     run_preflight_checks(req, &guest, &mut diagnostics);

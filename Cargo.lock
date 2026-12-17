@@ -4266,6 +4266,7 @@ name = "rustq-desktop"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "rustq-compat",
  "rustq-core",
  "rustq-platform",
  "rustq-qemu",
@@ -4322,6 +4323,7 @@ dependencies = [
  "anyhow",
  "gpui",
  "gpui_platform",
+ "rustq-compat",
  "rustq-core",
  "toml 0.8.23",
  "tracing",

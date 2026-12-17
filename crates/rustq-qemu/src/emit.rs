@@ -3,11 +3,33 @@ use std::path::Path;
 use rustq_compat::{FirmwarePlan, LaunchPlan, RtcBase, TpmPlan};
 use rustq_core::{BootOrder, NetworkMode};
 
+/// Resolved per-VM firmware artifact paths supplied by the runtime launcher or previewer.
+///
+/// Keeping path resolution outside the emitter preserves 100% purity (zero filesystem I/O)
+/// while guaranteeing `SplitPflash` never writes directly to global QEMU NVRAM templates and
+/// `CombinedBios` points to the per-VM combined firmware image.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EmittedFirmwarePaths<'a> {
+    pub combined_bios_path: Option<&'a Path>,
+    pub nvram_path: Option<&'a Path>,
+}
+
 /// Pure emitter that translates a resolved [`LaunchPlan`] into deterministic `qemu-system-*` CLI args.
 pub fn emit_launch_plan(
     plan: &LaunchPlan,
     qmp_port: Option<u16>,
     tpm_socket: Option<&Path>,
+) -> Vec<String> {
+    emit_launch_plan_with_paths(plan, qmp_port, tpm_socket, EmittedFirmwarePaths::default())
+}
+
+/// Pure emitter that translates a resolved [`LaunchPlan`] into deterministic `qemu-system-*` CLI args
+/// using caller-resolved per-VM firmware paths.
+pub fn emit_launch_plan_with_paths(
+    plan: &LaunchPlan,
+    qmp_port: Option<u16>,
+    tpm_socket: Option<&Path>,
+    firmware_paths: EmittedFirmwarePaths<'_>,
 ) -> Vec<String> {
     let mut args = vec!["-name".to_string(), plan.vm_name.clone()];
 
@@ -43,8 +65,11 @@ pub fn emit_launch_plan(
     match &plan.firmware {
         FirmwarePlan::LegacyBios => {}
         FirmwarePlan::CombinedBios { code_path, .. } => {
+            let bios_path = firmware_paths
+                .combined_bios_path
+                .unwrap_or(code_path.as_path());
             args.push("-bios".to_string());
-            args.push(code_path.display().to_string());
+            args.push(bios_path.display().to_string());
         }
         FirmwarePlan::SplitPflash {
             code_path,
@@ -56,7 +81,7 @@ pub fn emit_launch_plan(
                 "if=pflash,format=raw,readonly=on,file={}",
                 code_path.display()
             ));
-            if let Some(vars) = vars_template_path {
+            if let Some(vars) = firmware_paths.nvram_path.or(vars_template_path.as_deref()) {
                 args.push("-drive".to_string());
                 args.push(format!("if=pflash,format=raw,file={}", vars.display()));
             }
@@ -163,8 +188,9 @@ pub fn emit_launch_plan(
     }
 
     for extra in &plan.extra_args {
-        if !extra.trim().is_empty() {
-            args.push(extra.clone());
+        let trimmed = extra.trim();
+        if !trimmed.is_empty() {
+            args.push(trimmed.to_string());
         }
     }
 

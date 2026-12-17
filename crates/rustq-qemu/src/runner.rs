@@ -1,15 +1,22 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Read};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 
+use rustq_compat::facts::{AcceleratorAvailability, AcceleratorProbe};
+use rustq_compat::{
+    AccelBits, BinaryFingerprint, CompatEngine, CompatRequest, CpuFeatureBits, CpuTopology,
+    CpuVendor, DefaultCompatEngine, DeviceBits, DisplayBits, FirmwarePlan, HostCpuFacts, HostFacts,
+    HostMemoryFacts, HostOsInfo, IsaLevel, LaunchPlan, PlannedVmLauncher, PolicyMode,
+    ProbeCompleteness, QemuFacts, SemVer, TpmBackendBits, TpmPlan,
+};
 use rustq_core::{
-    AcceleratorKind, Architecture, CoreError, CoreResult, FirmwareMode, PlatformProvider,
-    QemuInstallation, VmProcessInfo, VmProcessManager, VmRunState, VmSpec,
+    AcceleratorKind, Architecture, CoreError, CoreResult, PlatformProvider, QemuInstallation,
+    VmProcessInfo, VmProcessManager, VmRunState, VmSpec,
 };
 
-use crate::command::QemuCommandBuilder;
+use crate::emit::{EmittedFirmwarePaths, emit_launch_plan_with_paths};
 use crate::firmware::OvmfLocator;
 use crate::qmp::QmpClient;
 use crate::tpm::{SwtpmLocator, SwtpmProcess};
@@ -93,6 +100,18 @@ impl LocalVmProcessManager {
         }
     }
 
+    fn binary_label(&self, installation: Option<&QemuInstallation>, arch: Architecture) -> String {
+        match installation {
+            Some(inst) if arch == Architecture::X86_64 => inst.system_x86_64.display().to_string(),
+            Some(inst) => inst
+                .root_dir
+                .join(self.platform.executable_name(arch.qemu_binary_stem()))
+                .display()
+                .to_string(),
+            None => self.platform.executable_name(arch.qemu_binary_stem()),
+        }
+    }
+
     fn prune_exited(map: &mut HashMap<String, ManagedVmProcess>, logs: &LogStore) {
         map.retain(|vm_id, proc| match proc.child.try_wait() {
             Ok(None) => true,
@@ -132,38 +151,128 @@ impl LocalVmProcessManager {
             ))
         })
     }
-}
 
-impl VmProcessManager for LocalVmProcessManager {
-    fn start_vm(
+    /// Builds a minimal fallback [`LaunchPlan`] for legacy [`VmProcessManager::start_vm`] and
+    /// [`VmProcessManager::command_preview`] callers by delegating directly to `DefaultCompatEngine`.
+    fn resolve_fallback_plan(
         &self,
-        installation: &QemuInstallation,
         spec: &VmSpec,
         resolved_accelerator: AcceleratorKind,
-    ) -> CoreResult<VmProcessInfo> {
-        spec.validate()?;
+    ) -> LaunchPlan {
+        let caps = self.platform.capabilities();
+        let host_arch = caps.default_architecture();
+        let host_os = if caps.os_name.eq_ignore_ascii_case("macos") {
+            HostOsInfo::MacOs {
+                version: None,
+                hvf_supported: rustq_compat::TriState::Unknown,
+            }
+        } else if caps.os_name.eq_ignore_ascii_case("windows") {
+            HostOsInfo::Windows {
+                build: None,
+                whpx_enabled: rustq_compat::TriState::Unknown,
+            }
+        } else {
+            HostOsInfo::Other {
+                name: caps.os_name.clone(),
+            }
+        };
+        let host = HostFacts {
+            os: host_os,
+            arch: host_arch,
+            cpu: HostCpuFacts {
+                vendor: CpuVendor::Unknown,
+                topology: CpuTopology::Uniform {
+                    logical_cpus: caps.logical_cpus,
+                    physical_cores: None,
+                },
+                isa_level: match host_arch {
+                    Architecture::X86_64 => IsaLevel::X86V2,
+                    Architecture::Aarch64 => IsaLevel::Arm64V8,
+                },
+                features: CpuFeatureBits::EMPTY,
+                logical_cpus: caps.logical_cpus,
+                brand_string: caps.cpu_model.clone(),
+            },
+            memory: HostMemoryFacts {
+                total_mib: caps.total_memory_mib,
+                available_mib: None,
+            },
+            accelerators: vec![
+                AcceleratorProbe {
+                    kind: resolved_accelerator,
+                    availability: AcceleratorAvailability::Available,
+                },
+                AcceleratorProbe {
+                    kind: AcceleratorKind::Tcg,
+                    availability: AcceleratorAvailability::Available,
+                },
+            ],
+        };
 
+        let qemu = QemuFacts {
+            fingerprint: BinaryFingerprint {
+                path: PathBuf::from(
+                    self.platform
+                        .executable_name(spec.architecture.qemu_binary_stem()),
+                ),
+                size_bytes: 0,
+                mtime_unix_secs: 0,
+            },
+            version: SemVer::new(0, 0, 0),
+            target_arch: spec.architecture,
+            completeness: ProbeCompleteness::FallbackOnly,
+            accelerators: AccelBits::EMPTY,
+            machines: BTreeSet::new(),
+            cpu_models: BTreeSet::new(),
+            devices: DeviceBits::EMPTY,
+            tpm_backends: TpmBackendBits::EMPTY,
+            displays: DisplayBits::EMPTY,
+            firmwares: Vec::new(),
+            swtpm: None,
+        };
+
+        let mut pinned_spec = spec.clone();
+        pinned_spec.accelerator = resolved_accelerator;
+
+        let engine = DefaultCompatEngine::new();
+        engine
+            .resolve(&CompatRequest {
+                host: &host,
+                qemu: &qemu,
+                spec: &pinned_spec,
+                policy: PolicyMode::Automatic,
+            })
+            .plan
+    }
+}
+
+impl PlannedVmLauncher for LocalVmProcessManager {
+    fn start_with_plan(
+        &self,
+        installation: &QemuInstallation,
+        plan: &LaunchPlan,
+    ) -> CoreResult<VmProcessInfo> {
         let mut guard = self
             .children
             .lock()
             .map_err(|_| CoreError::Qemu("VM process table lock poisoned".into()))?;
         Self::prune_exited(&mut guard, &self.logs);
 
-        if guard.contains_key(&spec.id) {
+        if guard.contains_key(&plan.vm_id) {
             return Err(CoreError::Qemu(format!(
                 "virtual machine '{}' is already running",
-                spec.name
+                plan.vm_name
             )));
         }
 
-        if !spec.disk_path.is_file() {
+        if !plan.disk_path.is_file() {
             return Err(CoreError::Qemu(format!(
                 "virtual disk '{}' was not found",
-                spec.disk_path.display()
+                plan.disk_path.display()
             )));
         }
 
-        for extra in &spec.extra_disks {
+        for extra in &plan.extra_disks {
             if !extra.path.is_file() {
                 return Err(CoreError::Qemu(format!(
                     "secondary virtual disk '{}' was not found",
@@ -172,129 +281,72 @@ impl VmProcessManager for LocalVmProcessManager {
             }
         }
 
-        let vm_dir = spec
+        let vm_dir = plan
             .disk_path
             .parent()
             .unwrap_or_else(|| self.platform.directories().machines_dir.as_path());
 
-        let ovmf_resolved: Option<(PathBuf, Option<PathBuf>)> = if spec.firmware
-            == FirmwareMode::Uefi
-        {
-            // edk2-x86_64-secure-code.fd is compiled with SMM_REQUIRE=TRUE and halts
-            // before display initialization if launched without `-machine q35,smm=on` + pflash.
-            // Because WHPX does not support SMM + split pflash, fall back to standard UEFI
-            // firmware under WHPX so the guest actually boots.
-            let effective_secure_boot =
-                spec.security.secure_boot && resolved_accelerator != AcceleratorKind::Whpx;
-            if spec.security.secure_boot && resolved_accelerator == AcceleratorKind::Whpx {
+        let (combined_bios_path, nvram_path): (Option<PathBuf>, Option<PathBuf>) =
+            match &plan.firmware {
+                FirmwarePlan::LegacyBios => (None, None),
+                FirmwarePlan::CombinedBios {
+                    code_path,
+                    vars_template_path,
+                    secure,
+                    ..
+                } => {
+                    let combined = OvmfLocator::prepare_whpx_combined_bios_for_security(
+                        vm_dir,
+                        code_path,
+                        vars_template_path.as_deref(),
+                        *secure,
+                    )?;
+                    (Some(combined), None)
+                }
+                FirmwarePlan::SplitPflash {
+                    vars_template_path,
+                    secure,
+                    ..
+                } => {
+                    let nvram = match vars_template_path {
+                        Some(template) => Some(OvmfLocator::prepare_vm_nvram_for_security(
+                            vm_dir, template, *secure,
+                        )?),
+                        None => None,
+                    };
+                    (None, nvram)
+                }
+            };
+
+        let swtpm_process = match &plan.tpm {
+            TpmPlan::Disabled => None,
+            TpmPlan::SwtpmEmulator { swtpm_binary, .. } => {
+                let proc = SwtpmProcess::spawn(swtpm_binary, vm_dir)?;
                 Self::append_log(
                     &self.logs,
-                    &spec.id,
-                    "[rustq] warning: Secure Boot (edk2-x86_64-secure-code.fd) requires SMM + pflash, which WHPX does not support; falling back to standard UEFI firmware so the VM can boot. Use KVM or TCG for strict Secure Boot.".to_string(),
+                    &plan.vm_id,
+                    format!(
+                        "[rustq] started TPM 2.0 emulator '{}' (socket: {})",
+                        swtpm_binary.display(),
+                        proc.socket_path().display()
+                    ),
                 );
+                Some(proc)
             }
-            let found = OvmfLocator::locate_for_security(
-                Some(&installation.root_dir),
-                spec.architecture,
-                effective_secure_boot,
-            )
-            .ok_or_else(|| {
-                if effective_secure_boot {
-                    CoreError::Qemu(format!(
-                        "UEFI Secure Boot firmware (edk2-x86_64-secure-code.fd / OVMF_CODE.secboot.fd) not found for {} in '{}' or system firmware directories",
-                        spec.architecture.label(),
-                        installation.root_dir.display()
-                    ))
-                } else {
-                    CoreError::Qemu(format!(
-                        "UEFI (OVMF) firmware image not found for {} in '{}' or system firmware directories",
-                        spec.architecture.label(),
-                        installation.root_dir.display()
-                    ))
-                }
-            })?;
-            if resolved_accelerator == AcceleratorKind::Whpx {
-                let combined = OvmfLocator::prepare_whpx_combined_bios_for_security(
-                    vm_dir,
-                    &found.code_path,
-                    found.vars_template_path.as_deref(),
-                    false,
-                )?;
-                Some((combined, None))
-            } else {
-                let vars_path = match found.vars_template_path {
-                    Some(template) => Some(OvmfLocator::prepare_vm_nvram_for_security(
-                        vm_dir,
-                        &template,
-                        effective_secure_boot,
-                    )?),
-                    None => None,
-                };
-                Some((found.code_path, vars_path))
-            }
-        } else {
-            None
         };
 
-        let swtpm_process = if spec.security.tpm_enabled {
-            let swtpm_exe = self.platform.executable_name("swtpm");
-            let swtpm_bin = SwtpmLocator::locate(
-                Some(&installation.root_dir),
-                &self.platform.well_known_qemu_dirs(),
-                &self.platform.system_path_dirs(),
-                &swtpm_exe,
-            )
-            .ok_or_else(|| {
-                CoreError::Qemu(format!(
-                    "TPM 2.0 emulator '{swtpm_exe}' was not found in '{}', well-known directories, or PATH. Install swtpm (or disable TPM 2.0 in Hardware settings) to start this VM.",
-                    installation.root_dir.display()
-                ))
-            })?;
-            let proc = SwtpmProcess::spawn(&swtpm_bin, vm_dir)?;
-            Self::append_log(
-                &self.logs,
-                &spec.id,
-                format!(
-                    "[rustq] started TPM 2.0 emulator '{}' (socket: {})",
-                    swtpm_bin.display(),
-                    proc.socket_path().display()
-                ),
-            );
-            Some(proc)
-        } else {
-            None
-        };
-
-        let binary = self.resolve_system_binary(installation, spec.architecture)?;
+        let binary = self.resolve_system_binary(installation, plan.architecture)?;
         let qmp_port = QmpClient::allocate_ephemeral_port();
-        let ovmf_ref = ovmf_resolved
-            .as_ref()
-            .map(|(code, vars)| (code.as_path(), vars.as_deref()));
         let tpm_sock_ref = swtpm_process.as_ref().map(SwtpmProcess::socket_path);
-        let caps = self.platform.capabilities();
-        let args = QemuCommandBuilder::build_run_args_with_options(
-            spec,
-            resolved_accelerator,
-            caps.cpu_profile,
-            qmp_port,
-            ovmf_ref,
-            tpm_sock_ref,
-        )?;
-
-        if let Some(cpu_name) = &caps.cpu_model {
-            Self::append_log(
-                &self.logs,
-                &spec.id,
-                format!(
-                    "[rustq] host CPU: {cpu_name} (profile: {})",
-                    caps.cpu_profile.label()
-                ),
-            );
-        }
+        let firmware_paths = EmittedFirmwarePaths {
+            combined_bios_path: combined_bios_path.as_deref(),
+            nvram_path: nvram_path.as_deref(),
+        };
+        let args = emit_launch_plan_with_paths(plan, qmp_port, tpm_sock_ref, firmware_paths);
 
         Self::append_log(
             &self.logs,
-            &spec.id,
+            &plan.vm_id,
             format!("[rustq] launching: {} {}", binary.display(), args.join(" ")),
         );
 
@@ -306,20 +358,20 @@ impl VmProcessManager for LocalVmProcessManager {
             .spawn()
             .map_err(|err| {
                 let msg = format!("failed to launch '{}': {err}", binary.display());
-                Self::append_log(&self.logs, &spec.id, format!("[rustq] error: {msg}"));
+                Self::append_log(&self.logs, &plan.vm_id, format!("[rustq] error: {msg}"));
                 CoreError::Qemu(msg)
             })?;
 
         if let Some(stdout) = child.stdout.take() {
-            Self::spawn_stream_reader(Arc::clone(&self.logs), spec.id.clone(), "stdout", stdout);
+            Self::spawn_stream_reader(Arc::clone(&self.logs), plan.vm_id.clone(), "stdout", stdout);
         }
         if let Some(stderr) = child.stderr.take() {
-            Self::spawn_stream_reader(Arc::clone(&self.logs), spec.id.clone(), "stderr", stderr);
+            Self::spawn_stream_reader(Arc::clone(&self.logs), plan.vm_id.clone(), "stderr", stderr);
         }
 
         let pid = child.id();
         guard.insert(
-            spec.id.clone(),
+            plan.vm_id.clone(),
             ManagedVmProcess {
                 child,
                 qmp_port,
@@ -329,10 +381,86 @@ impl VmProcessManager for LocalVmProcessManager {
         );
 
         Ok(VmProcessInfo {
-            vm_id: spec.id.clone(),
+            vm_id: plan.vm_id.clone(),
             pid,
             qmp_port,
         })
+    }
+
+    fn preview_plan(
+        &self,
+        installation: Option<&QemuInstallation>,
+        plan: &LaunchPlan,
+    ) -> CoreResult<String> {
+        let binary_label = self.binary_label(installation, plan.architecture);
+        let vm_dir = plan
+            .disk_path
+            .parent()
+            .unwrap_or_else(|| self.platform.directories().machines_dir.as_path());
+
+        let (combined_bios_path, nvram_path): (Option<PathBuf>, Option<PathBuf>) =
+            match &plan.firmware {
+                FirmwarePlan::LegacyBios => (None, None),
+                FirmwarePlan::CombinedBios {
+                    code_path,
+                    vars_template_path,
+                    secure,
+                    ..
+                } => {
+                    let bios = if vars_template_path.is_some() {
+                        OvmfLocator::whpx_combined_bios_path_for_security(vm_dir, *secure)
+                    } else {
+                        code_path.clone()
+                    };
+                    (Some(bios), None)
+                }
+                FirmwarePlan::SplitPflash {
+                    vars_template_path,
+                    secure,
+                    ..
+                } => {
+                    let nvram = vars_template_path
+                        .as_ref()
+                        .map(|_| OvmfLocator::vm_nvram_path(vm_dir, *secure));
+                    (None, nvram)
+                }
+            };
+
+        let tpm_preview_socket = matches!(plan.tpm, TpmPlan::SwtpmEmulator { .. })
+            .then(|| SwtpmLocator::vm_socket_path(vm_dir));
+
+        let firmware_paths = EmittedFirmwarePaths {
+            combined_bios_path: combined_bios_path.as_deref(),
+            nvram_path: nvram_path.as_deref(),
+        };
+        let args =
+            emit_launch_plan_with_paths(plan, None, tpm_preview_socket.as_deref(), firmware_paths);
+
+        let formatted_args: Vec<String> = args
+            .into_iter()
+            .map(|arg| {
+                if arg.contains(' ') {
+                    format!("\"{arg}\"")
+                } else {
+                    arg
+                }
+            })
+            .collect();
+
+        Ok(format!("{binary_label} {}", formatted_args.join(" ")))
+    }
+}
+
+impl VmProcessManager for LocalVmProcessManager {
+    fn start_vm(
+        &self,
+        installation: &QemuInstallation,
+        spec: &VmSpec,
+        resolved_accelerator: AcceleratorKind,
+    ) -> CoreResult<VmProcessInfo> {
+        spec.validate()?;
+        let plan = self.resolve_fallback_plan(spec, resolved_accelerator);
+        self.start_with_plan(installation, &plan)
     }
 
     fn stop_vm(&self, vm_id: &str) -> CoreResult<()> {
@@ -459,81 +587,8 @@ impl VmProcessManager for LocalVmProcessManager {
         spec: &VmSpec,
         resolved_accelerator: AcceleratorKind,
     ) -> CoreResult<String> {
-        let binary_label = match installation {
-            Some(inst) if spec.architecture == Architecture::X86_64 => {
-                inst.system_x86_64.display().to_string()
-            }
-            Some(inst) => inst
-                .root_dir
-                .join(
-                    self.platform
-                        .executable_name(spec.architecture.qemu_binary_stem()),
-                )
-                .display()
-                .to_string(),
-            None => self
-                .platform
-                .executable_name(spec.architecture.qemu_binary_stem()),
-        };
-
-        let vm_dir = spec
-            .disk_path
-            .parent()
-            .unwrap_or_else(|| self.platform.directories().machines_dir.as_path());
-        let effective_secure_boot =
-            spec.security.secure_boot && resolved_accelerator != AcceleratorKind::Whpx;
-        let ovmf_preview = if spec.firmware == FirmwareMode::Uefi {
-            OvmfLocator::locate_for_security(
-                installation.map(|i| i.root_dir.as_path()),
-                spec.architecture,
-                effective_secure_boot,
-            )
-            .map(|found| {
-                if resolved_accelerator == AcceleratorKind::Whpx {
-                    let bios = if found.vars_template_path.is_some() {
-                        OvmfLocator::whpx_combined_bios_path_for_security(vm_dir, false)
-                    } else {
-                        found.code_path
-                    };
-                    (bios, None)
-                } else {
-                    let vars = found
-                        .vars_template_path
-                        .map(|_| OvmfLocator::vm_nvram_path(vm_dir, effective_secure_boot));
-                    (found.code_path, vars)
-                }
-            })
-        } else {
-            None
-        };
-        let ovmf_ref = ovmf_preview
-            .as_ref()
-            .map(|(code, vars)| (code.as_path(), vars.as_deref()));
-        let tpm_preview_socket = spec
-            .security
-            .tpm_enabled
-            .then(|| SwtpmLocator::vm_socket_path(vm_dir));
-
-        let host_profile = self.platform.capabilities().cpu_profile;
-        let args = QemuCommandBuilder::build_run_args_with_options(
-            spec,
-            resolved_accelerator,
-            host_profile,
-            None,
-            ovmf_ref,
-            tpm_preview_socket.as_deref(),
-        )?;
-        let formatted_args: Vec<String> = args
-            .into_iter()
-            .map(|arg| {
-                if arg.contains(' ') {
-                    format!("\"{arg}\"")
-                } else {
-                    arg
-                }
-            })
-            .collect();
-
-        Ok(format!("{binary_label} {}", formatted_args.join(" ")))
+        spec.validate()?;
+        let plan = self.resolve_fallback_plan(spec, resolved_accelerator);
+        self.preview_plan(installation, &plan)
     }
 }

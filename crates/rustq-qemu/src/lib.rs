@@ -1,7 +1,10 @@
 pub mod command;
 pub mod detector;
 pub mod disk;
+pub mod emit;
 pub mod firmware;
+pub mod firmware_meta;
+pub mod probe;
 pub mod qmp;
 pub mod runner;
 pub mod tpm;
@@ -10,7 +13,10 @@ pub mod version;
 pub use command::QemuCommandBuilder;
 pub use detector::{BinaryProber, DefaultQemuDetector, ProcessBinaryProber};
 pub use disk::QemuDiskManager;
+pub use emit::emit_launch_plan;
 pub use firmware::OvmfLocator;
+pub use firmware_meta::{discover_firmwares, parse_firmware_json, relocate_firmware_path};
+pub use probe::{ProbeMetrics, ProcessQemuFactsProber};
 pub use qmp::QmpClient;
 pub use runner::LocalVmProcessManager;
 pub use tpm::{SwtpmLocator, SwtpmProcess};
@@ -105,6 +111,7 @@ mod tests {
             network: NetworkConfig::default(),
             qemu_tuning: QemuTuningConfig::default(),
             security: SecurityConfig::default(),
+            guest_os: rustq_core::GuestOsProfile::default(),
         }
     }
 

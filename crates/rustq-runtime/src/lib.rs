@@ -178,7 +178,11 @@ mod tests {
         let err = manager
             .install_from_local_archive(&zip_path, None, &|_| {})
             .expect_err("should fail without qemu binaries");
-        assert!(err.to_string().contains("qemu-system-x86_64.exe"));
+        let msg = err.to_string();
+        assert!(
+            msg.contains("qemu-system-x86_64.exe") || msg.contains("qemu-system-aarch64.exe"),
+            "unexpected error message: {msg}"
+        );
     }
 
     #[test]

@@ -1,11 +1,16 @@
-use std::collections::HashSet;
-use std::path::PathBuf;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gpui::{
     ClipboardItem, Context, Entity, KeyDownEvent, PathPromptOptions, Render, Window, div,
     prelude::*,
+};
+use rustq_compat::{
+    AccelBits, BinaryFingerprint, CompatRequest, CompatResolution, CompatServices, DeviceBits,
+    DiagnosticSeverity, DisplayBits, HostFacts, LaunchReadiness, PolicyMode, ProbeCompleteness,
+    QemuFacts, SemVer, TpmBackendBits,
 };
 use rustq_core::{
     AcceleratorKind, AppServices, AppSettings, Architecture, BootOrder, CreateVmRequest,
@@ -121,6 +126,9 @@ pub fn slugify_preview(name: &str) -> String {
 /// Root GPUI entity managing navigation, settings, VM catalog, and async QEMU/runtime tasks.
 pub struct RustQApp {
     pub services: AppServices,
+    pub compat: CompatServices,
+    pub host_facts: HostFacts,
+    pub qemu_facts: HashMap<(PathBuf, Architecture), QemuFacts>,
     pub capabilities: HostCapabilities,
     pub route: NavRoute,
     pub saved_settings: AppSettings,
@@ -174,7 +182,8 @@ pub struct RustQApp {
 }
 
 impl RustQApp {
-    pub fn new(services: AppServices, cx: &mut Context<Self>) -> Self {
+    pub fn new(services: AppServices, compat: CompatServices, cx: &mut Context<Self>) -> Self {
+        let host_facts = compat.host_facts.host_facts();
         let capabilities = services.platform.capabilities();
         let saved_settings = services.settings_repo.load().unwrap_or_else(|err| {
             error!("failed to load settings.toml, falling back to defaults: {err}");
@@ -420,6 +429,9 @@ impl RustQApp {
 
         let mut app = Self {
             services,
+            compat,
+            host_facts,
+            qemu_facts: HashMap::new(),
             capabilities,
             route: NavRoute::Dashboard,
             draft_settings: saved_settings.clone(),
@@ -822,7 +834,92 @@ impl RustQApp {
             boot_order: self.vm_draft.boot_order,
             network: self.vm_draft.network.clone(),
             security: self.vm_draft.security,
+            guest_os: self
+                .vm_draft
+                .active_preset
+                .map(VmPreset::guest_os_profile)
+                .unwrap_or_default(),
         }
+    }
+
+    fn fallback_qemu_facts_for_path(binary_path: &Path, arch: Architecture) -> QemuFacts {
+        QemuFacts {
+            fingerprint: BinaryFingerprint {
+                path: binary_path.to_path_buf(),
+                size_bytes: 0,
+                mtime_unix_secs: 0,
+            },
+            version: SemVer::new(0, 0, 0),
+            target_arch: arch,
+            completeness: ProbeCompleteness::FallbackOnly,
+            accelerators: AccelBits::EMPTY,
+            machines: BTreeSet::new(),
+            cpu_models: BTreeSet::new(),
+            devices: DeviceBits::EMPTY,
+            tpm_backends: TpmBackendBits::EMPTY,
+            displays: DisplayBits::EMPTY,
+            firmwares: Vec::new(),
+            swtpm: None,
+        }
+    }
+
+    pub fn qemu_binary_for_arch(
+        &self,
+        installation: &QemuInstallation,
+        arch: Architecture,
+    ) -> PathBuf {
+        match arch {
+            Architecture::X86_64 => installation.system_x86_64.clone(),
+            Architecture::Aarch64 => {
+                let bin = self
+                    .services
+                    .platform
+                    .executable_name("qemu-system-aarch64");
+                installation
+                    .system_x86_64
+                    .parent()
+                    .map(|p| p.join(&bin))
+                    .unwrap_or_else(|| installation.root_dir.join(&bin))
+            }
+        }
+    }
+
+    pub fn qemu_facts_for(&self, arch: Architecture) -> QemuFacts {
+        if let Some(inst) = self.detected_qemu() {
+            let bin = self.qemu_binary_for_arch(inst, arch);
+            if let Some(cached) = self.qemu_facts.get(&(bin.clone(), arch)) {
+                return cached.clone();
+            }
+            return Self::fallback_qemu_facts_for_path(&bin, arch);
+        }
+        let fallback_bin = PathBuf::from(
+            self.services
+                .platform
+                .executable_name(arch.qemu_binary_stem()),
+        );
+        Self::fallback_qemu_facts_for_path(&fallback_bin, arch)
+    }
+
+    pub fn resolve_compat(&self, spec: &VmSpec) -> CompatResolution {
+        let qemu = self.qemu_facts_for(spec.architecture);
+        self.compat.engine.resolve(&CompatRequest {
+            host: &self.host_facts,
+            qemu: &qemu,
+            spec,
+            policy: PolicyMode::Automatic,
+        })
+    }
+
+    pub fn preview_command(&self, spec: &VmSpec) -> String {
+        let resolution = self.resolve_compat(spec);
+        self.compat
+            .planned_launcher
+            .preview_plan(self.detected_qemu(), &resolution.plan)
+            .unwrap_or_else(|_| {
+                self.services
+                    .platform
+                    .executable_name(spec.architecture.qemu_binary_stem())
+            })
     }
 
     pub fn save_settings(&mut self, cx: &mut Context<Self>) {
@@ -1178,18 +1275,52 @@ impl RustQApp {
             return;
         };
 
-        let resolved_accel = spec
-            .accelerator
-            .resolve(&self.capabilities.available_accelerators);
-        let runner = self.services.vm_runner.clone();
+        let qemu_bin = self.qemu_binary_for_arch(&installation, spec.architecture);
+        let cached_qemu = self
+            .qemu_facts
+            .get(&(qemu_bin.clone(), spec.architecture))
+            .cloned();
+        let host_facts = self.host_facts.clone();
+        let prober = self.compat.qemu_prober.clone();
+        let engine = self.compat.engine.clone();
+        let launcher = self.compat.planned_launcher.clone();
 
         cx.spawn(async move |this, cx| {
-            let result = cx
+            let (result, probed_entry) = cx
                 .background_executor()
-                .spawn(async move { runner.start_vm(&installation, &spec, resolved_accel) })
+                .spawn(async move {
+                    let (qemu_facts, freshly_probed) = match cached_qemu {
+                        Some(facts) => (facts, false),
+                        None => (prober.probe(&installation, spec.architecture), true),
+                    };
+                    let probed =
+                        freshly_probed.then(|| (qemu_bin, spec.architecture, qemu_facts.clone()));
+                    let resolution = engine.resolve(&CompatRequest {
+                        host: &host_facts,
+                        qemu: &qemu_facts,
+                        spec: &spec,
+                        policy: PolicyMode::Automatic,
+                    });
+                    if resolution.readiness == LaunchReadiness::Blocked {
+                        let reason = resolution
+                            .diagnostics
+                            .iter()
+                            .find(|d| d.severity == DiagnosticSeverity::Blocker)
+                            .map(|d| d.detail.clone())
+                            .unwrap_or_else(|| {
+                                "VM launch blocked by compatibility check".to_string()
+                            });
+                        return (Err(rustq_core::CoreError::Qemu(reason)), probed);
+                    }
+                    let res = launcher.start_with_plan(&installation, &resolution.plan);
+                    (res, probed)
+                })
                 .await;
 
             let _ = this.update(cx, |app, cx| {
+                if let Some((bin, arch, facts)) = probed_entry {
+                    app.qemu_facts.insert((bin, arch), facts);
+                }
                 app.sync_running_vms();
                 match result {
                     Ok(info_proc) => {
@@ -1249,21 +1380,54 @@ impl RustQApp {
         let Some(spec) = self.machines.iter().find(|m| m.id == vm_id).cloned() else {
             return;
         };
-        let resolved_accel = spec
-            .accelerator
-            .resolve(&self.capabilities.available_accelerators);
+        let qemu_bin = self.qemu_binary_for_arch(&installation, spec.architecture);
+        let cached_qemu = self
+            .qemu_facts
+            .get(&(qemu_bin.clone(), spec.architecture))
+            .cloned();
+        let host_facts = self.host_facts.clone();
+        let prober = self.compat.qemu_prober.clone();
+        let engine = self.compat.engine.clone();
+        let launcher = self.compat.planned_launcher.clone();
         let runner = self.services.vm_runner.clone();
 
         cx.spawn(async move |this, cx| {
-            let result = cx
+            let (result, probed_entry) = cx
                 .background_executor()
                 .spawn(async move {
                     let _ = runner.stop_vm(&vm_id);
-                    runner.start_vm(&installation, &spec, resolved_accel)
+                    let (qemu_facts, freshly_probed) = match cached_qemu {
+                        Some(facts) => (facts, false),
+                        None => (prober.probe(&installation, spec.architecture), true),
+                    };
+                    let probed =
+                        freshly_probed.then(|| (qemu_bin, spec.architecture, qemu_facts.clone()));
+                    let resolution = engine.resolve(&CompatRequest {
+                        host: &host_facts,
+                        qemu: &qemu_facts,
+                        spec: &spec,
+                        policy: PolicyMode::Automatic,
+                    });
+                    if resolution.readiness == LaunchReadiness::Blocked {
+                        let reason = resolution
+                            .diagnostics
+                            .iter()
+                            .find(|d| d.severity == DiagnosticSeverity::Blocker)
+                            .map(|d| d.detail.clone())
+                            .unwrap_or_else(|| {
+                                "VM launch blocked by compatibility check".to_string()
+                            });
+                        return (Err(rustq_core::CoreError::Qemu(reason)), probed);
+                    }
+                    let res = launcher.start_with_plan(&installation, &resolution.plan);
+                    (res, probed)
                 })
                 .await;
 
             let _ = this.update(cx, |app, cx| {
+                if let Some((bin, arch, facts)) = probed_entry {
+                    app.qemu_facts.insert((bin, arch), facts);
+                }
                 app.sync_running_vms();
                 match result {
                     Ok(_) => {
@@ -1349,14 +1513,53 @@ impl RustQApp {
                 .await;
 
             let _ = this.update(cx, |app, cx| {
+                let detected_inst = match &report {
+                    QemuDetectionReport::Found(inst) => Some(inst.clone()),
+                    QemuDetectionReport::Missing { .. } => None,
+                };
                 app.engine_state = EngineScanState::Completed(report);
                 app.refresh_selected_storage_metadata(cx);
+                if let Some(inst) = detected_inst {
+                    app.trigger_qemu_facts_probe(inst, cx);
+                }
                 cx.notify();
             });
         })
         .detach();
 
         cx.notify();
+    }
+
+    fn trigger_qemu_facts_probe(&mut self, installation: QemuInstallation, cx: &mut Context<Self>) {
+        let prober = self.compat.qemu_prober.clone();
+        let x86_bin = self.qemu_binary_for_arch(&installation, Architecture::X86_64);
+        let arm_bin = self.qemu_binary_for_arch(&installation, Architecture::Aarch64);
+
+        cx.spawn(async move |this, cx| {
+            let probed = cx
+                .background_executor()
+                .spawn(async move {
+                    let mut entries = Vec::new();
+                    let x86_facts = prober.probe(&installation, Architecture::X86_64);
+                    entries.push((x86_bin, Architecture::X86_64, x86_facts));
+                    if arm_bin.is_file() {
+                        let arm_facts = prober.probe(&installation, Architecture::Aarch64);
+                        entries.push((arm_bin, Architecture::Aarch64, arm_facts));
+                    }
+                    entries
+                })
+                .await;
+
+            let _ = this.update(cx, |app, cx| {
+                if !probed.is_empty() {
+                    for (bin, arch, facts) in probed {
+                        app.qemu_facts.insert((bin, arch), facts);
+                    }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     pub fn trigger_runtime_install(&mut self, cx: &mut Context<Self>) {

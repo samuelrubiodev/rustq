@@ -4,11 +4,13 @@ pub mod disk;
 pub mod emit;
 pub mod firmware;
 pub mod firmware_meta;
+pub mod iso_inspect;
 pub mod probe;
 pub mod qmp;
 pub mod runner;
 pub mod tpm;
 pub mod version;
+pub mod win11_assist;
 
 pub use command::QemuCommandBuilder;
 pub use detector::{BinaryProber, DefaultQemuDetector, ProcessBinaryProber};
@@ -16,11 +18,16 @@ pub use disk::QemuDiskManager;
 pub use emit::{EmittedFirmwarePaths, emit_launch_plan, emit_launch_plan_with_paths};
 pub use firmware::OvmfLocator;
 pub use firmware_meta::{discover_firmwares, parse_firmware_json, relocate_firmware_path};
+pub use iso_inspect::DefaultIsoInspector;
 pub use probe::{ProbeMetrics, ProcessQemuFactsProber};
 pub use qmp::QmpClient;
 pub use runner::LocalVmProcessManager;
 pub use tpm::{SwtpmLocator, SwtpmProcess};
 pub use version::parse_qemu_version;
+pub use win11_assist::{
+    WIN11_ASSIST_ISO_FILENAME, WIN11_ASSIST_VOLUME_ID, build_single_file_iso9660,
+    build_win11_autounattend_xml, ensure_win11_assist_iso, vm_win11_assist_iso_path,
+};
 
 #[cfg(test)]
 mod tests {
@@ -345,6 +352,7 @@ mod tests {
             host: &host,
             qemu: &qemu,
             spec: &spec,
+            iso_facts: None,
             policy: PolicyMode::Automatic,
         });
 
@@ -424,6 +432,7 @@ mod tests {
             host: &host,
             qemu: &qemu,
             spec: &spec,
+            iso_facts: None,
             policy: PolicyMode::Automatic,
         });
 
@@ -435,6 +444,7 @@ mod tests {
             EmittedFirmwarePaths {
                 combined_bios_path: None,
                 nvram_path: Some(per_vm_nvram),
+                ..Default::default()
             },
         );
 
@@ -468,6 +478,7 @@ mod tests {
             host: &host,
             qemu: &qemu,
             spec: &spec,
+            iso_facts: None,
             policy: PolicyMode::Automatic,
         });
 
@@ -515,6 +526,7 @@ mod tests {
             host: &host,
             qemu: &qemu,
             spec: &spec,
+            iso_facts: None,
             policy: PolicyMode::Automatic,
         });
 
@@ -580,6 +592,7 @@ mod tests {
             host: &host,
             qemu: &qemu,
             spec: &spec,
+            iso_facts: None,
             policy: PolicyMode::Automatic,
         });
         let planned_preview = manager
@@ -612,6 +625,7 @@ mod tests {
             host: &host,
             qemu: &qemu,
             spec: &spec,
+            iso_facts: None,
             policy: PolicyMode::Automatic,
         });
 
@@ -653,6 +667,7 @@ mod tests {
             host: &host,
             qemu: &qemu,
             spec: &spec,
+            iso_facts: None,
             policy: PolicyMode::Automatic,
         });
         let args = emit_launch_plan(&res.plan, None, None);
@@ -690,6 +705,7 @@ mod tests {
             host: &host,
             qemu: &qemu,
             spec: &legacy_spec,
+            iso_facts: None,
             policy: PolicyMode::Automatic,
         });
         let legacy_args = emit_launch_plan(&legacy_res.plan, None, None);
@@ -739,6 +755,7 @@ mod tests {
             host: &host,
             qemu: &qemu,
             spec: &spec,
+            iso_facts: None,
             policy: PolicyMode::Automatic,
         });
         assert!(matches!(
@@ -753,6 +770,7 @@ mod tests {
             EmittedFirmwarePaths {
                 combined_bios_path: Some(combined.as_path()),
                 nvram_path: None,
+                ..Default::default()
             },
         );
 
@@ -770,6 +788,7 @@ mod tests {
             secure_boot: true,
             tpm_enabled: true,
             tpm_model: TpmModel::Crb,
+            ..Default::default()
         };
 
         let sec_fw = FirmwareArtifact {
@@ -798,6 +817,7 @@ mod tests {
                 true,
             ),
             spec: &spec,
+            iso_facts: None,
             policy: PolicyMode::Automatic,
         });
         let kvm_args = emit_launch_plan_with_paths(
@@ -807,6 +827,7 @@ mod tests {
             EmittedFirmwarePaths {
                 combined_bios_path: None,
                 nvram_path: Some(vars),
+                ..Default::default()
             },
         );
 
@@ -841,6 +862,7 @@ mod tests {
                 true,
             ),
             spec: &whpx_spec,
+            iso_facts: None,
             policy: PolicyMode::Automatic,
         });
         let whpx_args = emit_launch_plan_with_paths(
@@ -850,6 +872,7 @@ mod tests {
             EmittedFirmwarePaths {
                 combined_bios_path: Some(Path::new("/vms/win11/ovmf-whpx-secboot.fd")),
                 nvram_path: None,
+                ..Default::default()
             },
         );
 
@@ -878,6 +901,7 @@ mod tests {
             host: &sample_linux_host(),
             qemu: &sample_qemu_facts(Architecture::Aarch64, AccelBits::TCG, vec![arm_fw], true),
             spec: &arm_spec,
+            iso_facts: None,
             policy: PolicyMode::Automatic,
         });
         let arm_args = emit_launch_plan_with_paths(
@@ -887,6 +911,7 @@ mod tests {
             EmittedFirmwarePaths {
                 combined_bios_path: None,
                 nvram_path: Some(vars),
+                ..Default::default()
             },
         );
         assert!(arm_args.contains(&"tpm-tis-device,tpmdev=tpm0".to_string()));

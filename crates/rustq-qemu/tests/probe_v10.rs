@@ -300,6 +300,7 @@ fn v6_emit_launch_plan_deterministic_linux_kvm() {
         host: &host,
         qemu: &qemu,
         spec: &spec,
+        iso_facts: None,
         policy: PolicyMode::Automatic,
     });
 

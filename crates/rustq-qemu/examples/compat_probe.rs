@@ -185,6 +185,7 @@ fn main() {
             secure_boot: args.secure_boot,
             tpm_enabled: args.tpm,
             tpm_model: TpmModel::Crb,
+            ..Default::default()
         },
         guest_os: args.guest,
     };
@@ -194,6 +195,7 @@ fn main() {
         host: &host_facts,
         qemu: &qemu_facts,
         spec: &spec,
+        iso_facts: None,
         policy: PolicyMode::Automatic,
     });
 

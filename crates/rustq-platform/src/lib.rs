@@ -73,6 +73,7 @@ impl PlatformProvider for HostPlatform {
                     available_accelerators: os::available_accelerators(),
                     cpu_model,
                     cpu_profile,
+                    hypervisor_note: os::hypervisor_note(),
                 }
             })
             .clone()

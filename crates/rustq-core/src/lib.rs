@@ -241,6 +241,7 @@ mod tests {
             available_accelerators: vec![AcceleratorKind::Whpx],
             cpu_model: None,
             cpu_profile: HostCpuProfile::Generic,
+            hypervisor_note: None,
         };
         assert_eq!(caps_16.total_memory_gib(), Some(16));
         assert_eq!(caps_16.cpu_presets(), vec![1, 2, 4, 6, 8, 12, 16]);
@@ -254,9 +255,23 @@ mod tests {
             available_accelerators: vec![AcceleratorKind::Kvm],
             cpu_model: None,
             cpu_profile: HostCpuProfile::Generic,
+            hypervisor_note: None,
         };
         assert_eq!(caps_4.cpu_presets(), vec![1, 2, 3, 4]);
         assert_eq!(caps_4.ram_presets_gib(), vec![1, 2, 4, 8, 16, 24, 32]);
+        assert_eq!(caps_4.default_architecture(), Architecture::X86_64);
+
+        let caps_arm = HostCapabilities {
+            os_name: "macOS".into(),
+            arch: "aarch64".into(),
+            logical_cpus: 8,
+            total_memory_mib: Some(16_384),
+            available_accelerators: vec![AcceleratorKind::Hvf, AcceleratorKind::Tcg],
+            cpu_model: Some("Apple M2".into()),
+            cpu_profile: HostCpuProfile::Arm64,
+            hypervisor_note: None,
+        };
+        assert_eq!(caps_arm.default_architecture(), Architecture::Aarch64);
     }
 
     #[test]

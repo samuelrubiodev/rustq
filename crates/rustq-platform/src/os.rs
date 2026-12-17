@@ -47,6 +47,7 @@ pub fn well_known_qemu_dirs() -> Vec<PathBuf> {
         PathBuf::from("/usr/bin"),
         PathBuf::from("/usr/local/bin"),
         PathBuf::from("/opt/qemu/bin"),
+        PathBuf::from("/usr/libexec"),
     ]
 }
 
@@ -55,6 +56,7 @@ pub fn well_known_qemu_dirs() -> Vec<PathBuf> {
     vec![
         PathBuf::from("/opt/homebrew/bin"),
         PathBuf::from("/usr/local/bin"),
+        PathBuf::from("/opt/local/bin"),
     ]
 }
 
@@ -73,9 +75,18 @@ pub fn available_accelerators() -> Vec<AcceleratorKind> {
 }
 
 #[cfg(target_os = "linux")]
+fn kvm_is_accessible() -> bool {
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/kvm")
+        .is_ok()
+}
+
+#[cfg(target_os = "linux")]
 pub fn available_accelerators() -> Vec<AcceleratorKind> {
     let mut list = vec![AcceleratorKind::Auto];
-    if std::path::Path::new("/dev/kvm").exists() {
+    if kvm_is_accessible() {
         list.push(AcceleratorKind::Kvm);
     }
     list.push(AcceleratorKind::Tcg);
@@ -83,17 +94,65 @@ pub fn available_accelerators() -> Vec<AcceleratorKind> {
 }
 
 #[cfg(target_os = "macos")]
+fn macos_hvf_supported() -> bool {
+    std::process::Command::new("sysctl")
+        .args(["-n", "kern.hv_support"])
+        .output()
+        .ok()
+        .is_some_and(|out| {
+            out.status.success() && String::from_utf8_lossy(&out.stdout).trim() == "1"
+        })
+}
+
+#[cfg(target_os = "macos")]
 pub fn available_accelerators() -> Vec<AcceleratorKind> {
-    vec![
-        AcceleratorKind::Auto,
-        AcceleratorKind::Hvf,
-        AcceleratorKind::Tcg,
-    ]
+    let mut list = vec![AcceleratorKind::Auto];
+    if macos_hvf_supported() {
+        list.push(AcceleratorKind::Hvf);
+    }
+    list.push(AcceleratorKind::Tcg);
+    list
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
 pub fn available_accelerators() -> Vec<AcceleratorKind> {
     vec![AcceleratorKind::Auto, AcceleratorKind::Tcg]
+}
+
+#[cfg(target_os = "linux")]
+pub fn hypervisor_note() -> Option<String> {
+    let kvm = std::path::Path::new("/dev/kvm");
+    if kvm.exists() {
+        if !kvm_is_accessible() {
+            return Some(
+                "KVM device /dev/kvm exists but lacks read/write permissions for this user. Run: sudo usermod -aG kvm $USER (then log out and back in) to enable hardware acceleration."
+                    .to_string(),
+            );
+        }
+        None
+    } else {
+        Some(
+            "/dev/kvm was not found. Enable Intel VT-x / AMD-V in BIOS/UEFI or load the kvm kernel module; falling back to software emulation (TCG)."
+                .to_string(),
+        )
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn hypervisor_note() -> Option<String> {
+    if !macos_hvf_supported() {
+        Some(
+            "macOS Hypervisor.framework (HVF) is not available on this host. Falling back to software emulation (TCG)."
+                .to_string(),
+        )
+    } else {
+        None
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub fn hypervisor_note() -> Option<String> {
+    None
 }
 
 pub fn os_display_name() -> String {

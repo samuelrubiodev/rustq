@@ -1,0 +1,78 @@
+name: Publish Portable QEMU Runtime
+
+on:
+  workflow_dispatch:
+    inputs:
+      qemu_version:
+        description: "QEMU version label (e.g. 9.2.0)"
+        required: true
+        default: "9.2.0"
+        type: string
+      windows_installer_url:
+        description: "Direct URL to official QEMU Windows x64 installer (.exe from qemu.weilnetz.de)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  package-windows-runtime:
+    name: Package Windows x64 Portable QEMU
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download, extract, and repackage official QEMU as portable ZIP
+        shell: pwsh
+        env:
+          QEMU_VERSION: ${{ inputs.qemu_version }}
+          INSTALLER_URL: ${{ inputs.windows_installer_url }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path "work/extracted", "dist/runtime" | Out-Null
+
+          $installer = "work/qemu-setup.exe"
+          Invoke-WebRequest -Uri $env:INSTALLER_URL -OutFile $installer
+          7z x $installer "-owork/extracted" -y | Out-Null
+
+          .\scripts\package-qemu-runtime.ps1 `
+            -SourceDir "work/extracted" `
+            -Version $env:QEMU_VERSION `
+            -OutputDir "dist/runtime"
+
+          $zipName = "qemu-$($env:QEMU_VERSION)-windows-x86_64-portable.zip"
+          $zipPath = "dist/runtime/$zipName"
+          $hash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $size = (Get-Item $zipPath).Length
+
+          @"
+          schema_version = 1
+
+          [[artifacts]]
+          platform_id = "windows-x86_64"
+          version = "$($env:QEMU_VERSION)"
+          source_name = "RustQ Portable Runtime Channel (Windows x64)"
+          download_url = "https://github.com/samuelrubiodev/rustq/releases/download/runtime-qemu/$zipName"
+          sha256 = "$hash"
+          archive_size_bytes = $size
+          expected_binaries = ["qemu-system-x86_64.exe", "qemu-img.exe"]
+          published = true
+          "@ | Out-File -FilePath "dist/runtime/runtime-manifest.toml" -Encoding utf8
+
+      - name: Publish to runtime-qemu GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QEMU_VERSION: ${{ inputs.qemu_version }}
+        run: |
+          $zip = "dist/runtime/qemu-$($env:QEMU_VERSION)-windows-x86_64-portable.zip"
+          $manifest = "dist/runtime/runtime-manifest.toml"
+
+          if (gh release view runtime-qemu 2>$null) {
+            gh release upload runtime-qemu $zip $manifest --clobber
+          } else {
+            gh release create runtime-qemu $zip $manifest `
+              --title "RustQ Portable QEMU Runtime Channel" `
+              --notes "SHA-256 verified portable QEMU runtime bundles for RustQ."
+          }

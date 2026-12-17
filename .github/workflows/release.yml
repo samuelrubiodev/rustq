@@ -161,7 +161,7 @@ jobs:
           IS_DRAFT: ${{ inputs.draft == true }}
         run: |
           set -euo pipefail
-          PREV_TAG=$(git tag --sort=-v:refname | grep -v "^${RELEASE_TAG}$" | head -n 1 || true)
+          PREV_TAG=$(git tag --sort=-v:refname | grep -E '^v' | grep -v "^${RELEASE_TAG}$" | head -n 1 || true)
 
           {
             echo "## Downloads"
@@ -183,6 +183,39 @@ jobs:
           GH_NOTES=$(gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" "${API_ARGS[@]}" --jq '.body' 2>/dev/null || true)
           if [ -n "${GH_NOTES}" ]; then
             echo "${GH_NOTES}" >> release-notes.md
+            echo "" >> release-notes.md
+          fi
+
+          if [ -n "${PREV_TAG}" ]; then
+            RANGE="${PREV_TAG}..HEAD"
+          else
+            RANGE="HEAD"
+          fi
+
+          FEATS=$(git log "${RANGE}" --no-merges --grep='^feat' --pretty=format:'- %s (`%h`)' || true)
+          FIXES=$(git log "${RANGE}" --no-merges --grep='^fix' --pretty=format:'- %s (`%h`)' || true)
+          OTHER=$(git log "${RANGE}" --no-merges --invert-grep --grep='^feat' --grep='^fix' --pretty=format:'- %s (`%h`)' || true)
+
+          if [ -n "${FEATS}${FIXES}${OTHER}" ]; then
+            {
+              echo "## Commit Summary"
+              echo ""
+              if [ -n "${FEATS}" ]; then
+                echo "### Features"
+                echo "${FEATS}"
+                echo ""
+              fi
+              if [ -n "${FIXES}" ]; then
+                echo "### Fixes"
+                echo "${FIXES}"
+                echo ""
+              fi
+              if [ -n "${OTHER}" ]; then
+                echo "### Maintenance & Docs"
+                echo "${OTHER}"
+                echo ""
+              fi
+            } >> release-notes.md
           fi
 
           FLAGS=(--title "RustQ ${RELEASE_TAG}" --notes-file release-notes.md)

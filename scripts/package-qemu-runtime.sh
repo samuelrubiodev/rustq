@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Packages a local QEMU installation on Linux or macOS into a self-contained,
-# relocatable, SHA-256 verified portable ZIP archive and generates a matching
-# `runtime-manifest` fragment for RustQ.
+# Packages a local QEMU installation (and optional swtpm TPM 2.0 emulator) on Linux
+# or macOS into a self-contained, relocatable, SHA-256 verified portable ZIP archive
+# and generates a matching `runtime-manifest` fragment for RustQ.
 set -euo pipefail
 
 usage() {
@@ -97,6 +97,19 @@ for extra_bin in qemu-system-x86_64 qemu-system-aarch64; do
     cp -L "${BIN_DIR}/${extra_bin}" "${STAGE_ROOT}/bin/${extra_bin}"
   fi
 done
+
+# Bundle swtpm (TPM 2.0 emulator) when installed so POSIX platforms get 1-click TPM 2.0
+SWTPM_SRC=""
+if [[ -x "${BIN_DIR}/swtpm" ]]; then
+  SWTPM_SRC="${BIN_DIR}/swtpm"
+elif command -v swtpm >/dev/null 2>&1; then
+  SWTPM_SRC="$(command -v swtpm)"
+fi
+if [[ -n "$SWTPM_SRC" ]]; then
+  echo "Bundling swtpm from: ${SWTPM_SRC}"
+  cp -L "${SWTPM_SRC}" "${STAGE_ROOT}/bin/swtpm"
+fi
+
 chmod 0755 "${STAGE_ROOT}/bin/"*
 
 # Copy firmware and ROM files (BIOS, SeaBIOS, OVMF/AAVMF/EDK2)
@@ -291,6 +304,9 @@ fi
 # Smoke-test the relocatable bundle before zipping
 "${STAGE_ROOT}/bin/qemu-img" --version
 "${STAGE_ROOT}/bin/${PRIMARY_SYS}" --version
+if [[ -x "${STAGE_ROOT}/bin/swtpm" ]]; then
+  "${STAGE_ROOT}/bin/swtpm" --version
+fi
 
 ZIP_NAME="qemu-${VERSION}-${PLATFORM_ID}-portable.zip"
 ZIP_PATH="$(cd "$OUTPUT_DIR" && pwd)/${ZIP_NAME}"

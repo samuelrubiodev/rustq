@@ -4,13 +4,14 @@ on:
   workflow_dispatch:
     inputs:
       qemu_version:
-        description: "QEMU version label (e.g. 9.2.0)"
+        description: "Windows QEMU version label (Linux/macOS auto-detect their installed version)"
         required: true
-        default: "9.2.0"
+        default: "11.1.0"
         type: string
       windows_installer_url:
         description: "Direct URL to official QEMU Windows x64 installer (.exe from qemu.weilnetz.de)"
         required: true
+        default: "https://qemu.weilnetz.de/w64/2026/qemu-w64-setup-20260811.exe"
         type: string
 
 permissions:
@@ -47,8 +48,6 @@ jobs:
           $size = (Get-Item $zipPath).Length
 
           @"
-          schema_version = 1
-
           [[artifacts]]
           platform_id = "windows-x86_64"
           version = "$($env:QEMU_VERSION)"
@@ -58,21 +57,92 @@ jobs:
           archive_size_bytes = $size
           expected_binaries = ["qemu-system-x86_64.exe", "qemu-img.exe"]
           published = true
-          "@ | Out-File -FilePath "dist/runtime/runtime-manifest.toml" -Encoding utf8
+          "@ | Out-File -FilePath "dist/runtime/artifact-windows-x86_64.toml" -Encoding utf8
 
-      - name: Publish to runtime-qemu GitHub Release
-        shell: pwsh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: runtime-windows
+          path: |
+            dist/runtime/*.zip
+            dist/runtime/artifact-*.toml
+          retention-days: 1
+
+  package-linux-runtime:
+    name: Package Linux x64 Portable QEMU
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install QEMU, OVMF, and packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 qemu-utils ovmf patchelf zip
+
+      - name: Build relocatable Linux x64 portable QEMU ZIP
+        run: |
+          chmod +x scripts/package-qemu-runtime.sh
+          ./scripts/package-qemu-runtime.sh --source /usr --version auto --output dist/runtime --platform linux-x86_64
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: runtime-linux
+          path: |
+            dist/runtime/*.zip
+            dist/runtime/artifact-*.toml
+          retention-days: 1
+
+  package-macos-runtime:
+    name: Package macOS ARM64 Portable QEMU
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install QEMU via Homebrew
+        run: brew install qemu
+
+      - name: Build relocatable macOS ARM64 portable QEMU ZIP
+        run: |
+          chmod +x scripts/package-qemu-runtime.sh
+          ./scripts/package-qemu-runtime.sh --source "$(brew --prefix)" --version auto --output dist/runtime --platform macos-aarch64
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: runtime-macos
+          path: |
+            dist/runtime/*.zip
+            dist/runtime/artifact-*.toml
+          retention-days: 1
+
+  publish-runtime:
+    name: Publish Multi-Platform Runtime Channel
+    runs-on: ubuntu-24.04
+    needs: [package-windows-runtime, package-linux-runtime, package-macos-runtime]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: runtime-*
+          path: dist/runtime
+          merge-multiple: true
+
+      - name: Merge unified runtime-manifest.toml and publish release
         env:
           GH_TOKEN: ${{ github.token }}
-          QEMU_VERSION: ${{ inputs.qemu_version }}
         run: |
-          $zip = "dist/runtime/qemu-$($env:QEMU_VERSION)-windows-x86_64-portable.zip"
-          $manifest = "dist/runtime/runtime-manifest.toml"
+          set -euo pipefail
+          {
+            echo "schema_version = 1"
+            for frag in dist/runtime/artifact-*.toml; do
+              echo ""
+              cat "$frag"
+            done
+          } > dist/runtime/runtime-manifest.toml
 
-          if (gh release view runtime-qemu 2>$null) {
-            gh release upload runtime-qemu $zip $manifest --clobber
-          } else {
-            gh release create runtime-qemu $zip $manifest `
-              --title "RustQ Portable QEMU Runtime Channel" `
-              --notes "SHA-256 verified portable QEMU runtime bundles for RustQ."
-          }
+          cat dist/runtime/runtime-manifest.toml
+
+          if gh release view runtime-qemu >/dev/null 2>&1; then
+            gh release upload runtime-qemu dist/runtime/*.zip dist/runtime/runtime-manifest.toml --clobber
+          else
+            gh release create runtime-qemu dist/runtime/*.zip dist/runtime/runtime-manifest.toml \
+              --title "RustQ Portable QEMU Runtime Channel" \
+              --notes "SHA-256 verified portable QEMU runtime bundles for Windows x64, Linux x64, and macOS ARM64."
+          fi

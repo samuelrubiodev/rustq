@@ -19,17 +19,20 @@ jobs:
         include:
           - name: Windows x64
             os: windows-latest
-            is_windows: true
+            platform: windows
           - name: Linux x64
             os: ubuntu-24.04
-            is_windows: false
+            platform: linux
+          - name: macOS ARM64
+            os: macos-14
+            platform: macos
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Install Linux GPUI system dependencies
-        if: ${{ !matrix.is_windows }}
+        if: ${{ matrix.platform == 'linux' }}
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -71,7 +74,7 @@ jobs:
         run: cargo build --release --locked --bin RustQ
 
       - name: Stage Windows portable bundle
-        if: ${{ matrix.is_windows }}
+        if: ${{ matrix.platform == 'windows' }}
         shell: pwsh
         run: |
           $stage = "dist/RustQ"
@@ -83,7 +86,7 @@ jobs:
           if (Test-Path "LICENSE") { Copy-Item "LICENSE" "$stage/LICENSES/LICENSE" }
 
       - name: Upload Windows portable artifact
-        if: ${{ matrix.is_windows }}
+        if: ${{ matrix.platform == 'windows' }}
         uses: actions/upload-artifact@v4
         with:
           name: RustQ-windows-x64-portable

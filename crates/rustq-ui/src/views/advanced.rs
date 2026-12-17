@@ -1,5 +1,6 @@
 use gpui::{Context, IntoElement, SharedString, div, prelude::*, px};
-use rustq_core::{AcceleratorKind, CpuModelPreset, VmSpec, WhpxIrqchipMode};
+use rustq_compat::{CpuTopology, CpuVendor};
+use rustq_core::{AcceleratorKind, Architecture, CpuModelPreset, VmSpec, WhpxIrqchipMode};
 
 use crate::app::RustQApp;
 use crate::components::{
@@ -8,13 +9,20 @@ use crate::components::{
 use crate::theme::{ThemePalette, Tokens};
 
 fn build_qemu_preview(app: &RustQApp, vm: &VmSpec) -> String {
-    let resolved_accel = vm
-        .accelerator
-        .resolve(&app.capabilities.available_accelerators);
-    app.services
-        .vm_runner
-        .command_preview(app.detected_qemu(), vm, resolved_accel)
-        .unwrap_or_else(|_| "qemu-system-x86_64".to_string())
+    app.preview_command(vm)
+}
+
+fn host_cpu_badge_label(arch: Architecture, vendor: CpuVendor) -> &'static str {
+    if arch == Architecture::Aarch64 {
+        return "ARM64";
+    }
+    match vendor {
+        CpuVendor::Intel => "Intel x86_64",
+        CpuVendor::Amd => "AMD x86_64",
+        CpuVendor::Apple => "Apple Silicon",
+        CpuVendor::Arm => "ARM",
+        CpuVendor::Unknown => "Generic CPU",
+    }
 }
 
 fn has_flag_sequence(args: &[String], tokens: &[&str]) -> bool {
@@ -36,25 +44,24 @@ pub fn render_advanced_tab(
 ) -> impl IntoElement {
     let t = &app.translator;
     let tuning = &vm.qemu_tuning;
-    let host_profile = app.capabilities.cpu_profile;
+    let is_hybrid_host = matches!(app.host_facts.cpu.topology, CpuTopology::Hybrid { .. });
+    let host_badge = host_cpu_badge_label(app.host_facts.arch, app.host_facts.cpu.vendor);
     let host_cpu_name = app
-        .capabilities
-        .cpu_model
+        .host_facts
+        .cpu
+        .brand_string
         .clone()
+        .or_else(|| app.capabilities.cpu_model.clone())
         .unwrap_or_else(|| t.t("dashboard.adv_cpu_unknown").to_string());
-    let resolved_accel = vm
-        .accelerator
-        .resolve(&app.capabilities.available_accelerators);
-    let resolved_cpu_flag = tuning
-        .cpu_model
-        .resolve_x86_64(resolved_accel, host_profile);
-    let irqchip_disabled = resolved_accel == AcceleratorKind::Whpx
-        && tuning.whpx_irqchip.should_disable_irqchip(host_profile);
-    let active_profile_summary = if irqchip_disabled {
-        format!("-cpu {resolved_cpu_flag} · -accel whpx,kernel-irqchip=off")
+    let resolution = app.resolve_compat(vm);
+    let plan = &resolution.plan;
+    let accel_flag = plan.accelerator.qemu_flag().unwrap_or("tcg");
+    let accel_summary = if plan.accelerator == AcceleratorKind::Whpx && plan.whpx_irqchip_off {
+        "whpx,kernel-irqchip=off".to_string()
     } else {
-        format!("-cpu {resolved_cpu_flag}")
+        accel_flag.to_string()
     };
+    let active_profile_summary = format!("-cpu {} · -accel {accel_summary}", plan.cpu.model);
 
     let cmd = build_qemu_preview(app, vm);
     let cmd_copy = cmd.clone();
@@ -111,7 +118,7 @@ pub fn render_advanced_tab(
                         .rounded(Tokens::RADIUS_MD)
                         .bg(theme.surface)
                         .border_1()
-                        .border_color(if host_profile.is_hybrid() {
+                        .border_color(if is_hybrid_host {
                             theme.accent
                         } else {
                             theme.border
@@ -147,31 +154,31 @@ pub fn render_advanced_tab(
                                         .px(px(8.0))
                                         .py(px(3.0))
                                         .rounded(px(999.0))
-                                        .bg(if host_profile.is_hybrid() {
+                                        .bg(if is_hybrid_host {
                                             theme.warning_subtle
                                         } else {
                                             theme.control_bg
                                         })
                                         .border_1()
-                                        .border_color(if host_profile.is_hybrid() {
+                                        .border_color(if is_hybrid_host {
                                             theme.warning
                                         } else {
                                             theme.border
                                         })
                                         .text_size(px(10.5))
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(if host_profile.is_hybrid() {
+                                        .text_color(if is_hybrid_host {
                                             theme.warning
                                         } else {
                                             theme.text_secondary
                                         })
-                                        .child(if host_profile.is_hybrid() {
+                                        .child(if is_hybrid_host {
                                             t.t("dashboard.adv_cpu_hybrid_badge").to_string()
                                         } else {
                                             format!(
                                                 "{}: {}",
                                                 t.t("dashboard.adv_cpu_standard_badge"),
-                                                host_profile.label()
+                                                host_badge
                                             )
                                         }),
                                 ),

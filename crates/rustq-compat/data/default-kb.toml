@@ -1,0 +1,202 @@
+schema_version = 1
+min_rustq_version = "0.1.0"
+
+[[rules]]
+id = "KB-001"
+confidence = "confirmed"
+description = "WHPX lacks SMM + split pflash support required by upstream Secure Boot OVMF firmware (SMM_REQUIRE=TRUE)."
+
+[rules.when]
+all = [
+    { accelerator = "whpx" },
+    { accelerator_supports_smm = false },
+    { secure_boot_requested = true },
+]
+
+[[rules.effects]]
+type = "forbid_firmware_trait"
+trait_name = "requires_smm"
+reason_key = "compat.kb001.requires_smm"
+
+[[rules.effects]]
+type = "emit_diagnostic"
+severity = "warning"
+summary_key = "compat.kb001.summary"
+action = "attach_win11_assist"
+
+[rules.symptom]
+fatal_stderr_any = [
+    "smm is not supported",
+    "whpx: failed to set",
+    "pflash",
+]
+plan_requires = { accelerator = "whpx" }
+summary_key = "compat.diag.kb001.whpx_smm_pflash"
+suggested_action = "attach_win11_assist"
+suggested_mutations = [
+    { type = "fallback_standard_uefi" },
+    { type = "attach_win11_assist_media" },
+]
+
+[[rules]]
+id = "KB-002"
+confidence = "confirmed"
+description = "QEMU binary was built without TPM emulator backend support (CONFIG_TPM=n)."
+
+[rules.when]
+all = [
+    { qemu_supports_tpm_emulator = false },
+    { tpm_requested = true },
+]
+
+[[rules.effects]]
+type = "emit_diagnostic"
+severity = "warning"
+summary_key = "compat.kb002.summary"
+action = "attach_win11_assist"
+
+[rules.symptom]
+fatal_stderr_any = [
+    "property 'tpm-crb' not found",
+    "property 'tpm-tis' not found",
+    "tpm support is not compiled",
+    "-tpmdev",
+    "tpm-crb",
+    "tpm-tis",
+]
+summary_key = "compat.diag.kb002.tpm_unsupported"
+suggested_action = "attach_win11_assist"
+suggested_mutations = [
+    { type = "attach_win11_assist_media" },
+]
+
+[[rules]]
+id = "KB-003"
+confidence = "confirmed"
+description = "Hybrid Intel P+E hosts under WHPX experience boot stalls with Skylake/Broadwell/Haswell CPU profiles; Westmere is validated."
+
+[rules.when]
+all = [
+    { accelerator = "whpx" },
+    { host_cpu_vendor = "intel" },
+    { host_cpu_topology = "hybrid" },
+]
+
+[[rules.effects]]
+type = "penalize_cpu_models"
+models = ["Skylake-Client", "Broadwell", "Haswell"]
+penalty = 20
+reason_key = "compat.kb003.hybrid_whpx_penalty"
+
+[[rules.effects]]
+type = "bonus_cpu_model"
+model = "Westmere"
+bonus = 5
+reason_key = "compat.kb003.hybrid_whpx_westmere"
+
+[rules.symptom]
+boot_stall_after_secs = 45
+plan_requires = { accelerator = "whpx", cpu_models_any = ["Skylake-Client", "Broadwell", "Haswell"] }
+summary_key = "compat.diag.kb003.whpx_cpu_boot_stall"
+suggested_mutations = [
+    { type = "set_cpu_model", model = "westmere" },
+]
+
+[[rules]]
+id = "KB-004"
+confidence = "confirmed"
+description = "AMD hosts under WHPX avoid Intel-specific Skylake/Broadwell feature mismatches by preferring Haswell."
+
+[rules.when]
+all = [
+    { accelerator = "whpx" },
+    { host_cpu_vendor = "amd" },
+]
+
+[[rules.effects]]
+type = "penalize_cpu_models"
+models = ["Skylake-Client", "Broadwell"]
+penalty = 20
+reason_key = "compat.kb004.amd_whpx_penalty"
+
+[[rules]]
+id = "KB-005"
+confidence = "confirmed"
+description = "Avoid generic '-cpu max' outranking explicit validated CPU models under WHPX."
+
+[rules.when]
+accelerator = "whpx"
+
+[[rules.effects]]
+type = "penalize_cpu_models"
+models = ["max"]
+penalty = 15
+reason_key = "compat.kb005.whpx_max_penalty"
+
+[[rules]]
+id = "KB-006"
+confidence = "confirmed"
+description = "WHPX hypervisor partition initialization failed on Windows host."
+
+[rules.symptom]
+fatal_stderr_any = [
+    "whvcreatepartition failed",
+    "whpx: no accelerator found",
+    "failed to initialize whpx",
+]
+summary_key = "compat.diag.kb006.whpx_init_failed"
+suggested_action = "enable_whpx_guide"
+suggested_mutations = [
+    { type = "switch_accelerator", accelerator = "tcg" },
+]
+
+[[rules]]
+id = "KB-007"
+confidence = "confirmed"
+description = "KVM kernel module is inaccessible or /dev/kvm permissions are missing on Linux host."
+
+[rules.symptom]
+fatal_stderr_any = [
+    "could not access kvm kernel module",
+    "/dev/kvm: permission denied",
+    "failed to initialize kvm",
+]
+summary_key = "compat.diag.kb007.kvm_permission_denied"
+suggested_action = "fix_kvm_permissions_guide"
+suggested_mutations = [
+    { type = "switch_accelerator", accelerator = "tcg" },
+]
+
+[[rules]]
+id = "KB-008"
+confidence = "reproduced"
+description = "WHPX in-kernel irqchip injection or APIC failure observed during guest execution."
+
+[rules.symptom]
+stderr_contains_any = [
+    "whpx: injection failed",
+    "whpx: failed to get",
+    "apic",
+]
+plan_requires = { accelerator = "whpx", whpx_irqchip_off = false }
+summary_key = "compat.diag.kb008.whpx_irqchip_failure"
+suggested_mutations = [
+    { type = "set_whpx_irqchip", mode = "off" },
+]
+
+[[rules]]
+id = "KB-009"
+confidence = "reproduced"
+description = "Unsupported CPU model or Hyper-V enlightenment feature reported by QEMU."
+
+[rules.symptom]
+stderr_contains_any = [
+    "host doesn't support requested feature",
+    "unable to find cpu model",
+    "hv_",
+]
+summary_key = "compat.diag.kb009.cpu_or_hyperv_unsupported"
+suggested_mutations = [
+    { type = "disable_hyperv_enlightenments" },
+    { type = "set_cpu_model", model = "westmere" },
+]

@@ -1,4 +1,5 @@
 pub mod catalog;
+pub mod facts;
 pub mod os;
 pub mod paths;
 pub mod storage;
@@ -6,9 +7,8 @@ pub mod storage;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use rustq_core::{
-    AppDirectories, CoreError, CoreResult, HostCapabilities, HostCpuProfile, PlatformProvider,
-};
+use rustq_compat::{HostFacts, HostFactsProvider};
+use rustq_core::{AppDirectories, CoreError, CoreResult, HostCapabilities, PlatformProvider};
 
 pub use catalog::TomlMachineCatalog;
 pub use paths::{PORTABLE_FLAG_FILE, ensure_directories, resolve_directories};
@@ -19,6 +19,7 @@ pub use storage::TomlSettingsRepository;
 pub struct HostPlatform {
     directories: AppDirectories,
     cached_capabilities: OnceLock<HostCapabilities>,
+    cached_host_facts: OnceLock<HostFacts>,
 }
 
 impl HostPlatform {
@@ -38,6 +39,7 @@ impl HostPlatform {
         Ok(Self {
             directories,
             cached_capabilities: OnceLock::new(),
+            cached_host_facts: OnceLock::new(),
         })
     }
 
@@ -46,6 +48,7 @@ impl HostPlatform {
         Self {
             directories,
             cached_capabilities: OnceLock::new(),
+            cached_host_facts: OnceLock::new(),
         }
     }
 }
@@ -63,8 +66,6 @@ impl PlatformProvider for HostPlatform {
                     .unwrap_or(4);
 
                 let cpu_model = os::host_cpu_model();
-                let cpu_profile =
-                    HostCpuProfile::classify(cpu_model.as_deref(), std::env::consts::ARCH);
                 HostCapabilities {
                     os_name: os::os_display_name(),
                     arch: std::env::consts::ARCH.to_string(),
@@ -72,7 +73,6 @@ impl PlatformProvider for HostPlatform {
                     total_memory_mib: os::total_memory_mib(),
                     available_accelerators: os::available_accelerators(),
                     cpu_model,
-                    cpu_profile,
                     hypervisor_note: os::hypervisor_note(),
                 }
             })
@@ -91,6 +91,14 @@ impl PlatformProvider for HostPlatform {
         std::env::var_os("PATH")
             .map(|val| std::env::split_paths(&val).collect())
             .unwrap_or_default()
+    }
+}
+
+impl HostFactsProvider for HostPlatform {
+    fn host_facts(&self) -> HostFacts {
+        self.cached_host_facts
+            .get_or_init(facts::probe_host_facts)
+            .clone()
     }
 }
 
@@ -181,6 +189,7 @@ mod tests {
             network: NetworkConfig::default(),
             qemu_tuning: QemuTuningConfig::default(),
             security: SecurityConfig::default(),
+            guest_os: rustq_core::GuestOsProfile::default(),
         };
 
         catalog

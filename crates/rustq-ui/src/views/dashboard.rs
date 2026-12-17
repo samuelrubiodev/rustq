@@ -51,13 +51,7 @@ fn short_tag(vm: &VmSpec, host_accels: &[AcceleratorKind]) -> String {
 }
 
 fn build_qemu_preview(app: &RustQApp, vm: &VmSpec) -> String {
-    let resolved_accel = vm
-        .accelerator
-        .resolve(&app.capabilities.available_accelerators);
-    app.services
-        .vm_runner
-        .command_preview(app.detected_qemu(), vm, resolved_accel)
-        .unwrap_or_else(|_| "qemu-system-x86_64".to_string())
+    app.preview_command(vm)
 }
 
 fn render_inventory_pane(

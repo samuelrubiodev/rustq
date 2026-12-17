@@ -4245,6 +4245,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustq-compat"
+version = "0.1.0"
+dependencies = [
+ "rustq-core",
+ "serde",
+ "toml 0.8.23",
+]
+
+[[package]]
 name = "rustq-core"
 version = "0.1.0"
 dependencies = [
@@ -4257,6 +4266,7 @@ name = "rustq-desktop"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "rustq-compat",
  "rustq-core",
  "rustq-platform",
  "rustq-qemu",
@@ -4271,6 +4281,7 @@ name = "rustq-platform"
 version = "0.1.0"
 dependencies = [
  "dirs",
+ "rustq-compat",
  "rustq-core",
  "tempfile",
  "toml 0.8.23",
@@ -4280,8 +4291,13 @@ dependencies = [
 name = "rustq-qemu"
 version = "0.1.0"
 dependencies = [
+ "rustq-compat",
  "rustq-core",
+ "rustq-platform",
+ "serde",
+ "serde_json",
  "tempfile",
+ "toml 0.8.23",
  "tracing",
 ]
 
@@ -4307,6 +4323,7 @@ dependencies = [
  "anyhow",
  "gpui",
  "gpui_platform",
+ "rustq-compat",
  "rustq-core",
  "toml 0.8.23",
  "tracing",

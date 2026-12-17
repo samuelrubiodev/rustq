@@ -1,6 +1,7 @@
 use gpui::{Context, IntoElement, SharedString, div, prelude::*, px};
 use rustq_core::{
-    AcceleratorKind, Architecture, DiskFormat, FirmwareMode, Resolution, TpmModel, VmPreset,
+    AcceleratorKind, Architecture, DiskFormat, FirmwareMode, QemuTuningConfig, Resolution,
+    TpmModel, VmPreset, VmSpec,
 };
 
 use crate::app::{RustQApp, slugify_preview};
@@ -44,69 +45,36 @@ fn section_step_header(
         )
 }
 
-fn build_draft_command_preview(app: &RustQApp, slug: &str) -> String {
+fn build_draft_spec(app: &RustQApp, display_name: &str, slug: &str) -> VmSpec {
     let draft = &app.vm_draft;
-    let resolved_accel = draft
-        .accelerator
-        .resolve(&app.capabilities.available_accelerators);
-    let binary = app
-        .detected_qemu()
-        .map(|i| i.system_x86_64.display().to_string())
-        .unwrap_or_else(|| "qemu-system-x86_64".to_string());
-    let disk_path = format!("data/machines/{slug}/disk.{}", draft.disk_format.as_str());
-    let enable_smm_secboot = draft.architecture == Architecture::X86_64
-        && draft.firmware == FirmwareMode::Uefi
-        && draft.security.secure_boot
-        && resolved_accel != AcceleratorKind::Whpx;
-    let mut parts = vec![
-        binary,
-        "-machine".into(),
-        if draft.architecture == Architecture::Aarch64 {
-            "virt".into()
-        } else if enable_smm_secboot {
-            "q35,smm=on".into()
-        } else {
-            "q35".into()
-        },
-        "-accel".into(),
-        resolved_accel.qemu_flag().unwrap_or("tcg").into(),
-        "-smp".into(),
-        draft.cpu_cores.to_string(),
-        "-m".into(),
-        draft.memory_mib.to_string(),
-        "-drive".into(),
-        format!(
-            "file={disk_path},format={},if=virtio",
-            draft.disk_format.as_str()
-        ),
-        "-device".into(),
-        format!(
-            "virtio-vga,xres={},yres={}",
-            draft.guest_resolution.width, draft.guest_resolution.height
-        ),
-        "-nic".into(),
-        "user,model=e1000".into(),
-    ];
-    if let Some(iso) = &draft.iso_path {
-        parts.push("-cdrom".into());
-        parts.push(iso.display().to_string());
-        parts.push("-boot".into());
-        parts.push("d".into());
+    let disk_path = app
+        .saved_settings
+        .vm_storage_dir
+        .join(slug)
+        .join(format!("disk.{}", draft.disk_format.as_str()));
+    VmSpec {
+        id: slug.to_string(),
+        name: display_name.to_string(),
+        architecture: draft.architecture,
+        cpu_cores: draft.cpu_cores,
+        memory_mib: draft.memory_mib,
+        disk_path,
+        disk_format: draft.disk_format,
+        disk_size_gib: draft.disk_size_gib,
+        iso_path: draft.iso_path.clone(),
+        accelerator: draft.accelerator,
+        guest_resolution: draft.guest_resolution,
+        extra_disks: Vec::new(),
+        firmware: draft.firmware,
+        boot_order: draft.boot_order,
+        network: draft.network.clone(),
+        qemu_tuning: QemuTuningConfig::default(),
+        security: draft.security,
+        guest_os: draft
+            .active_preset
+            .map(VmPreset::guest_os_profile)
+            .unwrap_or_default(),
     }
-    if draft.security.tpm_enabled {
-        parts.push("-chardev".into());
-        parts.push(format!(
-            "socket,id=chrtpm,path=data/machines/{slug}/tpm2/swtpm.sock"
-        ));
-        parts.push("-tpmdev".into());
-        parts.push("emulator,id=tpm0,chardev=chrtpm".into());
-        parts.push("-device".into());
-        parts.push(format!(
-            "{},tpmdev=tpm0",
-            draft.security.tpm_model.qemu_device(draft.architecture)
-        ));
-    }
-    parts.join(" ")
 }
 
 pub fn render_create_vm(
@@ -150,7 +118,8 @@ pub fn render_create_vm(
         .and_then(|n| n.to_str())
         .map(str::to_string);
 
-    let cmd_preview = build_draft_command_preview(app, &slug);
+    let draft_spec = build_draft_spec(app, &display_name, &slug);
+    let cmd_preview = app.preview_command(&draft_spec);
     let cmd_for_copy = cmd_preview.clone();
     let copied_notice = t.t("dashboard.cmd_copied_notice").to_string();
 

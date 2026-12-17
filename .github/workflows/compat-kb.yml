@@ -1,0 +1,52 @@
+name: Publish Compat KB
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - crates/rustq-compat/data/default-kb.toml
+
+permissions:
+  contents: write
+
+jobs:
+  publish-compat-kb:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Validate compat-kb with rustq-compat test suite
+        run: cargo test -p rustq-compat --locked
+
+      - name: Stage compat-kb artifact and SHA-256 checksum
+        run: |
+          mkdir -p dist/compat-kb
+          cp crates/rustq-compat/data/default-kb.toml dist/compat-kb/compat-kb.toml
+          (cd dist/compat-kb && sha256sum compat-kb.toml > compat-kb.toml.sha256)
+          cat dist/compat-kb/compat-kb.toml.sha256
+
+      - name: Publish or update rolling compat-kb release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view compat-kb >/dev/null 2>&1; then
+            gh release upload compat-kb \
+              dist/compat-kb/compat-kb.toml \
+              dist/compat-kb/compat-kb.toml.sha256 \
+              --clobber
+          else
+            gh release create compat-kb \
+              dist/compat-kb/compat-kb.toml \
+              dist/compat-kb/compat-kb.toml.sha256 \
+              --title "RustQ Compatibility KB (Rolling)" \
+              --notes "Validated declarative compatibility knowledge base for RustQ (auto-published from crates/rustq-compat/data/default-kb.toml)."
+          fi

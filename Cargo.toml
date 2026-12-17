@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "apps/rustq-desktop",
     "crates/rustq-core",
+    "crates/rustq-compat",
     "crates/rustq-platform",
     "crates/rustq-qemu",
     "crates/rustq-runtime",
@@ -24,6 +25,7 @@ gpui_platform = "0.3.0"
 hex = "0.4"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
 sha2 = "0.10"
 tempfile = "3.15"
 thiserror = "2.0"
@@ -33,6 +35,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 zip = { version = "2.2", default-features = false, features = ["deflate"] }
 
 rustq-core = { path = "crates/rustq-core" }
+rustq-compat = { path = "crates/rustq-compat" }
 rustq-platform = { path = "crates/rustq-platform" }
 rustq-qemu = { path = "crates/rustq-qemu" }
 rustq-runtime = { path = "crates/rustq-runtime" }

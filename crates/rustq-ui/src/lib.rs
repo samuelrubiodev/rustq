@@ -10,13 +10,14 @@ pub mod views;
 
 use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
 use gpui_platform::application;
+use rustq_compat::CompatServices;
 use rustq_core::AppServices;
 
 use crate::app::RustQApp;
 use crate::assets::EmbeddedAssets;
 
 /// Boots the GPUI desktop application using the injected services container.
-pub fn run_app(services: AppServices) {
+pub fn run_app(services: AppServices, compat: CompatServices) {
     let initial_size = services
         .settings_repo
         .load()
@@ -36,6 +37,7 @@ pub fn run_app(services: AppServices) {
             );
 
             let services_for_window = services.clone();
+            let compat_for_window = compat.clone();
             cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -47,7 +49,9 @@ pub fn run_app(services: AppServices) {
                     window_min_size: Some(size(px(960.0), px(640.0))),
                     ..Default::default()
                 },
-                move |_window, cx| cx.new(|cx| RustQApp::new(services_for_window, cx)),
+                move |_window, cx| {
+                    cx.new(|cx| RustQApp::new(services_for_window, compat_for_window, cx))
+                },
             )
             .detach_and_log_err(cx);
 

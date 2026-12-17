@@ -4,14 +4,14 @@ pub mod ports;
 pub mod settings;
 
 pub use domain::{
-    AcceleratorKind, AppDirectories, AppLanguage, Architecture, BootOrder, CpuModelPreset,
-    CreateVmRequest, DiskFormat, DiskInfo, ExtraDiskSpec, FirmwareMode, GUEST_RESOLUTION_PRESETS,
-    HostCapabilities, HostCpuProfile, NetworkConfig, NetworkMode, NicModel, OvmfFirmwarePaths,
-    PortForwardRule, PortProtocol, QemuDetectionReport, QemuInstallation, QemuSource,
-    QemuTuningConfig, Resolution, RuntimeInstallPlan, RuntimeInstallStage, SecurityConfig,
-    StorageMode, ThemeMode, TpmModel, VmPreset, VmPresetValues, VmProcessInfo, VmRunState,
-    VmSnapshot, VmSpec, VmStatus, WINDOW_RESOLUTION_PRESETS, WhpxIrqchipMode, format_bytes_human,
-    slugify_vm_id, split_qemu_args,
+    AcceleratorKind, AppDirectories, AppLanguage, Architecture, AssistMediaPolicy, BootOrder,
+    CpuModelPreset, CreateVmRequest, DiskFormat, DiskInfo, ExtraDiskSpec, FirmwareMode,
+    GUEST_RESOLUTION_PRESETS, GuestOsProfile, HostCapabilities, NetworkConfig, NetworkMode,
+    NicModel, OvmfFirmwarePaths, PortForwardRule, PortProtocol, QemuDetectionReport,
+    QemuInstallation, QemuSource, QemuTuningConfig, Resolution, RuntimeInstallPlan,
+    RuntimeInstallStage, SecurityConfig, StorageMode, ThemeMode, TpmModel, VmPreset,
+    VmPresetValues, VmProcessInfo, VmRunState, VmSnapshot, VmSpec, VmStatus,
+    WINDOW_RESOLUTION_PRESETS, WhpxIrqchipMode, format_bytes_human, slugify_vm_id, split_qemu_args,
 };
 pub use error::{CoreError, CoreResult};
 pub use ports::{
@@ -86,6 +86,7 @@ mod tests {
             network: NetworkConfig::default(),
             qemu_tuning: QemuTuningConfig::default(),
             security: SecurityConfig::default(),
+            guest_os: GuestOsProfile::default(),
         };
         assert!(spec.validate().is_ok());
 
@@ -132,11 +133,13 @@ mod tests {
             boot_order: BootOrder::DiskThenIso,
             network: NetworkConfig::default(),
             security: SecurityConfig::default(),
+            guest_os: GuestOsProfile::Windows11,
         };
 
         let spec = req.into_spec().expect("valid request");
         assert_eq!(spec.id, "windows-11-lab");
         assert_eq!(spec.firmware, FirmwareMode::Uefi);
+        assert_eq!(spec.guest_os, GuestOsProfile::Windows11);
         assert_eq!(
             spec.disk_path,
             PathBuf::from("data/machines/windows-11-lab/disk.qcow2")
@@ -240,7 +243,6 @@ mod tests {
             total_memory_mib: Some(16_384),
             available_accelerators: vec![AcceleratorKind::Whpx],
             cpu_model: None,
-            cpu_profile: HostCpuProfile::Generic,
             hypervisor_note: None,
         };
         assert_eq!(caps_16.total_memory_gib(), Some(16));
@@ -254,7 +256,6 @@ mod tests {
             total_memory_mib: Some(32_768),
             available_accelerators: vec![AcceleratorKind::Kvm],
             cpu_model: None,
-            cpu_profile: HostCpuProfile::Generic,
             hypervisor_note: None,
         };
         assert_eq!(caps_4.cpu_presets(), vec![1, 2, 3, 4]);
@@ -268,41 +269,13 @@ mod tests {
             total_memory_mib: Some(16_384),
             available_accelerators: vec![AcceleratorKind::Hvf, AcceleratorKind::Tcg],
             cpu_model: Some("Apple M2".into()),
-            cpu_profile: HostCpuProfile::Arm64,
             hypervisor_note: None,
         };
         assert_eq!(caps_arm.default_architecture(), Architecture::Aarch64);
     }
 
     #[test]
-    fn host_cpu_profile_detects_intel_hybrid_and_recommends_safe_whpx_defaults() {
-        let hybrid =
-            HostCpuProfile::classify(Some("13th Gen Intel(R) Core(TM) i7-13620H"), "x86_64");
-        assert_eq!(hybrid, HostCpuProfile::IntelHybrid);
-        assert!(hybrid.is_hybrid());
-        assert!(!hybrid.recommends_whpx_irqchip_off());
-        assert!(!WhpxIrqchipMode::Auto.should_disable_irqchip(hybrid));
-        assert!(WhpxIrqchipMode::Off.should_disable_irqchip(hybrid));
-        assert_eq!(
-            CpuModelPreset::Auto.resolve_x86_64(AcceleratorKind::Whpx, hybrid),
-            "Westmere,-svm,-vmx,-tsc-deadline,-arat"
-        );
-        assert_eq!(
-            CpuModelPreset::Westmere.resolve_x86_64(AcceleratorKind::Whpx, hybrid),
-            "Westmere,-svm,-vmx,-tsc-deadline,-arat"
-        );
-        assert_eq!(
-            CpuModelPreset::Auto.resolve_x86_64(AcceleratorKind::Kvm, hybrid),
-            "host"
-        );
-
-        let ryzen = HostCpuProfile::classify(Some("AMD Ryzen 7 7840HS"), "x86_64");
-        assert_eq!(ryzen, HostCpuProfile::AmdRyzen);
-        assert_eq!(
-            CpuModelPreset::Auto.resolve_x86_64(AcceleratorKind::Whpx, ryzen),
-            "Haswell,-svm,-vmx,-hle,-rtm,-tsc-deadline,-arat"
-        );
-
+    fn split_qemu_args_handles_quoted_arguments() {
         assert_eq!(
             split_qemu_args(r#"-rtc base=localtime -name "Win 11 Lab" -no-reboot"#),
             vec![

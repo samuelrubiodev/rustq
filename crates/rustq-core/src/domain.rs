@@ -201,6 +201,19 @@ impl TpmModel {
     }
 }
 
+/// Explicit user policy for attaching the generated Windows 11 unattended assist ISO.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AssistMediaPolicy {
+    /// Let `rustq-compat` decide automatically from `GuestOsProfile`, `IsoFacts`, and TPM/Secure Boot state.
+    #[default]
+    Auto,
+    /// Force generating and attaching the Windows 11 assist ISO even on custom/unrecognized ISOs or profiles.
+    ForceEnable,
+    /// Never attach the generated Windows 11 assist ISO, even if TPM/Secure Boot are degraded.
+    Disable,
+}
+
 /// Per-VM firmware security and virtual TPM 2.0 configuration persisted in `vm.toml`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub struct SecurityConfig {
@@ -213,6 +226,9 @@ pub struct SecurityConfig {
     /// Guest TPM 2.0 hardware interface model.
     #[serde(default)]
     pub tpm_model: TpmModel,
+    /// Policy for the generated Windows 11 unattended bypass ISO (`autounattend.xml`).
+    #[serde(default)]
+    pub win11_assist: AssistMediaPolicy,
 }
 
 /// Boot device priority order passed to QEMU `-boot`.
@@ -381,127 +397,6 @@ impl NetworkConfig {
     }
 }
 
-/// Classification of the host processor architecture for automatic QEMU compatibility presets.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum HostCpuProfile {
-    /// Intel 12th/13th/14th Gen or Core Ultra hybrid (P-core + E-core) CPU.
-    IntelHybrid,
-    /// Non-hybrid Intel x86_64 processor.
-    IntelStandard,
-    /// AMD Ryzen / EPYC / Threadripper x86_64 processor.
-    AmdRyzen,
-    /// ARM64 host processor (Apple Silicon or Linux ARM64).
-    Arm64,
-    /// Generic or undetected host processor.
-    #[default]
-    Generic,
-}
-
-impl HostCpuProfile {
-    /// Classifies a host CPU from its OS brand string and architecture.
-    pub fn classify(cpu_model: Option<&str>, arch: &str) -> Self {
-        if arch.eq_ignore_ascii_case("aarch64") || arch.eq_ignore_ascii_case("arm64") {
-            return Self::Arm64;
-        }
-        let Some(raw) = cpu_model else {
-            return Self::Generic;
-        };
-        let lower = raw.to_ascii_lowercase();
-        if lower.contains("apple") {
-            return Self::Arm64;
-        }
-
-        const HYBRID_MARKERS: &[&str] = &[
-            "12th gen",
-            "13th gen",
-            "14th gen",
-            "core(tm) ultra",
-            "core ultra",
-            "alder lake",
-            "raptor lake",
-            "meteor lake",
-            "arrow lake",
-            "lunar lake",
-            "i3-12",
-            "i5-12",
-            "i7-12",
-            "i9-12",
-            "i3-13",
-            "i5-13",
-            "i7-13",
-            "i9-13",
-            "i3-14",
-            "i5-14",
-            "i7-14",
-            "i9-14",
-            " n100",
-            " n200",
-            " n300",
-            " n305",
-        ];
-        if HYBRID_MARKERS.iter().any(|m| lower.contains(m)) {
-            return Self::IntelHybrid;
-        }
-        if lower.contains("intel") {
-            return Self::IntelStandard;
-        }
-        if lower.contains("amd")
-            || lower.contains("ryzen")
-            || lower.contains("epyc")
-            || lower.contains("threadripper")
-        {
-            return Self::AmdRyzen;
-        }
-        Self::Generic
-    }
-
-    pub fn is_hybrid(self) -> bool {
-        self == Self::IntelHybrid
-    }
-
-    /// Returns the recommended x86_64 `-cpu` value for the given host CPU and accelerator.
-    ///
-    /// Under WHPX on Windows, disabling `tsc-deadline` avoids `WHvX64RegisterTscDeadline`
-    /// (`00002095`, `hr=c0350005`) timer hangs, and stripping `hle`/`rtm`/`arat` suppresses
-    /// unsupported CPUID warnings. On 12th–14th Gen / Core Ultra hybrid Intel hosts,
-    /// `Westmere` avoids known WHPX boot freezes seen with Haswell/Broadwell/Skylake
-    /// while retaining SSE4.2, POPCNT, and AES-NI required by Windows 11.
-    pub fn recommended_x86_64_cpu(self, accel: AcceleratorKind) -> &'static str {
-        match accel {
-            AcceleratorKind::Whpx => match self {
-                Self::IntelHybrid => "Westmere,-svm,-vmx,-tsc-deadline,-arat",
-                Self::IntelStandard => "Skylake-Client,-svm,-vmx,-hle,-rtm,-tsc-deadline,-arat",
-                Self::AmdRyzen => "Haswell,-svm,-vmx,-hle,-rtm,-tsc-deadline,-arat",
-                Self::Arm64 => "max",
-                Self::Generic => "Nehalem,-svm,-vmx,-tsc-deadline,-arat",
-            },
-            AcceleratorKind::Kvm | AcceleratorKind::Hvf => "host",
-            AcceleratorKind::Tcg | AcceleratorKind::Auto => "max",
-        }
-    }
-
-    /// Whether WHPX `kernel-irqchip=off` is recommended automatically for this host CPU.
-    ///
-    /// On Windows 11 and modern QEMU (10+/11+), WHPX's in-kernel Hyper-V APIC controller
-    /// is required for reliable OVMF/UEFI SMP boot; forcing `kernel-irqchip=off` stalls
-    /// TianoCore on multi-vCPU guests. Users on legacy Windows 10 hosts can still opt into
-    /// `WhpxIrqchipMode::Off` explicitly in Advanced settings.
-    pub fn recommends_whpx_irqchip_off(self) -> bool {
-        false
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::IntelHybrid => "Intel Hybrid (P+E)",
-            Self::IntelStandard => "Intel x86_64",
-            Self::AmdRyzen => "AMD Ryzen / EPYC",
-            Self::Arm64 => "ARM64",
-            Self::Generic => "Generic x86_64",
-        }
-    }
-}
-
 /// Guest CPU model preset passed to QEMU `-cpu`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -549,36 +444,6 @@ impl CpuModelPreset {
             Self::Qemu64 => "qemu64",
         }
     }
-
-    /// Resolves this preset to the base QEMU `-cpu` argument string for `x86_64`.
-    pub fn resolve_x86_64(
-        self,
-        accel: AcceleratorKind,
-        host_profile: HostCpuProfile,
-    ) -> &'static str {
-        match self {
-            Self::Auto => host_profile.recommended_x86_64_cpu(accel),
-            Self::Westmere => match accel {
-                AcceleratorKind::Whpx => "Westmere,-svm,-vmx,-tsc-deadline,-arat",
-                _ => "Westmere,-svm,-vmx",
-            },
-            Self::SkylakeClient => match accel {
-                AcceleratorKind::Whpx => "Skylake-Client,-svm,-vmx,-hle,-rtm,-tsc-deadline,-arat",
-                _ => "Skylake-Client,-svm,-vmx",
-            },
-            Self::Haswell => match accel {
-                AcceleratorKind::Whpx => "Haswell,-svm,-vmx,-hle,-rtm,-tsc-deadline,-arat",
-                _ => "Haswell,-svm,-vmx",
-            },
-            Self::Nehalem => match accel {
-                AcceleratorKind::Whpx => "Nehalem,-svm,-vmx,-tsc-deadline,-arat",
-                _ => "Nehalem,-svm,-vmx",
-            },
-            Self::Max => "max",
-            Self::Host => "host",
-            Self::Qemu64 => "qemu64",
-        }
-    }
 }
 
 /// Controls WHPX `kernel-irqchip` behavior on Windows hosts.
@@ -600,14 +465,6 @@ impl WhpxIrqchipMode {
         WhpxIrqchipMode::Off,
         WhpxIrqchipMode::On,
     ];
-
-    pub fn should_disable_irqchip(self, host_profile: HostCpuProfile) -> bool {
-        match self {
-            Self::Auto => host_profile.recommends_whpx_irqchip_off(),
-            Self::Off => true,
-            Self::On => false,
-        }
-    }
 }
 
 /// Per-VM advanced QEMU execution tuning persisted in `vm.toml`.
@@ -652,6 +509,19 @@ pub fn split_qemu_args(raw: &str) -> Vec<String> {
     args
 }
 
+/// Persistent guest operating system profile used by compatibility and preset layers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum GuestOsProfile {
+    Windows11,
+    Windows10,
+    LinuxModern,
+    LinuxLegacy,
+    Bsd,
+    #[default]
+    Generic,
+}
+
 /// Quick creation profile that pre-populates recommended VM hardware defaults.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum VmPreset {
@@ -680,6 +550,16 @@ impl VmPreset {
         VmPreset::Windows,
         VmPreset::LightLab,
     ];
+
+    /// Maps a quick creation preset to its persistent [`GuestOsProfile`].
+    pub fn guest_os_profile(self) -> GuestOsProfile {
+        match self {
+            VmPreset::Windows => GuestOsProfile::Windows11,
+            VmPreset::LinuxDesktop | VmPreset::LinuxServer | VmPreset::LightLab => {
+                GuestOsProfile::LinuxModern
+            }
+        }
+    }
 
     /// Computes sensible resource defaults clamped to the host machine's capabilities.
     pub fn defaults_for_host(self, host_cpus: u16, host_ram_gib: Option<u32>) -> VmPresetValues {
@@ -895,6 +775,7 @@ pub struct CreateVmRequest {
     pub boot_order: BootOrder,
     pub network: NetworkConfig,
     pub security: SecurityConfig,
+    pub guest_os: GuestOsProfile,
 }
 
 impl CreateVmRequest {
@@ -927,6 +808,7 @@ impl CreateVmRequest {
             network: self.network.clone(),
             qemu_tuning: QemuTuningConfig::default(),
             security: self.security,
+            guest_os: self.guest_os,
         };
         spec.validate()?;
         Ok(spec)
@@ -959,6 +841,8 @@ pub struct VmSpec {
     pub qemu_tuning: QemuTuningConfig,
     #[serde(default)]
     pub security: SecurityConfig,
+    #[serde(default)]
+    pub guest_os: GuestOsProfile,
 }
 
 impl VmSpec {
@@ -1073,7 +957,6 @@ pub struct HostCapabilities {
     pub total_memory_mib: Option<u64>,
     pub available_accelerators: Vec<AcceleratorKind>,
     pub cpu_model: Option<String>,
-    pub cpu_profile: HostCpuProfile,
     /// Optional actionable diagnostic when a native hypervisor (e.g. `/dev/kvm`, HVF) is unavailable or lacks permissions.
     pub hypervisor_note: Option<String>,
 }

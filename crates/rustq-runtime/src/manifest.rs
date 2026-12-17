@@ -3,7 +3,8 @@ use serde::{Deserialize, Serialize};
 
 /// Official GitHub Release channel URL for fetching updated portable QEMU runtime manifests
 /// without requiring a new RustQ application release.
-pub const REMOTE_MANIFEST_URL: &str = "https://github.com/samuelrubiodev/rustq/releases/download/runtime-qemu/runtime-manifest.toml";
+pub const REMOTE_MANIFEST_URL: &str =
+    "https://github.com/samuelrubiodev/rustq/releases/download/runtime-qemu/runtime-manifest.toml";
 
 /// Embedded version manifest pinning supported QEMU portable runtime builds across all platforms.
 pub const DEFAULT_MANIFEST_TOML: &str = r#"

@@ -23,11 +23,16 @@ This document summarizes **RustQ**'s completed milestones and the planned work l
 
 ## Upcoming Milestones
 
-### Guided Experience, Simple / Advanced Modes & Proactive Error Prevention
+### Security & Seamless Auxiliary Tooling (In Progress on `dev`)
+- **UEFI Secure Boot & TPM 2.0 (`swtpm`)**: per-VM Secure Boot OVMF/SMM support and `swtpm` process management (`tpm-crb` / `tpm-tis` / `tpm-tis-device`).
+- **Zero-friction Windows `swtpm` delivery**: build/bundle `swtpm.exe` via CI in the Windows portable package or support verified on-demand download from within RustQ (while keeping QEMU downloaded externally).
+
+### Compatibility Engine (`rustq-compat`), Simple / Advanced Modes & Proactive Recovery
 See the detailed design in [docs/FUTURE_VISION.md](FUTURE_VISION.md):
-- **Simple Mode by default** without technical jargon, paired with an optional **Advanced Mode** for users who want granular QEMU controls.
-- **Comprehensive environment detection** (QEMU version, host OS, hypervisor, CPU, and ISO type) with **pre-flight checks** before launch.
-- **Guided auto-healing** that interprets common QEMU/WHPX/KVM errors and offers one-click fixes.
+- **Simple Mode by default** without technical jargon, paired with an optional **Advanced Mode** for granular QEMU parameter control.
+- **Dedicated `rustq-compat` engine**: analyzes host hardware, OS/hypervisor state, and live probed QEMU capabilities (`-machine help`, `-cpu help`, `-device help`)—never conflating KVM rules with WHPX.
+- **Three-level error handling**: pre-flight prevention checks, evidence-based diagnostics (distinguishing confirmed vs. possible causes), and safe single-variable automatic recovery.
+- **Compatibility Knowledge Base**: structured, UI-independent issue/workaround catalog with explicit confidence tiers (*Confirmed via testing*, *Reproduced by users*, *Hypothesis pending validation*).
 
 ### Cross-Platform Support, Official Runtime & `v1.0.0`
 - **Full Linux support**: `/dev/kvm` and permission checks, standard XDG paths, and automated packaging (`.tar.gz` / AppImage + `.sha256`).

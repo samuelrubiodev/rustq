@@ -1,39 +1,109 @@
-# RustQ — Future User Experience (UX) Vision
+# RustQ — Future User Experience (UX) & Compatibility Vision
 
 This document outlines the planned direction for future versions of **RustQ**, aiming to make virtual machines approachable for anyone without sacrificing the low-level control experienced users expect.
 
-## 1. User-Friendly Experience by Default (Simple Mode)
+## Core Philosophy
 
-RustQ's default workflow should let users create and run virtual machines without requiring QEMU internals or virtualization jargon (`-cpu`, `pflash`, `kernel-irqchip`, `virtio-vga`, `q35`, etc.):
+> **The user decides which machine they want to run. RustQ decides how to configure it so it runs as well as possible on their hardware.**
 
-- **Clear, guided language**: straightforward prompts such as *"Which system are you installing?"* and *"How many resources do you want to allocate?"*, paired with brief, plain-language explanations.
-- **Frictionless optimal defaults**: ready-to-boot configurations in one click tailored to the chosen OS profile (Windows, Linux Desktop, Linux Server, Light Lab) and the host machine's actual hardware.
-- **Everyday actions front and center**: start, pause, shut down, take a restore point (snapshot), clone, or swap an ISO without exposing internal flags.
+For example, when someone wants to install **Windows 11**:
 
-## 2. Comprehensive Auto-Detection & Proactive Error Prevention
+1. The user selects **Windows 11**.
+2. RustQ analyzes the host hardware.
+3. It detects CPU topology, architecture, memory, available accelerators, and processor features.
+4. It checks the installed QEMU version and probes live environment capabilities.
+5. It selects a validated, compatible configuration for that specific machine.
+6. It verifies all prerequisites before launching.
+7. It prepares and starts the virtual machine.
 
-Instead of waiting for QEMU to fail with cryptic console errors, RustQ will evolve toward a **preventive diagnostics and auto-healing engine**:
+In **Simple Mode**, the user never needs to know what `-cpu`, `kernel-irqchip`, `pflash`, or `virtio-vga` mean. In **Advanced Mode**, every one of those parameters remains accessible and editable.
 
-- **Full host environment detection**:
-  - Exact host OS and build (Windows 10 vs. Windows 11, Linux KVM, macOS HVF).
-  - Installed QEMU version (to apply or skip version-specific workarounds, such as behavioral differences across QEMU 9.x, 10.x, and 11.x).
-  - CPU architecture and topology (Intel hybrid P+E, standard Intel, AMD Ryzen/EPYC, Apple Silicon / ARM64).
-  - Hypervisor availability and permissions (WHPX/Hyper-V enabled on Windows, `/dev/kvm` access on Linux).
-  - Automatic ISO inspection (Windows 11, Linux distributions, etc.) to configure UEFI/BIOS firmware, boot order, and baseline CPU/RAM requirements.
-- **Pre-Flight Checks**:
-  - Verify before launching QEMU that OVMF firmware is present, disk and ISO paths are accessible, allocated RAM is safe, and the accelerator + QEMU version + CPU combination is known-good.
-  - Surface plain-language guidance whenever a system prerequisite is missing (for example, enabling *Windows Hypervisor Platform*) with direct steps to resolve it.
-- **Automatic Error Analysis (Auto-Healing)**:
-  - Recognize known `stderr` failure patterns and boot stalls automatically (such as `VP exit code 4`, `pflash` failures, CPU model incompatibilities, or missing hardware acceleration).
-  - Present a clear diagnosis with a **"Apply recommended fix & retry"** button instead of forcing the user to research QEMU flags.
+---
 
-## 3. Clear Separation: Simple Mode vs. Advanced Mode
+## 1. Clear Separation: Simple Mode vs. Advanced Mode
 
 RustQ will provide a clean toggle (globally in **Settings** and/or per VM) between two levels of control:
 
 - **Simple Mode (default)**:
-  - Hides low-level technical details (`-cpu`, `kernel-irqchip`, raw QEMU arguments, full command preview).
-  - Keeps everything managed automatically by RustQ's compatibility engine.
+  - Uses plain, guided language (*"Which system are you installing?"*, *"How many resources do you want to allocate?"*).
+  - Hides low-level QEMU flags (`-cpu`, `kernel-irqchip`, raw QEMU arguments, full command preview).
+  - Keeps everyday actions front and center: start, pause, shut down, snapshots, clone, and ISO switching.
 - **Advanced Mode (Power User)**:
-  - Unlocks the visual QEMU parameter studio, manual CPU model selection, `kernel-irqchip` control, Hyper-V enlightenments, custom flag chips, one-click diagnostic presets, exact command preview, and the detailed live log console.
-  - Enables full transparency for debugging, experimenting, and fine-tuning complex VMs.
+  - Unlocks the visual QEMU parameter studio, manual CPU model selection, `kernel-irqchip` control, Hyper-V enlightenments, custom flag chips, one-click diagnostic presets, exact command preview, and the live log console.
+  - Preserves full transparency for debugging, experimenting, and fine-tuning complex VMs.
+
+---
+
+## 2. The Core Engine: `rustq-compat`
+
+Rather than scattering ad-hoc workarounds across the UI or command builder, RustQ will introduce a dedicated, UI-independent compatibility engine (provisionally named **`rustq-compat`**) as a central piece of the workspace architecture.
+
+`rustq-compat` evaluates three dimensions before producing a recommended configuration:
+
+1. **Host Hardware**: CPU model, architecture, hybrid P+E core topology (Intel 12th–14th Gen / Core Ultra, AMD Ryzen/EPYC, Apple Silicon / ARM64), available RAM, exposed CPU flags, and hardware virtualization support.
+2. **Operating System & Environment**: Host OS and build (Windows 10/11, Linux, macOS), WHPX/Hyper-V state, `/dev/kvm` or HVF permissions, drivers, and platform features.
+3. **QEMU & Guest Environment**: Not only the QEMU version number, but **live probed capabilities** (`-machine help`, `-cpu help`, `-device help`, available OVMF/Secure Boot firmware, and `swtpm` availability), matched against the target guest OS requirements.
+
+This allows two PCs running the same guest (such as Windows 11) to automatically receive different configurations whenever their CPUs, QEMU builds, or hypervisor environments require it.
+
+> **Important guardrail**: Recommendations documented for QEMU/KVM must **never** be blindly transplanted onto Windows WHPX. KVM, WHPX, HVF, and TCG are distinct acceleration backends with different constraints and known limitations (including WHPX MMIO/SIMD and split-pflash/SMM caveats).
+
+---
+
+## 3. Proactive Error Handling (Three-Level Model)
+
+Instead of letting QEMU fail with cryptic `stderr` messages, RustQ will handle errors across three progressive levels:
+
+### Level 1 — Prevention (Pre-Flight Checks)
+Before launching QEMU, verify every prerequisite that could cause a failure or boot hang:
+- *Windows Hypervisor Platform* (WHPX) or `/dev/kvm` is missing or inaccessible.
+- Required UEFI / Secure Boot OVMF firmware files are missing.
+- The selected accelerator + CPU model combination is incompatible.
+- A requested feature or device is not supported by the installed QEMU build.
+- Requested RAM exceeds safely available host memory.
+- TPM 2.0 (`swtpm`) is unavailable when the selected profile requires it.
+
+### Level 2 — Evidence-Based Diagnostics
+When a failure occurs, RustQ parses QEMU output and exit status instead of showing raw logs alone, presenting:
+- **Detected issue** (plain-language summary, e.g., *"QEMU could not initialize WHPX acceleration"*).
+- **Cause** — explicitly distinguishing between a **confirmed cause** and a **possible cause** based on actual evidence.
+- **Proposed solution** — clear, actionable steps or a direct fix action (e.g., enabling *Windows Hypervisor Platform*).
+
+### Level 3 — Safe Automatic Recovery
+When a known boot failure or stall occurs, RustQ can offer or execute guided recovery by applying a validated fallback configuration and retrying the launch, strictly bounded by safety rules:
+- Modify **only one variable at a time** so the effective fix is identifiable.
+- Always **preserve the user's original configuration** (reversible at any time).
+- **Never perform destructive changes** automatically (never touch virtual disks, NVRAM data, or snapshots without explicit consent).
+
+---
+
+## 4. Compatibility Knowledge Base
+
+To learn from real-world QEMU issues without turning a single machine's workaround into a broken global rule, RustQ will maintain a structured, UI-independent **Compatibility Knowledge Base**.
+
+Each entry captures:
+
+| Field | Example |
+| :--- | :--- |
+| **Guest OS** | Windows 11 |
+| **Accelerator** | WHPX |
+| **Host CPU** | Intel Hybrid (P+E) |
+| **QEMU** | Affected version / capability signature |
+| **Issue** | Boot hang on TianoCore splash |
+| **Configuration** | Incompatible CPU / irqchip profile |
+| **Solution** | Validated alternative profile |
+| **Status** | Reproduced / Fixed |
+
+Every rule carries an explicit **confidence tier**:
+- **Confirmed via testing** — verified directly in controlled test environments.
+- **Reproduced by users** — consistently reported across multiple real-world setups.
+- **Hypothesis pending validation** — tracked for investigation, never applied silently as a universal default.
+
+---
+
+## 5. Zero-Friction Auxiliary Components (`swtpm` / TPM 2.0)
+
+Users should never have to hunt for or manually compile auxiliary binaries just to boot a modern OS:
+
+- **QEMU runtime**: Continues to be downloaded externally or imported as a portable package (keeping the RustQ repository lightweight and decoupled from upstream QEMU releases).
+- **TPM 2.0 (`swtpm`)**: On Windows—where standard QEMU installers typically omit `swtpm.exe`—RustQ should make TPM 2.0 seamless in the future, either by **compiling and bundling `swtpm.exe` automatically in CI** inside the portable Windows artifact, or by **downloading a verified `swtpm` binary on demand** directly from the app.

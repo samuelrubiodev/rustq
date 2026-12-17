@@ -99,6 +99,28 @@ Every rule carries an explicit **confidence tier**:
 - **Reproduced by users** — consistently reported across multiple real-world setups.
 - **Hypothesis pending validation** — tracked for investigation, never applied silently as a universal default.
 
+### Documented Real-World Incidents (Seed Entries for `rustq-compat`)
+
+#### KB-001: WHPX + Secure Boot OVMF (`edk2-x86_64-secure-code.fd`) Black Screen (`Display output is not active.`)
+
+| Field | Details |
+| :--- | :--- |
+| **Guest OS** | Windows 11 (25H2 x64) / Any UEFI guest with Secure Boot enabled |
+| **Accelerator** | WHPX (Windows Hypervisor Platform) |
+| **Host CPU** | Observed on 13th Gen Intel Core i7-13620H (Intel Hybrid P+E), applies broadly to WHPX hosts |
+| **QEMU** | QEMU 11.1.0 (Windows x64 portable, `edk2-x86_64-secure-code.fd` compiled with `SMM_REQUIRE=TRUE`) |
+| **Issue** | QEMU window opens and stays stuck indefinitely on `Display output is not active.` before reaching the TianoCore UEFI splash screen (accompanied only by `warning: Ignoring request for interrupt vector 0`). |
+| **Root Cause** | Upstream `edk2-x86_64-secure-code.fd` is built with `SMM_REQUIRE=TRUE` and requires `-machine q35,smm=on` plus split `cfi.pflash01` (`secure=on`). Because WHPX does not support SMM + split `pflash`, launching the Secure Boot firmware image via `-bios` without `smm=on` causes OVMF to halt immediately in early boot before GOP display initialization. |
+| **Configuration** | `-machine q35 -accel whpx -bios ovmf-whpx-secboot.fd` (combined from `edk2-x86_64-secure-code.fd`) |
+| **Solution** | Under WHPX, fall back to standard non-SMM UEFI firmware (`edk2-x86_64-code.fd`) with a clear diagnostic warning; reserve strict Secure Boot (`edk2-x86_64-secure-code.fd` + `q35,smm=on` + `pflash`) for accelerators that support SMM (KVM, TCG). |
+| **Status** | Reproduced & Fixed (`64078d3` in `crates/rustq-qemu/src/runner.rs`) |
+| **Confidence Tier** | **Confirmed via testing** |
+
+**Target `rustq-compat` Behavior for KB-001:**
+- **Level 1 (Prevention)**: Before launch—and directly in the VM Hardware UI—detect `accelerator == WHPX && secure_boot == true`, explain clearly that WHPX lacks SMM + `pflash` support for `edk2-x86_64-secure-code.fd`, and either prevent selecting the broken combination or explicitly show that standard UEFI will be used under WHPX.
+- **Level 2 (Evidence-Based Diagnostics)**: If a user forces custom Secure Boot flags under WHPX and QEMU stalls with no display output, flag the confirmed cause (*Secure Boot OVMF firmware halted due to missing SMM under WHPX*) instead of leaving the user staring at `"Display output is not active."`.
+- **Level 3 (Safe Automatic Recovery)**: Offer a one-click reversible fallback to standard UEFI (`edk2-x86_64-code.fd`) under WHPX, or switching the accelerator to TCG if strict Secure Boot verification is mandatory, while preserving the original VM specification.
+
 ---
 
 ## 5. Zero-Friction Auxiliary Components (`swtpm` / TPM 2.0)

@@ -32,6 +32,9 @@ pub trait QemuDetector: Send + Sync {
 /// Runtime download, verification, and portable installation port implemented by `rustq-runtime`.
 pub trait RuntimeManager: Send + Sync {
     fn current_install_plan(&self) -> CoreResult<RuntimeInstallPlan>;
+    /// Fetches the latest `runtime-manifest.toml` from the official release channel,
+    /// caches it locally, and returns the updated install plan for the current platform.
+    fn refresh_remote_manifest(&self) -> CoreResult<RuntimeInstallPlan>;
     fn install_runtime(
         &self,
         on_progress: &(dyn Fn(RuntimeInstallStage) + Send + Sync),

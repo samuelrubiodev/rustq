@@ -54,16 +54,53 @@ impl QemuCommandBuilder {
         qmp_port: Option<u16>,
         ovmf: Option<(&Path, Option<&Path>)>,
     ) -> CoreResult<Vec<String>> {
+        Self::build_run_args_with_options(
+            spec,
+            resolved_accelerator,
+            host_cpu_profile,
+            qmp_port,
+            ovmf,
+            None,
+        )
+    }
+
+    /// Builds complete QEMU launch arguments including optional Secure Boot SMM protection
+    /// and a virtual TPM 2.0 `swtpm` emulator socket.
+    pub fn build_run_args_with_options(
+        spec: &VmSpec,
+        resolved_accelerator: AcceleratorKind,
+        host_cpu_profile: HostCpuProfile,
+        qmp_port: Option<u16>,
+        ovmf: Option<(&Path, Option<&Path>)>,
+        tpm_socket: Option<&Path>,
+    ) -> CoreResult<Vec<String>> {
         spec.validate()?;
 
         let mut args = vec!["-name".to_string(), spec.name.clone()];
+        let enable_smm_secboot = spec.architecture == Architecture::X86_64
+            && spec.firmware == FirmwareMode::Uefi
+            && spec.security.secure_boot
+            && resolved_accelerator != AcceleratorKind::Whpx;
 
         if spec.architecture == Architecture::X86_64 {
             args.push("-machine".to_string());
-            args.push("q35".to_string());
+            if enable_smm_secboot {
+                args.push("q35,smm=on".to_string());
+            } else {
+                args.push("q35".to_string());
+            }
         } else {
             args.push("-machine".to_string());
             args.push("virt".to_string());
+        }
+
+        if enable_smm_secboot {
+            args.extend([
+                "-global".to_string(),
+                "driver=cfi.pflash01,property=secure,value=on".to_string(),
+                "-global".to_string(),
+                "ICH9-LPC.disable_s3=1".to_string(),
+            ]);
         }
 
         if let Some(accel_flag) = resolved_accelerator.qemu_flag() {
@@ -167,10 +204,10 @@ impl QemuCommandBuilder {
             spec.guest_resolution.width, spec.guest_resolution.height
         ));
 
-        // Use zoom-to-fit so guest resolutions scale cleanly inside the host window without clipping.
+        // Use zoom-to-fit on GTK (Windows/Linux); macOS Cocoa does not accept `zoom-to-fit=on`.
         args.push("-display".to_string());
         #[cfg(target_os = "macos")]
-        args.push("cocoa,zoom-to-fit=on".to_string());
+        args.push("cocoa".to_string());
         #[cfg(not(target_os = "macos"))]
         args.push("gtk,zoom-to-fit=on".to_string());
 
@@ -201,6 +238,22 @@ impl QemuCommandBuilder {
                 args.push("-device".to_string());
                 args.push(format!("{},netdev=net0", spec.network.model.qemu_device()));
             }
+        }
+
+        if spec.security.tpm_enabled
+            && let Some(socket_path) = tpm_socket
+        {
+            args.extend([
+                "-chardev".to_string(),
+                format!("socket,id=chrtpm,path={}", socket_path.display()),
+                "-tpmdev".to_string(),
+                "emulator,id=tpm0,chardev=chrtpm".to_string(),
+                "-device".to_string(),
+                format!(
+                    "{},tpmdev=tpm0",
+                    spec.security.tpm_model.qemu_device(spec.architecture)
+                ),
+            ]);
         }
 
         for extra_arg in &spec.qemu_tuning.extra_args {

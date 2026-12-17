@@ -1,5 +1,7 @@
 use gpui::{Context, IntoElement, SharedString, div, prelude::*, px};
-use rustq_core::{AcceleratorKind, Architecture, DiskFormat, FirmwareMode, Resolution, VmPreset};
+use rustq_core::{
+    AcceleratorKind, Architecture, DiskFormat, FirmwareMode, Resolution, TpmModel, VmPreset,
+};
 
 use crate::app::{RustQApp, slugify_preview};
 use crate::components::{
@@ -52,11 +54,17 @@ fn build_draft_command_preview(app: &RustQApp, slug: &str) -> String {
         .map(|i| i.system_x86_64.display().to_string())
         .unwrap_or_else(|| "qemu-system-x86_64".to_string());
     let disk_path = format!("data/machines/{slug}/disk.{}", draft.disk_format.as_str());
+    let enable_smm_secboot = draft.architecture == Architecture::X86_64
+        && draft.firmware == FirmwareMode::Uefi
+        && draft.security.secure_boot
+        && resolved_accel != AcceleratorKind::Whpx;
     let mut parts = vec![
         binary,
         "-machine".into(),
         if draft.architecture == Architecture::Aarch64 {
             "virt".into()
+        } else if enable_smm_secboot {
+            "q35,smm=on".into()
         } else {
             "q35".into()
         },
@@ -84,6 +92,19 @@ fn build_draft_command_preview(app: &RustQApp, slug: &str) -> String {
         parts.push(iso.display().to_string());
         parts.push("-boot".into());
         parts.push("d".into());
+    }
+    if draft.security.tpm_enabled {
+        parts.push("-chardev".into());
+        parts.push(format!(
+            "socket,id=chrtpm,path=data/machines/{slug}/tpm2/swtpm.sock"
+        ));
+        parts.push("-tpmdev".into());
+        parts.push("emulator,id=tpm0,chardev=chrtpm".into());
+        parts.push("-device".into());
+        parts.push(format!(
+            "{},tpmdev=tpm0",
+            draft.security.tpm_model.qemu_device(draft.architecture)
+        ));
     }
     parts.join(" ")
 }
@@ -790,13 +811,123 @@ pub fn render_create_vm(
                                                                             theme,
                                                                             on_app(cx, move |this, cx| {
                                                                                 this.update_vm_draft(
-                                                                                    |d| d.firmware = fw,
+                                                                                    |d| {
+                                                                                        d.firmware = fw;
+                                                                                        if fw != FirmwareMode::Uefi {
+                                                                                            d.security.secure_boot = false;
+                                                                                        }
+                                                                                    },
                                                                                     cx,
                                                                                 );
                                                                             }),
                                                                         )
                                                                     }),
                                                                 ),
+                                                            ),
+                                                    )
+                                                    .child(
+                                                        // Security toggles: Secure Boot & TPM 2.0
+                                                        div()
+                                                            .flex()
+                                                            .flex_col()
+                                                            .gap(px(8.0))
+                                                            .child(
+                                                                div()
+                                                                    .text_xs()
+                                                                    .text_color(
+                                                                        theme.text_secondary,
+                                                                    )
+                                                                    .child(
+                                                                        t.t("dashboard.field_security")
+                                                                            .to_string(),
+                                                                    ),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .flex()
+                                                                    .flex_wrap()
+                                                                    .gap(px(6.0))
+                                                                    .child(segmented_option(
+                                                                        "create-secboot-toggle",
+                                                                        t.t("dashboard.secure_boot_label")
+                                                                            .to_string(),
+                                                                        draft.security.secure_boot,
+                                                                        theme,
+                                                                        on_app(cx, |this, cx| {
+                                                                            this.update_vm_draft(
+                                                                                |d| {
+                                                                                    d.security.secure_boot =
+                                                                                        !d.security.secure_boot;
+                                                                                    if d.security.secure_boot {
+                                                                                        d.firmware = FirmwareMode::Uefi;
+                                                                                    }
+                                                                                },
+                                                                                cx,
+                                                                            );
+                                                                        }),
+                                                                    ))
+                                                                    .child(segmented_option(
+                                                                        "create-tpm-toggle",
+                                                                        t.t("dashboard.tpm_label")
+                                                                            .to_string(),
+                                                                        draft.security.tpm_enabled,
+                                                                        theme,
+                                                                        on_app(cx, |this, cx| {
+                                                                            this.update_vm_draft(
+                                                                                |d| {
+                                                                                    d.security.tpm_enabled =
+                                                                                        !d.security.tpm_enabled;
+                                                                                },
+                                                                                cx,
+                                                                            );
+                                                                        }),
+                                                                    )),
+                                                            )
+                                                            .when(draft.security.tpm_enabled, |el| {
+                                                                el.child(
+                                                                    div()
+                                                                        .flex()
+                                                                        .flex_wrap()
+                                                                        .items_center()
+                                                                        .gap(px(6.0))
+                                                                        .child(
+                                                                            div()
+                                                                                .text_size(px(11.0))
+                                                                                .text_color(theme.text_muted)
+                                                                                .child(
+                                                                                    t.t("dashboard.tpm_model_label")
+                                                                                        .to_string(),
+                                                                                ),
+                                                                        )
+                                                                        .children(
+                                                                            TpmModel::ALL.into_iter().map(|model| {
+                                                                                segmented_option(
+                                                                                    SharedString::from(format!(
+                                                                                        "create-tpm-model-{}",
+                                                                                        model.label()
+                                                                                    )),
+                                                                                    model.label().to_string(),
+                                                                                    draft.security.tpm_model == model,
+                                                                                    theme,
+                                                                                    on_app(cx, move |this, cx| {
+                                                                                        this.update_vm_draft(
+                                                                                            |d| d.security.tpm_model = model,
+                                                                                            cx,
+                                                                                        );
+                                                                                    }),
+                                                                                )
+                                                                            }),
+                                                                        ),
+                                                                )
+                                                            })
+                                                            .child(
+                                                                div()
+                                                                    .text_size(px(11.0))
+                                                                    .text_color(theme.text_muted)
+                                                                    .child(
+                                                                        t.t("dashboard.tpm_hint")
+                                                                            .to_string(),
+                                                                    ),
                                                             ),
                                                     )
                                                     .child(
@@ -990,6 +1121,24 @@ pub fn render_create_vm(
                                             t.t("dashboard.field_accel").to_string(),
                                             accel_text,
                                             Some(theme.success),
+                                            theme,
+                                        ))
+                                        .child(inspector_row(
+                                            t.t("dashboard.field_security").to_string(),
+                                            {
+                                                let mut tags = vec![draft.firmware.label().to_string()];
+                                                if draft.security.secure_boot {
+                                                    tags.push("Secure Boot".into());
+                                                }
+                                                if draft.security.tpm_enabled {
+                                                    tags.push(format!(
+                                                        "TPM 2.0 ({})",
+                                                        draft.security.tpm_model.label()
+                                                    ));
+                                                }
+                                                tags.join(" · ")
+                                            },
+                                            None,
                                             theme,
                                         ))
                                         .child(inspector_row(

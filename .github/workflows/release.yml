@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.1.0). Defaults to v<Cargo.toml version>."
+        description: "Release tag (e.g. v0.4.0). Defaults to v<Cargo.toml version>."
         required: false
         type: string
       draft:
@@ -33,8 +33,7 @@ jobs:
       size_mib: ${{ steps.package.outputs.size_mib }}
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
       - name: Resolve release tag
         id: meta
@@ -56,19 +55,12 @@ jobs:
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "zip_name=$zipName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
-      - name: Install Rust stable toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --locked
+      - run: cargo build --release --locked --bin RustQ
 
-      - name: Cache Cargo dependencies
-        uses: Swatinem/rust-cache@v2
-
-      - name: Run workspace unit tests
-        run: cargo test --workspace --locked
-
-      - name: Build release binary
-        run: cargo build --release --locked --bin RustQ
-
-      - name: Package portable ZIP and SHA-256 checksum
+      - name: Package portable ZIP and SHA-256
         id: package
         shell: pwsh
         run: |
@@ -86,127 +78,116 @@ jobs:
           if (Test-Path "README.md") { Copy-Item "README.md" "$stage/README.md" }
 
           Compress-Archive -Path "$stage" -DestinationPath $zipPath -Force
-
           $hash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $zipName" | Out-File -FilePath $shaPath -NoNewline -Encoding ascii
-
-          $sizeBytes = (Get-Item $zipPath).Length
-          $sizeMib = [math]::Round($sizeBytes / 1MB, 2)
+          $sizeMib = [math]::Round((Get-Item $zipPath).Length / 1MB, 2)
 
           "sha256=$hash" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "size_mib=$sizeMib" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
-      - name: Upload release assets
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: release-assets
+          name: release-assets-windows
           path: |
             dist/${{ steps.meta.outputs.zip_name }}
             dist/${{ steps.meta.outputs.zip_name }}.sha256
           retention-days: 7
 
+  build-unix:
+    name: Build ${{ matrix.label }} Portable
+    needs: [build-windows]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Linux x64
+            os: ubuntu-24.04
+            platform: linux
+          - label: macOS ARM64
+            os: macos-15
+            platform: macos
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux GPUI system dependencies
+        if: ${{ matrix.platform == 'linux' }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libfontconfig1-dev libfreetype6-dev libvulkan-dev libssl-dev libasound2-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --locked
+      - run: cargo build --release --locked --bin RustQ
+
+      - name: Package portable tar.gz and SHA-256
+        run: |
+          chmod +x scripts/package-rustq-unix.sh
+          ./scripts/package-rustq-unix.sh "${{ needs.build-windows.outputs.tag }}" target/release/RustQ dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-assets-${{ matrix.platform }}
+          path: |
+            dist/*.tar.gz
+            dist/*.sha256
+          retention-days: 7
+
   publish-release:
     name: Publish GitHub Release
     runs-on: ubuntu-24.04
-    needs: [build-windows]
+    needs: [build-windows, build-unix]
 
     steps:
-      - name: Checkout full git history
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Download release assets
-        uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
-          name: release-assets
+          pattern: release-assets-*
           path: release-assets
+          merge-multiple: true
 
-      - name: Generate release notes
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.build-windows.outputs.tag }}
-          ZIP_NAME: ${{ needs.build-windows.outputs.zip_name }}
-          ZIP_SHA256: ${{ needs.build-windows.outputs.sha256 }}
-          ZIP_SIZE_MIB: ${{ needs.build-windows.outputs.size_mib }}
-        run: |
-          set -euo pipefail
-
-          PREV_TAG=$(git tag --sort=-v:refname | grep -v "^${RELEASE_TAG}$" | head -n 1 || true)
-
-          cat <<EOF > release-notes.md
-          ## Downloads
-
-          | File | Platform | Size | SHA-256 |
-          | --- | --- | --- | --- |
-          | \`${ZIP_NAME}\` | Windows x64 (Portable) | ${ZIP_SIZE_MIB} MiB | \`${ZIP_SHA256}\` |
-
-          ### Quick Start (Windows x64)
-          1. Download and extract \`${ZIP_NAME}\`.
-          2. Run \`RustQ.exe\` (portable mode is pre-enabled via \`portable.flag\`).
-          3. RustQ automatically detects an existing QEMU installation, or you can import a portable QEMU ZIP from **Downloads & Engine**.
-
-          EOF
-
-          # Try GitHub's native categorized release notes (based on merged PRs and .github/release.yml)
-          API_ARGS=(-f "tag_name=${RELEASE_TAG}" -f "target_commitish=${GITHUB_SHA}")
-          if [ -n "${PREV_TAG}" ]; then
-            API_ARGS+=(-f "previous_tag_name=${PREV_TAG}")
-          fi
-
-          GH_NOTES=$(gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" "${API_ARGS[@]}" --jq '.body' 2>/dev/null || true)
-
-          if [ -n "${GH_NOTES}" ]; then
-            echo "${GH_NOTES}" >> release-notes.md
-            echo "" >> release-notes.md
-          fi
-
-          # Append categorized commit summary since previous tag for direct commits
-          if [ -n "${PREV_TAG}" ]; then
-            RANGE="${PREV_TAG}..HEAD"
-          else
-            RANGE="HEAD"
-          fi
-
-          FEATS=$(git log "${RANGE}" --no-merges --grep='^feat' --pretty=format:'- %s (`%h`)' || true)
-          FIXES=$(git log "${RANGE}" --no-merges --grep='^fix' --pretty=format:'- %s (`%h`)' || true)
-          OTHER=$(git log "${RANGE}" --no-merges --invert-grep --grep='^feat' --grep='^fix' --pretty=format:'- %s (`%h`)' || true)
-
-          if [ -n "${FEATS}${FIXES}${OTHER}" ]; then
-            echo "## Commit Summary" >> release-notes.md
-            echo "" >> release-notes.md
-            if [ -n "${FEATS}" ]; then
-              echo "### Features" >> release-notes.md
-              echo "${FEATS}" >> release-notes.md
-              echo "" >> release-notes.md
-            fi
-            if [ -n "${FIXES}" ]; then
-              echo "### Fixes" >> release-notes.md
-              echo "${FIXES}" >> release-notes.md
-              echo "" >> release-notes.md
-            fi
-            if [ -n "${OTHER}" ]; then
-              echo "### Maintenance & Docs" >> release-notes.md
-              echo "${OTHER}" >> release-notes.md
-              echo "" >> release-notes.md
-            fi
-          fi
-
-      - name: Create or update GitHub Release
+      - name: Generate release notes and publish
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.build-windows.outputs.tag }}
           IS_DRAFT: ${{ inputs.draft == true }}
         run: |
           set -euo pipefail
+          PREV_TAG=$(git tag --sort=-v:refname | grep -v "^${RELEASE_TAG}$" | head -n 1 || true)
+
+          {
+            echo "## Downloads"
+            echo ""
+            echo "| File | SHA-256 |"
+            echo "| --- | --- |"
+            for sha_file in release-assets/*.sha256; do
+              HASH=$(awk '{print $1}' "$sha_file")
+              FILE=$(awk '{print $2}' "$sha_file")
+              echo "| \`${FILE}\` | \`${HASH}\` |"
+            done
+            echo ""
+          } > release-notes.md
+
+          API_ARGS=(-f "tag_name=${RELEASE_TAG}" -f "target_commitish=${GITHUB_SHA}")
+          if [ -n "${PREV_TAG}" ]; then
+            API_ARGS+=(-f "previous_tag_name=${PREV_TAG}")
+          fi
+          GH_NOTES=$(gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" "${API_ARGS[@]}" --jq '.body' 2>/dev/null || true)
+          if [ -n "${GH_NOTES}" ]; then
+            echo "${GH_NOTES}" >> release-notes.md
+          fi
 
           FLAGS=(--title "RustQ ${RELEASE_TAG}" --notes-file release-notes.md)
-          if [[ "${RELEASE_TAG}" == *-* ]]; then
-            FLAGS+=(--prerelease)
-          fi
-          if [ "${IS_DRAFT}" = "true" ]; then
-            FLAGS+=(--draft)
-          fi
+          if [[ "${RELEASE_TAG}" == *-* ]]; then FLAGS+=(--prerelease); fi
+          if [ "${IS_DRAFT}" = "true" ]; then FLAGS+=(--draft); fi
 
           if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
             gh release edit "${RELEASE_TAG}" "${FLAGS[@]}"

@@ -169,6 +169,52 @@ impl FirmwareMode {
     }
 }
 
+/// Virtual TPM 2.0 device interface exposed to the guest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TpmModel {
+    /// Command Response Buffer (`tpm-crb`, recommended for TPM 2.0 & Windows 11 on x86_64).
+    #[default]
+    Crb,
+    /// TPM Interface Specification (`tpm-tis` on x86_64, `tpm-tis-device` on aarch64).
+    Tis,
+}
+
+impl TpmModel {
+    pub const ALL: [TpmModel; 2] = [TpmModel::Crb, TpmModel::Tis];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Crb => "tpm-crb",
+            Self::Tis => "tpm-tis",
+        }
+    }
+
+    pub fn qemu_device(self, arch: Architecture) -> &'static str {
+        match arch {
+            Architecture::Aarch64 => "tpm-tis-device",
+            Architecture::X86_64 => match self {
+                Self::Crb => "tpm-crb",
+                Self::Tis => "tpm-tis",
+            },
+        }
+    }
+}
+
+/// Per-VM firmware security and virtual TPM 2.0 configuration persisted in `vm.toml`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+pub struct SecurityConfig {
+    /// Enable UEFI Secure Boot (requires `FirmwareMode::Uefi`).
+    #[serde(default)]
+    pub secure_boot: bool,
+    /// Attach an emulated TPM 2.0 device backed by `swtpm`.
+    #[serde(default)]
+    pub tpm_enabled: bool,
+    /// Guest TPM 2.0 hardware interface model.
+    #[serde(default)]
+    pub tpm_model: TpmModel,
+}
+
 /// Boot device priority order passed to QEMU `-boot`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -848,6 +894,7 @@ pub struct CreateVmRequest {
     pub firmware: FirmwareMode,
     pub boot_order: BootOrder,
     pub network: NetworkConfig,
+    pub security: SecurityConfig,
 }
 
 impl CreateVmRequest {
@@ -879,6 +926,7 @@ impl CreateVmRequest {
             boot_order: self.boot_order,
             network: self.network.clone(),
             qemu_tuning: QemuTuningConfig::default(),
+            security: self.security,
         };
         spec.validate()?;
         Ok(spec)
@@ -909,6 +957,8 @@ pub struct VmSpec {
     pub network: NetworkConfig,
     #[serde(default)]
     pub qemu_tuning: QemuTuningConfig,
+    #[serde(default)]
+    pub security: SecurityConfig,
 }
 
 impl VmSpec {
@@ -958,6 +1008,11 @@ impl VmSpec {
                     "Extra disk path cannot be empty".into(),
                 ));
             }
+        }
+        if self.security.secure_boot && self.firmware != FirmwareMode::Uefi {
+            return Err(CoreError::Validation(
+                "Secure Boot requires UEFI (OVMF) firmware".into(),
+            ));
         }
         self.network.validate()?;
         Ok(())
@@ -1019,9 +1074,20 @@ pub struct HostCapabilities {
     pub available_accelerators: Vec<AcceleratorKind>,
     pub cpu_model: Option<String>,
     pub cpu_profile: HostCpuProfile,
+    /// Optional actionable diagnostic when a native hypervisor (e.g. `/dev/kvm`, HVF) is unavailable or lacks permissions.
+    pub hypervisor_note: Option<String>,
 }
 
 impl HostCapabilities {
+    /// Returns the native guest architecture matching this host CPU (`aarch64` on ARM64, otherwise `x86_64`).
+    pub fn default_architecture(&self) -> Architecture {
+        if self.arch.eq_ignore_ascii_case("aarch64") || self.arch.eq_ignore_ascii_case("arm64") {
+            Architecture::Aarch64
+        } else {
+            Architecture::X86_64
+        }
+    }
+
     /// Returns detected host RAM rounded to the nearest whole GiB (minimum 1 GiB).
     pub fn total_memory_gib(&self) -> Option<u32> {
         self.total_memory_mib
@@ -1089,6 +1155,8 @@ pub struct RuntimeInstallPlan {
     pub archive_size_bytes: u64,
     pub destination_dir: PathBuf,
     pub expected_binaries: Vec<String>,
+    #[serde(default)]
+    pub published: bool,
 }
 
 /// Progress update emitted during a runtime download/install operation.

@@ -4,6 +4,7 @@ pub mod disk;
 pub mod firmware;
 pub mod qmp;
 pub mod runner;
+pub mod tpm;
 pub mod version;
 
 pub use command::QemuCommandBuilder;
@@ -12,6 +13,7 @@ pub use disk::QemuDiskManager;
 pub use firmware::OvmfLocator;
 pub use qmp::QmpClient;
 pub use runner::LocalVmProcessManager;
+pub use tpm::{SwtpmLocator, SwtpmProcess};
 pub use version::parse_qemu_version;
 
 #[cfg(test)]
@@ -24,8 +26,8 @@ mod tests {
         AcceleratorKind, AppDirectories, AppSettings, Architecture, BootOrder, CpuModelPreset,
         DiskFormat, FirmwareMode, HostCapabilities, HostCpuProfile, NetworkConfig, NetworkMode,
         NicModel, PlatformProvider, PortForwardRule, PortProtocol, QemuDetectionReport,
-        QemuDetector, QemuSource, QemuTuningConfig, Resolution, StorageMode, VmProcessManager,
-        VmSpec, WhpxIrqchipMode,
+        QemuDetector, QemuSource, QemuTuningConfig, Resolution, SecurityConfig, StorageMode,
+        TpmModel, VmProcessManager, VmSpec, WhpxIrqchipMode,
     };
     use tempfile::tempdir;
 
@@ -51,6 +53,7 @@ mod tests {
                 available_accelerators: vec![AcceleratorKind::Auto, AcceleratorKind::Tcg],
                 cpu_model: Some("Test CPU".into()),
                 cpu_profile: HostCpuProfile::Generic,
+                hypervisor_note: None,
             }
         }
 
@@ -101,6 +104,7 @@ mod tests {
             boot_order: BootOrder::DiskThenIso,
             network: NetworkConfig::default(),
             qemu_tuning: QemuTuningConfig::default(),
+            security: SecurityConfig::default(),
         }
     }
 
@@ -205,6 +209,9 @@ mod tests {
         assert!(args.contains(&"none".to_string()));
         assert!(args.contains(&"virtio-vga,edid=on,xres=1920,yres=1080".to_string()));
         assert!(args.contains(&"-display".to_string()));
+        #[cfg(target_os = "macos")]
+        assert!(args.contains(&"cocoa".to_string()));
+        #[cfg(not(target_os = "macos"))]
         assert!(args.iter().any(|a| a.contains("zoom-to-fit=on")));
         assert!(args.contains(&"qemu-xhci".to_string()));
         assert!(args.contains(&"usb-tablet".to_string()));
@@ -455,5 +462,116 @@ mod tests {
         assert!(args.contains(&"-bios".to_string()));
         assert!(args.contains(&combined.display().to_string()));
         assert!(!args.iter().any(|a| a.contains("if=pflash")));
+    }
+
+    #[test]
+    fn builds_secure_boot_smm_and_tpm2_arguments_for_kvm_and_whpx() {
+        let mut spec = sample_spec();
+        spec.firmware = FirmwareMode::Uefi;
+        spec.security = SecurityConfig {
+            secure_boot: true,
+            tpm_enabled: true,
+            tpm_model: TpmModel::Crb,
+        };
+
+        let code = Path::new("/fw/OVMF_CODE_4M.secboot.fd");
+        let vars = Path::new("/vms/win11/ovmf-secboot-vars.fd");
+        let sock = Path::new("/vms/win11/tpm2/swtpm.sock");
+
+        let kvm_args = QemuCommandBuilder::build_run_args_with_options(
+            &spec,
+            AcceleratorKind::Kvm,
+            HostCpuProfile::Generic,
+            None,
+            Some((code, Some(vars))),
+            Some(sock),
+        )
+        .expect("kvm secboot + tpm2");
+
+        assert!(kvm_args.contains(&"q35,smm=on".to_string()));
+        assert!(kvm_args.contains(&"driver=cfi.pflash01,property=secure,value=on".to_string()));
+        assert!(kvm_args.contains(&"ICH9-LPC.disable_s3=1".to_string()));
+        assert!(kvm_args.contains(&"socket,id=chrtpm,path=/vms/win11/tpm2/swtpm.sock".to_string()));
+        assert!(kvm_args.contains(&"emulator,id=tpm0,chardev=chrtpm".to_string()));
+        assert!(kvm_args.contains(&"tpm-crb,tpmdev=tpm0".to_string()));
+
+        // Under WHPX, Secure Boot avoids smm=on and split pflash while still attaching TPM 2.0.
+        let whpx_args = QemuCommandBuilder::build_run_args_with_options(
+            &spec,
+            AcceleratorKind::Whpx,
+            HostCpuProfile::IntelHybrid,
+            None,
+            Some((Path::new("/vms/win11/ovmf-whpx-secboot.fd"), None)),
+            Some(sock),
+        )
+        .expect("whpx secboot + tpm2");
+
+        assert!(whpx_args.contains(&"q35".to_string()));
+        assert!(!whpx_args.contains(&"q35,smm=on".to_string()));
+        assert!(whpx_args.contains(&"-bios".to_string()));
+        assert!(whpx_args.contains(&"tpm-crb,tpmdev=tpm0".to_string()));
+
+        // AArch64 maps TPM 2.0 to tpm-tis-device.
+        let mut arm_spec = spec;
+        arm_spec.architecture = Architecture::Aarch64;
+        let arm_args = QemuCommandBuilder::build_run_args_with_options(
+            &arm_spec,
+            AcceleratorKind::Tcg,
+            HostCpuProfile::Arm64,
+            None,
+            Some((code, Some(vars))),
+            Some(sock),
+        )
+        .expect("arm tpm2");
+        assert!(arm_args.contains(&"tpm-tis-device,tpmdev=tpm0".to_string()));
+    }
+
+    #[test]
+    fn locates_secure_boot_ovmf_and_swtpm_binary() {
+        let temp = tempdir().expect("tempdir");
+        let share = temp.path().join("share");
+        fs::create_dir_all(&share).expect("mkdir share");
+        let std_code = share.join("edk2-x86_64-code.fd");
+        let sec_code = share.join("edk2-x86_64-secure-code.fd");
+        let ms_vars = share.join("OVMF_VARS_4M.ms.fd");
+        fs::write(&std_code, b"std").expect("write std");
+        fs::write(&sec_code, b"sec").expect("write sec");
+        fs::write(&ms_vars, b"ms-vars").expect("write vars");
+
+        let found = OvmfLocator::locate_for_security(Some(temp.path()), Architecture::X86_64, true)
+            .expect("secure ovmf");
+        assert_eq!(found.code_path, sec_code);
+        assert_eq!(found.vars_template_path, Some(ms_vars));
+
+        let swtpm_bin = temp.path().join("swtpm.exe");
+        fs::write(&swtpm_bin, b"fake-swtpm").expect("write swtpm");
+        let located = SwtpmLocator::locate(Some(temp.path()), &[], &[], "swtpm.exe");
+        assert_eq!(located, Some(swtpm_bin));
+
+        let swtpm_args = SwtpmProcess::build_args(
+            Path::new("/vms/win11/tpm2"),
+            Path::new("/vms/win11/tpm2/swtpm.sock"),
+        );
+        assert!(swtpm_args.contains(&"--tpm2".to_string()));
+        assert!(swtpm_args.contains(&"dir=/vms/win11/tpm2".to_string()));
+        assert!(swtpm_args.contains(&"type=unixio,path=/vms/win11/tpm2/swtpm.sock".to_string()));
+    }
+
+    #[test]
+    fn ovmf_locator_discovers_firmware_in_parent_prefix_share_dir() {
+        let temp = tempdir().expect("tempdir");
+        let bin_dir = temp.path().join("bin");
+        let share_qemu = temp.path().join("share").join("qemu");
+        fs::create_dir_all(&bin_dir).expect("mkdir bin");
+        fs::create_dir_all(&share_qemu).expect("mkdir share/qemu");
+        let code = share_qemu.join("edk2-aarch64-code.fd");
+        let vars = share_qemu.join("edk2-arm-vars.fd");
+        fs::write(&code, b"code").expect("write code");
+        fs::write(&vars, b"vars").expect("write vars");
+
+        let found = OvmfLocator::locate(Some(&bin_dir), Architecture::Aarch64)
+            .expect("should locate aarch64 firmware via parent share/qemu");
+        assert_eq!(found.code_path, code);
+        assert_eq!(found.vars_template_path.as_deref(), Some(vars.as_path()));
     }
 }

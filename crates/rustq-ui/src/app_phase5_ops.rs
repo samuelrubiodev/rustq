@@ -21,6 +21,9 @@ impl RustQApp {
         self.vm_draft.memory_mib = values.memory_mib;
         self.vm_draft.disk_size_gib = values.disk_size_gib;
         self.vm_draft.firmware = values.firmware;
+        if values.firmware != rustq_core::FirmwareMode::Uefi {
+            self.vm_draft.security.secure_boot = false;
+        }
         self.vm_draft.network.model = values.nic_model;
         self.vm_draft.guest_resolution = values.guest_resolution;
 

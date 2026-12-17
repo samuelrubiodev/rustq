@@ -73,6 +73,7 @@ impl PlatformProvider for HostPlatform {
                     available_accelerators: os::available_accelerators(),
                     cpu_model,
                     cpu_profile,
+                    hypervisor_note: os::hypervisor_note(),
                 }
             })
             .clone()
@@ -99,8 +100,8 @@ mod tests {
 
     use rustq_core::{
         AcceleratorKind, AppLanguage, Architecture, BootOrder, DiskFormat, FirmwareMode,
-        MachineCatalog, NetworkConfig, QemuTuningConfig, Resolution, SettingsRepository,
-        StorageMode, ThemeMode, VmSpec,
+        MachineCatalog, NetworkConfig, QemuTuningConfig, Resolution, SecurityConfig,
+        SettingsRepository, StorageMode, ThemeMode, VmSpec,
     };
     use tempfile::tempdir;
 
@@ -179,6 +180,7 @@ mod tests {
             boot_order: BootOrder::DiskThenIso,
             network: NetworkConfig::default(),
             qemu_tuning: QemuTuningConfig::default(),
+            security: SecurityConfig::default(),
         };
 
         catalog

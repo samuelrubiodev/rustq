@@ -1,7 +1,10 @@
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
 
 use rustq_core::{
     CoreError, CoreResult, PlatformProvider, RuntimeInstallPlan, RuntimeInstallStage,
@@ -10,7 +13,9 @@ use rustq_core::{
 use tracing::{info, warn};
 use zip::ZipArchive;
 
-use crate::manifest::{ManifestArtifact, RuntimeManifest, current_platform_id};
+use crate::manifest::{
+    ManifestArtifact, REMOTE_MANIFEST_URL, RuntimeManifest, current_platform_id,
+};
 use crate::verify::{sha256_file, verify_sha256_file};
 
 /// Detects if every entry inside a ZIP archive is nested under a single shared top-level folder.
@@ -49,9 +54,40 @@ fn detect_single_top_level_dir(archive: &mut ZipArchive<File>) -> CoreResult<Opt
     Ok(common_root)
 }
 
+#[cfg(unix)]
+fn is_unix_qemu_executable_candidate(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    if !(name.starts_with("qemu-") || name.starts_with("swtpm")) {
+        return false;
+    }
+    let has_non_exec_ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| {
+            matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "dll"
+                    | "so"
+                    | "dylib"
+                    | "fd"
+                    | "rom"
+                    | "bin"
+                    | "img"
+                    | "txt"
+                    | "md"
+                    | "toml"
+                    | "json"
+            )
+        });
+    !has_non_exec_ext
+}
+
 /// Extracts a verified ZIP archive into `destination_dir` while blocking zip-slip path traversal.
 /// If all entries share a single top-level wrapper folder (e.g. `qemu-9.2.0/`), that wrapper
 /// folder is stripped so binaries land directly inside `destination_dir`.
+/// On Unix hosts, original executable mode bits are restored (and QEMU/swtpm binaries receive `+x`).
 pub fn extract_zip_safely(archive_path: &Path, destination_dir: &Path) -> CoreResult<()> {
     let file = File::open(archive_path).map_err(|err| {
         CoreError::Runtime(format!(
@@ -120,16 +156,28 @@ pub fn extract_zip_safely(archive_path: &Path, destination_dir: &Path) -> CoreRe
                     out_path.display()
                 ))
             })?;
+
+            #[cfg(unix)]
+            {
+                let mut mode = entry.unix_mode().map(|m| m & 0o777).unwrap_or(0o644);
+                if is_unix_qemu_executable_candidate(&out_path) && (mode & 0o111) == 0 {
+                    mode |= 0o755;
+                }
+                if mode != 0 {
+                    let _ = fs::set_permissions(&out_path, fs::Permissions::from_mode(mode));
+                }
+            }
         }
     }
 
     Ok(())
 }
 
-/// Manages pinned QEMU runtime plans, cryptographic verification, and portable extraction.
+/// Manages pinned QEMU runtime plans, cryptographic verification, remote manifest refresh,
+/// and portable extraction.
 pub struct DefaultRuntimeManager {
     platform: Arc<dyn PlatformProvider>,
-    manifest: RuntimeManifest,
+    manifest: RwLock<RuntimeManifest>,
     platform_id: String,
 }
 
@@ -162,7 +210,7 @@ impl DefaultRuntimeManager {
 
         Ok(Self {
             platform,
-            manifest,
+            manifest: RwLock::new(manifest),
             platform_id: current_platform_id(),
         })
     }
@@ -174,14 +222,19 @@ impl DefaultRuntimeManager {
     ) -> Self {
         Self {
             platform,
-            manifest,
+            manifest: RwLock::new(manifest),
             platform_id,
         }
     }
 
-    fn resolve_artifact(&self) -> CoreResult<&ManifestArtifact> {
-        self.manifest
+    fn resolve_artifact(&self) -> CoreResult<ManifestArtifact> {
+        let guard = self
+            .manifest
+            .read()
+            .map_err(|_| CoreError::Runtime("runtime manifest lock poisoned".into()))?;
+        guard
             .for_platform(&self.platform_id)
+            .cloned()
             .ok_or_else(|| {
                 CoreError::Runtime(format!(
                     "no portable QEMU runtime manifest entry available for platform '{}'",
@@ -191,18 +244,31 @@ impl DefaultRuntimeManager {
     }
 
     fn verify_required_binaries(&self, destination_dir: &Path) -> CoreResult<()> {
-        let required = [
-            self.platform.executable_name("qemu-system-x86_64"),
-            self.platform.executable_name("qemu-img"),
-        ];
-        for bin in required {
-            let candidate = destination_dir.join(&bin);
-            let nested_bin = destination_dir.join("bin").join(&bin);
-            if !candidate.is_file() && !nested_bin.is_file() {
-                return Err(CoreError::Runtime(format!(
-                    "extracted archive is missing required QEMU executable '{bin}'"
-                )));
-            }
+        let primary_emulator = if self.platform_id.ends_with("aarch64") {
+            self.platform.executable_name("qemu-system-aarch64")
+        } else {
+            self.platform.executable_name("qemu-system-x86_64")
+        };
+        let fallback_emulator = if self.platform_id.ends_with("aarch64") {
+            self.platform.executable_name("qemu-system-x86_64")
+        } else {
+            self.platform.executable_name("qemu-system-aarch64")
+        };
+        let qemu_img = self.platform.executable_name("qemu-img");
+
+        let has_bin = |name: &str| {
+            destination_dir.join(name).is_file() || destination_dir.join("bin").join(name).is_file()
+        };
+
+        if !has_bin(&primary_emulator) && !has_bin(&fallback_emulator) {
+            return Err(CoreError::Runtime(format!(
+                "extracted archive is missing required QEMU executable '{primary_emulator}'"
+            )));
+        }
+        if !has_bin(&qemu_img) {
+            return Err(CoreError::Runtime(format!(
+                "extracted archive is missing required QEMU executable '{qemu_img}'"
+            )));
         }
         Ok(())
     }
@@ -212,15 +278,68 @@ impl RuntimeManager for DefaultRuntimeManager {
     fn current_install_plan(&self) -> CoreResult<RuntimeInstallPlan> {
         let artifact = self.resolve_artifact()?;
         Ok(RuntimeInstallPlan {
-            version: artifact.version.clone(),
-            platform_id: artifact.platform_id.clone(),
-            source_name: artifact.source_name.clone(),
-            download_url: artifact.download_url.clone(),
-            sha256: artifact.sha256.clone(),
+            version: artifact.version,
+            platform_id: artifact.platform_id,
+            source_name: artifact.source_name,
+            download_url: artifact.download_url,
+            sha256: artifact.sha256,
             archive_size_bytes: artifact.archive_size_bytes,
             destination_dir: self.platform.directories().runtime_dir.clone(),
-            expected_binaries: artifact.expected_binaries.clone(),
+            expected_binaries: artifact.expected_binaries,
+            published: artifact.published,
         })
+    }
+
+    fn refresh_remote_manifest(&self) -> CoreResult<RuntimeInstallPlan> {
+        info!(
+            url = REMOTE_MANIFEST_URL,
+            "checking remote QEMU runtime manifest"
+        );
+
+        let client = reqwest::blocking::Client::builder()
+            .user_agent("RustQ-Runtime-Manager/0.3")
+            .timeout(Duration::from_secs(15))
+            .build()
+            .map_err(|err| CoreError::Runtime(format!("failed to build HTTP client: {err}")))?;
+
+        let raw = client
+            .get(REMOTE_MANIFEST_URL)
+            .send()
+            .and_then(|resp| resp.error_for_status())
+            .and_then(|resp| resp.text())
+            .map_err(|err| {
+                CoreError::Runtime(format!(
+                    "could not fetch remote runtime manifest from {REMOTE_MANIFEST_URL}: {err}"
+                ))
+            })?;
+
+        let parsed = RuntimeManifest::from_toml(&raw)?;
+
+        let config_dir = &self.platform.directories().config_dir;
+        fs::create_dir_all(config_dir).map_err(|err| {
+            CoreError::Runtime(format!(
+                "failed to create config directory '{}': {err}",
+                config_dir.display()
+            ))
+        })?;
+        let override_path = config_dir.join("runtime-manifest.toml");
+        fs::write(&override_path, &raw).map_err(|err| {
+            CoreError::Runtime(format!(
+                "failed to save refreshed manifest to '{}': {err}",
+                override_path.display()
+            ))
+        })?;
+
+        {
+            let mut guard = self
+                .manifest
+                .write()
+                .map_err(|_| CoreError::Runtime("runtime manifest lock poisoned".into()))?;
+            *guard = parsed;
+        }
+
+        info!(path = %override_path.display(), "refreshed and cached remote runtime-manifest.toml");
+        self.current_install_plan()
     }
 
     fn install_runtime(
@@ -232,7 +351,8 @@ impl RuntimeManager for DefaultRuntimeManager {
         if !artifact.published {
             return Err(CoreError::Runtime(format!(
                 "Portable QEMU {} archive for {} is not yet published in the release channel. \
-                 Import a local portable QEMU ZIP archive below, or point RustQ to an existing QEMU folder in Settings.",
+                 Click 'Check for updates' once published, import a local portable QEMU ZIP below, \
+                 or install QEMU via your OS package manager.",
                 artifact.version, artifact.platform_id
             )));
         }
@@ -254,7 +374,7 @@ impl RuntimeManager for DefaultRuntimeManager {
         );
 
         let client = reqwest::blocking::Client::builder()
-            .user_agent("RustQ-Runtime-Manager/0.1")
+            .user_agent("RustQ-Runtime-Manager/0.3")
             .build()
             .map_err(|err| CoreError::Runtime(format!("failed to build HTTP client: {err}")))?;
 

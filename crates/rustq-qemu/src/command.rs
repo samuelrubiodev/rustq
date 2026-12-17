@@ -204,10 +204,10 @@ impl QemuCommandBuilder {
             spec.guest_resolution.width, spec.guest_resolution.height
         ));
 
-        // Use zoom-to-fit so guest resolutions scale cleanly inside the host window without clipping.
+        // Use zoom-to-fit on GTK (Windows/Linux); macOS Cocoa does not accept `zoom-to-fit=on`.
         args.push("-display".to_string());
         #[cfg(target_os = "macos")]
-        args.push("cocoa,zoom-to-fit=on".to_string());
+        args.push("cocoa".to_string());
         #[cfg(not(target_os = "macos"))]
         args.push("gtk,zoom-to-fit=on".to_string());
 

@@ -25,6 +25,11 @@ impl OvmfLocator {
             candidate_dirs.push(root.join("share"));
             candidate_dirs.push(root.join("share").join("qemu"));
             candidate_dirs.push(root.to_path_buf());
+            // Handle Unix prefix layouts where binaries live in `<prefix>/bin` and firmware in `<prefix>/share/qemu`.
+            if let Some(parent) = root.parent() {
+                candidate_dirs.push(parent.join("share").join("qemu"));
+                candidate_dirs.push(parent.join("share"));
+            }
         }
 
         // Standard Linux and macOS firmware paths.
@@ -38,6 +43,7 @@ impl OvmfLocator {
             PathBuf::from("/usr/share/qemu-efi-aarch64"),
             PathBuf::from("/opt/homebrew/share/qemu"),
             PathBuf::from("/usr/local/share/qemu"),
+            PathBuf::from("/opt/local/share/qemu"),
         ]);
 
         let (code_names, vars_names): (&[&str], &[&str]) = match (arch, secure_boot) {

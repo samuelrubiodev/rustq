@@ -53,6 +53,7 @@ mod tests {
                 available_accelerators: vec![AcceleratorKind::Auto, AcceleratorKind::Tcg],
                 cpu_model: Some("Test CPU".into()),
                 cpu_profile: HostCpuProfile::Generic,
+                hypervisor_note: None,
             }
         }
 
@@ -551,5 +552,23 @@ mod tests {
         assert!(swtpm_args.contains(&"--tpm2".to_string()));
         assert!(swtpm_args.contains(&"dir=/vms/win11/tpm2".to_string()));
         assert!(swtpm_args.contains(&"type=unixio,path=/vms/win11/tpm2/swtpm.sock".to_string()));
+    }
+
+    #[test]
+    fn ovmf_locator_discovers_firmware_in_parent_prefix_share_dir() {
+        let temp = tempdir().expect("tempdir");
+        let bin_dir = temp.path().join("bin");
+        let share_qemu = temp.path().join("share").join("qemu");
+        fs::create_dir_all(&bin_dir).expect("mkdir bin");
+        fs::create_dir_all(&share_qemu).expect("mkdir share/qemu");
+        let code = share_qemu.join("edk2-aarch64-code.fd");
+        let vars = share_qemu.join("edk2-arm-vars.fd");
+        fs::write(&code, b"code").expect("write code");
+        fs::write(&vars, b"vars").expect("write vars");
+
+        let found = OvmfLocator::locate(Some(&bin_dir), Architecture::Aarch64)
+            .expect("should locate aarch64 firmware via parent share/qemu");
+        assert_eq!(found.code_path, code);
+        assert_eq!(found.vars_template_path.as_deref(), Some(vars.as_path()));
     }
 }

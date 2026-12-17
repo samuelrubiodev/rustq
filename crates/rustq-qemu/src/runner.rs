@@ -6,10 +6,10 @@ use std::sync::{Arc, Mutex};
 
 use rustq_compat::facts::{AcceleratorAvailability, AcceleratorProbe};
 use rustq_compat::{
-    AccelBits, BinaryFingerprint, CompatEngine, CompatRequest, CpuFeatureBits, CpuTopology,
-    CpuVendor, DefaultCompatEngine, DeviceBits, DisplayBits, FirmwarePlan, HostCpuFacts, HostFacts,
-    HostMemoryFacts, HostOsInfo, IsaLevel, LaunchPlan, PlannedVmLauncher, PolicyMode,
-    ProbeCompleteness, QemuFacts, SemVer, TpmBackendBits, TpmPlan,
+    AccelBits, AuxMediaPlan, BinaryFingerprint, CompatEngine, CompatRequest, CpuFeatureBits,
+    CpuTopology, CpuVendor, DefaultCompatEngine, DeviceBits, DisplayBits, FirmwarePlan,
+    HostCpuFacts, HostFacts, HostMemoryFacts, HostOsInfo, IsaLevel, LaunchPlan, PlannedVmLauncher,
+    PolicyMode, ProbeCompleteness, QemuFacts, SemVer, TpmBackendBits, TpmPlan,
 };
 use rustq_core::{
     AcceleratorKind, Architecture, CoreError, CoreResult, PlatformProvider, QemuInstallation,
@@ -20,6 +20,7 @@ use crate::emit::{EmittedFirmwarePaths, emit_launch_plan_with_paths};
 use crate::firmware::OvmfLocator;
 use crate::qmp::QmpClient;
 use crate::tpm::{SwtpmLocator, SwtpmProcess};
+use crate::win11_assist::{ensure_win11_assist_iso, vm_win11_assist_iso_path};
 
 const MAX_LOG_LINES_PER_VM: usize = 500;
 
@@ -240,6 +241,7 @@ impl LocalVmProcessManager {
                 host: &host,
                 qemu: &qemu,
                 spec: &pinned_spec,
+                iso_facts: None,
                 policy: PolicyMode::Automatic,
             })
             .plan
@@ -335,12 +337,40 @@ impl PlannedVmLauncher for LocalVmProcessManager {
             }
         };
 
+        let assist_iso_path: Option<PathBuf> = plan
+            .auxiliary_media
+            .first()
+            .map(|media| {
+                let AuxMediaPlan::Win11UnattendIso {
+                    bypass_tpm,
+                    bypass_secboot,
+                    bypass_ram,
+                    bypass_cpu,
+                } = *media;
+                let path = ensure_win11_assist_iso(
+                    vm_dir,
+                    plan.architecture,
+                    bypass_tpm,
+                    bypass_secboot,
+                    bypass_ram,
+                    bypass_cpu,
+                )?;
+                Self::append_log(
+                    &self.logs,
+                    &plan.vm_id,
+                    format!("[rustq] attached Win11 assist ISO: {}", path.display()),
+                );
+                Ok::<PathBuf, CoreError>(path)
+            })
+            .transpose()?;
+
         let binary = self.resolve_system_binary(installation, plan.architecture)?;
         let qmp_port = QmpClient::allocate_ephemeral_port();
         let tpm_sock_ref = swtpm_process.as_ref().map(SwtpmProcess::socket_path);
         let firmware_paths = EmittedFirmwarePaths {
             combined_bios_path: combined_bios_path.as_deref(),
             nvram_path: nvram_path.as_deref(),
+            assist_iso_path: assist_iso_path.as_deref(),
         };
         let args = emit_launch_plan_with_paths(plan, qmp_port, tpm_sock_ref, firmware_paths);
 
@@ -429,9 +459,16 @@ impl PlannedVmLauncher for LocalVmProcessManager {
         let tpm_preview_socket = matches!(plan.tpm, TpmPlan::SwtpmEmulator { .. })
             .then(|| SwtpmLocator::vm_socket_path(vm_dir));
 
+        let assist_iso_preview = plan
+            .auxiliary_media
+            .iter()
+            .any(|m| matches!(m, AuxMediaPlan::Win11UnattendIso { .. }))
+            .then(|| vm_win11_assist_iso_path(vm_dir));
+
         let firmware_paths = EmittedFirmwarePaths {
             combined_bios_path: combined_bios_path.as_deref(),
             nvram_path: nvram_path.as_deref(),
+            assist_iso_path: assist_iso_preview.as_deref(),
         };
         let args =
             emit_launch_plan_with_paths(plan, None, tpm_preview_socket.as_deref(), firmware_paths);

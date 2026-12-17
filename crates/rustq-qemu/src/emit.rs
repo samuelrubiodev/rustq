@@ -1,7 +1,7 @@
 use std::path::Path;
 
-use rustq_compat::{FirmwarePlan, LaunchPlan, RtcBase, TpmPlan};
-use rustq_core::{BootOrder, NetworkMode};
+use rustq_compat::{AuxMediaPlan, FirmwarePlan, LaunchPlan, RtcBase, TpmPlan};
+use rustq_core::{Architecture, BootOrder, NetworkMode};
 
 /// Resolved per-VM firmware artifact paths supplied by the runtime launcher or previewer.
 ///
@@ -12,6 +12,7 @@ use rustq_core::{BootOrder, NetworkMode};
 pub struct EmittedFirmwarePaths<'a> {
     pub combined_bios_path: Option<&'a Path>,
     pub nvram_path: Option<&'a Path>,
+    pub assist_iso_path: Option<&'a Path>,
 }
 
 /// Pure emitter that translates a resolved [`LaunchPlan`] into deterministic `qemu-system-*` CLI args.
@@ -114,6 +115,33 @@ pub fn emit_launch_plan_with_paths(
     if let Some(ref iso) = plan.iso_path {
         args.push("-cdrom".to_string());
         args.push(iso.display().to_string());
+    }
+
+    let has_win11_assist = plan
+        .auxiliary_media
+        .iter()
+        .any(|m| matches!(m, AuxMediaPlan::Win11UnattendIso { .. }));
+    if has_win11_assist && let Some(assist_path) = firmware_paths.assist_iso_path {
+        match plan.architecture {
+            Architecture::X86_64 => {
+                args.push("-drive".to_string());
+                args.push(format!(
+                    "file={},if=none,id=rustq_assist,media=cdrom,readonly=on",
+                    assist_path.display()
+                ));
+                args.push("-device".to_string());
+                args.push("ide-cd,drive=rustq_assist".to_string());
+            }
+            Architecture::Aarch64 => {
+                args.push("-drive".to_string());
+                args.push(format!(
+                    "file={},if=none,id=rustq_assist,format=raw,readonly=on",
+                    assist_path.display()
+                ));
+                args.push("-device".to_string());
+                args.push("usb-storage,drive=rustq_assist,removable=on".to_string());
+            }
+        }
     }
 
     if plan.iso_path.is_some() || plan.boot_order != BootOrder::DiskThenIso {

@@ -1,0 +1,97 @@
+schema_version = 1
+min_rustq_version = "0.1.0"
+
+[[rules]]
+id = "KB-001"
+confidence = "confirmed"
+description = "WHPX lacks SMM + split pflash support required by upstream Secure Boot OVMF firmware (SMM_REQUIRE=TRUE)."
+
+[rules.when]
+all = [
+    { accelerator = "whpx" },
+    { accelerator_supports_smm = false },
+    { secure_boot_requested = true },
+]
+
+[[rules.effects]]
+type = "forbid_firmware_trait"
+trait_name = "requires_smm"
+reason_key = "compat.kb001.requires_smm"
+
+[[rules.effects]]
+type = "emit_diagnostic"
+severity = "warning"
+summary_key = "compat.kb001.summary"
+action = "attach_win11_assist"
+
+[[rules]]
+id = "KB-002"
+confidence = "confirmed"
+description = "QEMU binary was built without TPM emulator backend support (CONFIG_TPM=n)."
+
+[rules.when]
+all = [
+    { qemu_supports_tpm_emulator = false },
+    { tpm_requested = true },
+]
+
+[[rules.effects]]
+type = "emit_diagnostic"
+severity = "warning"
+summary_key = "compat.kb002.summary"
+action = "attach_win11_assist"
+
+[[rules]]
+id = "KB-003"
+confidence = "confirmed"
+description = "Hybrid Intel P+E hosts under WHPX experience boot stalls with Skylake/Broadwell/Haswell CPU profiles; Westmere is validated."
+
+[rules.when]
+all = [
+    { accelerator = "whpx" },
+    { host_cpu_vendor = "intel" },
+    { host_cpu_topology = "hybrid" },
+]
+
+[[rules.effects]]
+type = "penalize_cpu_models"
+models = ["Skylake-Client", "Broadwell", "Haswell"]
+penalty = 20
+reason_key = "compat.kb003.hybrid_whpx_penalty"
+
+[[rules.effects]]
+type = "bonus_cpu_model"
+model = "Westmere"
+bonus = 5
+reason_key = "compat.kb003.hybrid_whpx_westmere"
+
+[[rules]]
+id = "KB-004"
+confidence = "confirmed"
+description = "AMD hosts under WHPX avoid Intel-specific Skylake/Broadwell feature mismatches by preferring Haswell."
+
+[rules.when]
+all = [
+    { accelerator = "whpx" },
+    { host_cpu_vendor = "amd" },
+]
+
+[[rules.effects]]
+type = "penalize_cpu_models"
+models = ["Skylake-Client", "Broadwell"]
+penalty = 20
+reason_key = "compat.kb004.amd_whpx_penalty"
+
+[[rules]]
+id = "KB-005"
+confidence = "confirmed"
+description = "Avoid generic '-cpu max' outranking explicit validated CPU models under WHPX."
+
+[rules.when]
+accelerator = "whpx"
+
+[[rules.effects]]
+type = "penalize_cpu_models"
+models = ["max"]
+penalty = 15
+reason_key = "compat.kb005.whpx_max_penalty"

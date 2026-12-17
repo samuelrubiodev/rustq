@@ -1,0 +1,182 @@
+pub mod eval;
+pub mod schema;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+
+use crate::facts::SemVer;
+use crate::kb::eval::{KbEvalContext, matches_rule};
+use crate::kb::schema::{
+    KbDocument, KbRule, Predicate, PredicateAtom, RuleEffect, SUPPORTED_KB_SCHEMA_VERSION,
+};
+
+pub const DEFAULT_KB_TOML: &str = include_str!("../../data/default-kb.toml");
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KbError {
+    ParseError(String),
+    UnsupportedSchemaVersion { found: u32, expected: u32 },
+    EmptyRuleId,
+    DuplicateRuleId(String),
+    EmptyEffects { rule_id: String },
+    NonPositiveWeight { rule_id: String, value: i16 },
+    InvalidSemVer { rule_id: String, raw: String },
+}
+
+impl fmt::Display for KbError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ParseError(msg) => write!(f, "failed to parse compat KB TOML: {msg}"),
+            Self::UnsupportedSchemaVersion { found, expected } => {
+                write!(
+                    f,
+                    "unsupported KB schema_version {found} (expected {expected})"
+                )
+            }
+            Self::EmptyRuleId => write!(f, "KB rule id cannot be empty"),
+            Self::DuplicateRuleId(id) => write!(f, "duplicate KB rule id: '{id}'"),
+            Self::EmptyEffects { rule_id } => {
+                write!(f, "KB rule '{rule_id}' must declare at least one effect")
+            }
+            Self::NonPositiveWeight { rule_id, value } => {
+                write!(
+                    f,
+                    "KB rule '{rule_id}' has non-positive penalty/bonus weight: {value}"
+                )
+            }
+            Self::InvalidSemVer { rule_id, raw } => {
+                write!(
+                    f,
+                    "KB rule '{rule_id}' contains invalid SemVer predicate: '{raw}'"
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for KbError {}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KbRegistry {
+    rules: Vec<KbRule>,
+}
+
+impl Default for KbRegistry {
+    fn default() -> Self {
+        Self::embedded()
+    }
+}
+
+impl KbRegistry {
+    /// Loads the embedded default knowledge base compiled into the crate.
+    pub fn embedded() -> Self {
+        Self::from_toml(DEFAULT_KB_TOML)
+            .expect("embedded default-kb.toml must satisfy static KB validation")
+    }
+
+    /// Parses and statically validates a KB TOML document.
+    pub fn from_toml(toml_str: &str) -> Result<Self, KbError> {
+        let doc: KbDocument =
+            toml::from_str(toml_str).map_err(|err| KbError::ParseError(err.to_string()))?;
+        validate_document(&doc)?;
+        Ok(Self { rules: doc.rules })
+    }
+
+    /// Merges multiple validated KB layers in priority order (later layers override earlier rules by `id`).
+    pub fn merge_layers(layers: &[KbRegistry]) -> Self {
+        let mut merged: BTreeMap<String, KbRule> = BTreeMap::new();
+        for layer in layers {
+            for rule in &layer.rules {
+                merged.insert(rule.id.clone(), rule.clone());
+            }
+        }
+        Self {
+            rules: merged.into_values().collect(),
+        }
+    }
+
+    pub fn rules(&self) -> &[KbRule] {
+        &self.rules
+    }
+
+    /// Evaluates all rules against the given context and returns matched rules in deterministic order.
+    pub fn matched_rules<'a>(&'a self, ctx: &KbEvalContext<'_>) -> Vec<&'a KbRule> {
+        self.rules
+            .iter()
+            .filter(|rule| matches_rule(rule, ctx))
+            .collect()
+    }
+}
+
+fn validate_document(doc: &KbDocument) -> Result<(), KbError> {
+    if doc.schema_version != SUPPORTED_KB_SCHEMA_VERSION {
+        return Err(KbError::UnsupportedSchemaVersion {
+            found: doc.schema_version,
+            expected: SUPPORTED_KB_SCHEMA_VERSION,
+        });
+    }
+
+    let mut seen_ids = BTreeSet::new();
+    for rule in &doc.rules {
+        let id = rule.id.trim();
+        if id.is_empty() {
+            return Err(KbError::EmptyRuleId);
+        }
+        if !seen_ids.insert(id.to_string()) {
+            return Err(KbError::DuplicateRuleId(id.to_string()));
+        }
+        if rule.effects.is_empty() {
+            return Err(KbError::EmptyEffects {
+                rule_id: id.to_string(),
+            });
+        }
+        validate_predicate(id, &rule.when)?;
+        for effect in &rule.effects {
+            match effect {
+                RuleEffect::PenalizeCpuModels { penalty, .. } if *penalty <= 0 => {
+                    return Err(KbError::NonPositiveWeight {
+                        rule_id: id.to_string(),
+                        value: *penalty,
+                    });
+                }
+                RuleEffect::BonusCpuModel { bonus, .. } if *bonus <= 0 => {
+                    return Err(KbError::NonPositiveWeight {
+                        rule_id: id.to_string(),
+                        value: *bonus,
+                    });
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_predicate(rule_id: &str, predicate: &Predicate) -> Result<(), KbError> {
+    match predicate {
+        Predicate::All { all } => {
+            for p in all {
+                validate_predicate(rule_id, p)?;
+            }
+            Ok(())
+        }
+        Predicate::Any { any } => {
+            for p in any {
+                validate_predicate(rule_id, p)?;
+            }
+            Ok(())
+        }
+        Predicate::Not { not } => validate_predicate(rule_id, not),
+        Predicate::Atom(PredicateAtom::QemuVersionGte(raw))
+        | Predicate::Atom(PredicateAtom::QemuVersionLt(raw)) => {
+            if SemVer::parse(raw).is_none() {
+                return Err(KbError::InvalidSemVer {
+                    rule_id: rule_id.to_string(),
+                    raw: raw.clone(),
+                });
+            }
+            Ok(())
+        }
+        Predicate::Atom(_) => Ok(()),
+    }
+}

@@ -43,11 +43,17 @@ pub fn solve(kb: &KbRegistry, req: &CompatRequest<'_>) -> CompatResolution {
     );
 
     // Axis 4: Security / TPM & Auxiliary Assist Media
+    let firmware_has_secure_boot = matches!(
+        fw_res.plan,
+        crate::plan::FirmwarePlan::SplitPflash { secure: true, .. }
+            | crate::plan::FirmwarePlan::CombinedBios { secure: true, .. }
+    );
     let (tpm, auxiliary_media) = axes::resolve_security_and_assist(
         req,
         &guest,
         &kb_effects,
         fw_res.secure_boot_degraded,
+        firmware_has_secure_boot,
         &mut diagnostics,
         &mut trace,
     );

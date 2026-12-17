@@ -1,6 +1,8 @@
 use std::collections::{HashSet, VecDeque};
 
-use rustq_core::{AcceleratorKind, CpuModelPreset, FirmwareMode, VmSpec, WhpxIrqchipMode};
+use rustq_core::{
+    AcceleratorKind, AssistMediaPolicy, CpuModelPreset, FirmwareMode, VmSpec, WhpxIrqchipMode,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::diagnostics::{CauseCertainty, DiagnosisReport};
@@ -134,6 +136,7 @@ pub fn apply_mutation(baseline: &VmSpec, mutation: &RecoveryMutation) -> Option<
             }
             next.security.secure_boot = false;
             next.security.tpm_enabled = false;
+            next.security.win11_assist = AssistMediaPolicy::ForceEnable;
         }
         RecoveryMutation::ToggleSafeFlag(flag) => {
             let tokens = flag.qemu_args();

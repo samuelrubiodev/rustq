@@ -17,6 +17,8 @@ pub const DEFAULT_KB_TOML: &str = include_str!("../../data/default-kb.toml");
 pub enum KbError {
     ParseError(String),
     UnsupportedSchemaVersion { found: u32, expected: u32 },
+    InvalidMinRustqVersion(String),
+    IncompatibleRustqVersion { required: String, current: String },
     EmptyRuleId,
     DuplicateRuleId(String),
     EmptyEffects { rule_id: String },
@@ -36,6 +38,15 @@ impl fmt::Display for KbError {
                 write!(
                     f,
                     "unsupported KB schema_version {found} (expected {expected})"
+                )
+            }
+            Self::InvalidMinRustqVersion(raw) => {
+                write!(f, "invalid KB min_rustq_version: '{raw}'")
+            }
+            Self::IncompatibleRustqVersion { required, current } => {
+                write!(
+                    f,
+                    "KB requires RustQ version >= {required}, but current version is {current}"
                 )
             }
             Self::EmptyRuleId => write!(f, "KB rule id cannot be empty"),
@@ -103,11 +114,20 @@ impl KbRegistry {
             .expect("embedded default-kb.toml must satisfy static KB validation")
     }
 
-    /// Parses and statically validates a KB TOML document.
+    /// Parses and statically validates a KB TOML document against the current crate version.
     pub fn from_toml(toml_str: &str) -> Result<Self, KbError> {
+        let current = SemVer::parse(env!("CARGO_PKG_VERSION")).unwrap_or(SemVer::new(0, 1, 0));
+        Self::from_toml_for_version(toml_str, current)
+    }
+
+    /// Parses and statically validates a KB TOML document against an explicit RustQ version.
+    pub fn from_toml_for_version(
+        toml_str: &str,
+        current_rustq_version: SemVer,
+    ) -> Result<Self, KbError> {
         let doc: KbDocument =
             toml::from_str(toml_str).map_err(|err| KbError::ParseError(err.to_string()))?;
-        validate_document(&doc)?;
+        validate_document(&doc, current_rustq_version)?;
         Ok(Self { rules: doc.rules })
     }
 
@@ -137,12 +157,24 @@ impl KbRegistry {
     }
 }
 
-fn validate_document(doc: &KbDocument) -> Result<(), KbError> {
+fn validate_document(doc: &KbDocument, current_rustq_version: SemVer) -> Result<(), KbError> {
     if doc.schema_version != SUPPORTED_KB_SCHEMA_VERSION {
         return Err(KbError::UnsupportedSchemaVersion {
             found: doc.schema_version,
             expected: SUPPORTED_KB_SCHEMA_VERSION,
         });
+    }
+
+    if let Some(raw_min) = &doc.min_rustq_version {
+        let trimmed = raw_min.trim();
+        let required = SemVer::parse(trimmed)
+            .ok_or_else(|| KbError::InvalidMinRustqVersion(raw_min.clone()))?;
+        if required > current_rustq_version {
+            return Err(KbError::IncompatibleRustqVersion {
+                required: required.to_string(),
+                current: current_rustq_version.to_string(),
+            });
+        }
     }
 
     let mut seen_ids = BTreeSet::new();

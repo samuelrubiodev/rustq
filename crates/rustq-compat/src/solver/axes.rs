@@ -1,12 +1,13 @@
 use rustq_core::{
-    AcceleratorKind, Architecture, CpuModelPreset, FirmwareMode, NetworkMode, NicModel, TpmModel,
-    WhpxIrqchipMode,
+    AcceleratorKind, Architecture, AssistMediaPolicy, CpuModelPreset, FirmwareMode, GuestOsProfile,
+    NetworkMode, NicModel, TpmModel, WhpxIrqchipMode,
 };
 
 use crate::contract::AcceleratorContract;
 use crate::facts::{
-    AcceleratorAvailability, DeviceBits, DisplayBits, FirmwareArtifact, FirmwareDeliveryBits,
-    HostOsInfo, ProbeCompleteness, TpmBackendBits,
+    AcceleratorAvailability, DetectedIsoOs, DeviceBits, DisplayBits, FirmwareArtifact,
+    FirmwareDeliveryBits, HostOsInfo, IsoFacts, IsoInspectionConfidence, ProbeCompleteness,
+    TpmBackendBits,
 };
 use crate::guest::{FirmwarePolicy, GuestRequirements, SecurityRequirement};
 use crate::kb::KbRegistry;
@@ -729,6 +730,7 @@ pub fn resolve_security_and_assist(
     guest: &GuestRequirements,
     kb_effects: &ActiveKbEffects,
     secure_boot_degraded: bool,
+    firmware_has_secure_boot: bool,
     diagnostics: &mut Vec<CompatDiagnostic>,
     trace: &mut DecisionTrace,
 ) -> (TpmPlan, Vec<AuxMediaPlan>) {
@@ -878,14 +880,97 @@ pub fn resolve_security_and_assist(
     }
 
     let mut auxiliary_media = Vec::new();
-    let bypass_tpm = tpm_degraded && guest.tpm2 == SecurityRequirement::RequiredOrAssistedBypass;
-    let bypass_secboot =
-        secure_boot_degraded && guest.secure_boot == SecurityRequirement::RequiredOrAssistedBypass;
-    if bypass_tpm || bypass_secboot {
-        auxiliary_media.push(AuxMediaPlan::Win11UnattendIso {
-            bypass_tpm,
-            bypass_secboot,
-        });
+    let bypass_ram = req.spec.memory_mib < 4096;
+
+    match req.spec.security.win11_assist {
+        AssistMediaPolicy::Disable => {
+            trace.notes.push(
+                "Win11 assist ISO suppressed by user policy (AssistMediaPolicy::Disable)."
+                    .to_string(),
+            );
+        }
+        AssistMediaPolicy::ForceEnable => {
+            let bypass_tpm = tpm_degraded || !matches!(tpm_plan, TpmPlan::SwtpmEmulator { .. });
+            let bypass_secboot = secure_boot_degraded || !firmware_has_secure_boot;
+            auxiliary_media.push(AuxMediaPlan::Win11UnattendIso {
+                bypass_tpm,
+                bypass_secboot,
+                bypass_ram,
+                bypass_cpu: true,
+            });
+            trace.notes.push(
+                "Win11 assist ISO forced by user policy (AssistMediaPolicy::ForceEnable)."
+                    .to_string(),
+            );
+            diagnostics.push(CompatDiagnostic {
+                code: "COMPAT-WIN11-ASSIST-FORCED".to_string(),
+                severity: DiagnosticSeverity::Info,
+                confidence: ConfidenceTier::Confirmed,
+                summary_key: "compat.win11_assist.forced".to_string(),
+                detail: "Windows 11 unattended assist ISO forced by user policy.".to_string(),
+                action: None,
+            });
+        }
+        AssistMediaPolicy::Auto => {
+            let is_win11_by_profile = guest.tpm2 == SecurityRequirement::RequiredOrAssistedBypass;
+            let is_win11_by_iso = req.iso_facts.is_some_and(IsoFacts::is_windows11);
+            let verified_non_windows = req.iso_facts.is_some_and(|iso| {
+                iso.confidence == IsoInspectionConfidence::Verified
+                    && matches!(iso.detected_os, DetectedIsoOs::Linux | DetectedIsoOs::Bsd)
+            });
+
+            if verified_non_windows {
+                if req.spec.guest_os == GuestOsProfile::Windows11 {
+                    diagnostics.push(CompatDiagnostic {
+                        code: "COMPAT-ISO-PROFILE-MISMATCH".to_string(),
+                        severity: DiagnosticSeverity::Warning,
+                        confidence: ConfidenceTier::Confirmed,
+                        summary_key: "compat.iso.profile_mismatch".to_string(),
+                        detail: "Guest profile is Windows 11, but the verified installation ISO is not Windows; suppressing Windows 11 assist ISO."
+                            .to_string(),
+                        action: None,
+                    });
+                }
+            } else if is_win11_by_iso && req.spec.guest_os != GuestOsProfile::Windows11 {
+                let confidence = match req.iso_facts.map(|f| f.confidence) {
+                    Some(IsoInspectionConfidence::Verified) => ConfidenceTier::Confirmed,
+                    _ => ConfidenceTier::Reproduced,
+                };
+                diagnostics.push(CompatDiagnostic {
+                    code: "COMPAT-ISO-WIN11-DETECTED".to_string(),
+                    severity: DiagnosticSeverity::Info,
+                    confidence,
+                    summary_key: "compat.iso.win11_detected".to_string(),
+                    detail: "Detected a Windows 11 installation ISO despite non-Windows11 guest profile."
+                        .to_string(),
+                    action: None,
+                });
+
+                let bypass_tpm = tpm_degraded || !matches!(tpm_plan, TpmPlan::SwtpmEmulator { .. });
+                let bypass_secboot = secure_boot_degraded || !firmware_has_secure_boot;
+                if bypass_tpm || bypass_secboot {
+                    auxiliary_media.push(AuxMediaPlan::Win11UnattendIso {
+                        bypass_tpm,
+                        bypass_secboot,
+                        bypass_ram,
+                        bypass_cpu: true,
+                    });
+                }
+            } else if is_win11_by_profile {
+                let bypass_tpm =
+                    tpm_degraded && guest.tpm2 == SecurityRequirement::RequiredOrAssistedBypass;
+                let bypass_secboot = secure_boot_degraded
+                    && guest.secure_boot == SecurityRequirement::RequiredOrAssistedBypass;
+                if bypass_tpm || bypass_secboot {
+                    auxiliary_media.push(AuxMediaPlan::Win11UnattendIso {
+                        bypass_tpm,
+                        bypass_secboot,
+                        bypass_ram,
+                        bypass_cpu: true,
+                    });
+                }
+            }
+        }
     }
 
     trace.axes.push(AxisDecision {

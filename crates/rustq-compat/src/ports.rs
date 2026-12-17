@@ -3,7 +3,7 @@ use std::sync::Arc;
 use rustq_core::{Architecture, CoreResult, QemuInstallation, VmProcessInfo, VmSpec};
 
 use crate::diagnostics::{DiagnosisReport, ExecutionSnapshot};
-use crate::facts::{HostFacts, QemuFacts};
+use crate::facts::{HostFacts, IsoFacts, QemuFacts};
 use crate::plan::{CompatRequest, CompatResolution, LaunchPlan};
 use crate::recovery::RecoverySession;
 
@@ -15,6 +15,11 @@ pub trait HostFactsProvider: Send + Sync {
 /// Probes live QEMU binary capabilities (cached by binary fingerprint).
 pub trait QemuFactsProber: Send + Sync {
     fn probe(&self, installation: &QemuInstallation, arch: Architecture) -> QemuFacts;
+}
+
+/// Inspects an installation ISO image without loading the full file into memory.
+pub trait IsoInspector: Send + Sync {
+    fn inspect(&self, iso_path: &std::path::Path) -> IsoFacts;
 }
 
 /// Pure compatibility solver, diagnostics, and recovery engine interface.
@@ -51,6 +56,7 @@ pub trait PlannedVmLauncher: Send + Sync {
 pub struct CompatServices {
     pub host_facts: Arc<dyn HostFactsProvider>,
     pub qemu_prober: Arc<dyn QemuFactsProber>,
+    pub iso_inspector: Arc<dyn IsoInspector>,
     pub engine: Arc<dyn CompatEngine>,
     pub planned_launcher: Arc<dyn PlannedVmLauncher>,
 }

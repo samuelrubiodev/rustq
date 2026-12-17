@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use rustq_core::{AcceleratorKind, Architecture};
+use rustq_core::{AcceleratorKind, Architecture, GuestOsProfile};
 use serde::{Deserialize, Serialize};
 
 /// Lightweight semantic version without external crate dependencies.
@@ -422,4 +422,74 @@ pub struct QemuFacts {
     pub displays: DisplayBits,
     pub firmwares: Vec<FirmwareArtifact>,
     pub swtpm: Option<SwtpmFacts>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum IsoInspectionConfidence {
+    /// Confirmed via real ISO-9660/UDF structure and/or WIM XML metadata header.
+    Verified,
+    /// Inferred from Volume ID or filename heuristics when internal metadata is absent/custom.
+    Inferred,
+    #[default]
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DetectedIsoOs {
+    Windows11 {
+        build: Option<u32>,
+        image_name: Option<String>,
+    },
+    Windows10 {
+        build: Option<u32>,
+        image_name: Option<String>,
+    },
+    WindowsUnknown,
+    Linux,
+    Bsd,
+    #[default]
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct IsoFacts {
+    pub fingerprint: Option<BinaryFingerprint>,
+    pub detected_os: DetectedIsoOs,
+    pub confidence: IsoInspectionConfidence,
+    pub volume_id: Option<String>,
+    pub has_windows_installer_layout: bool,
+    pub has_efi_boot: bool,
+    pub wim_build: Option<u32>,
+    pub image_name: Option<String>,
+}
+
+impl IsoFacts {
+    /// Returns `true` when the ISO exposes a Windows installer layout or was detected as Windows.
+    pub fn is_windows_installer(&self) -> bool {
+        self.has_windows_installer_layout
+            || matches!(
+                self.detected_os,
+                DetectedIsoOs::Windows11 { .. }
+                    | DetectedIsoOs::Windows10 { .. }
+                    | DetectedIsoOs::WindowsUnknown
+            )
+    }
+
+    /// Returns `true` when the ISO was classified as Windows 11.
+    pub fn is_windows11(&self) -> bool {
+        matches!(self.detected_os, DetectedIsoOs::Windows11 { .. })
+    }
+
+    /// Maps the detected ISO OS to a suggested [`GuestOsProfile`], when known.
+    pub fn suggested_guest_os(&self) -> Option<GuestOsProfile> {
+        match self.detected_os {
+            DetectedIsoOs::Windows11 { .. } => Some(GuestOsProfile::Windows11),
+            DetectedIsoOs::Windows10 { .. } => Some(GuestOsProfile::Windows10),
+            DetectedIsoOs::Linux => Some(GuestOsProfile::LinuxModern),
+            DetectedIsoOs::Bsd => Some(GuestOsProfile::Bsd),
+            DetectedIsoOs::WindowsUnknown | DetectedIsoOs::Unknown => None,
+        }
+    }
 }

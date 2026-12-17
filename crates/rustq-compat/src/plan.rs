@@ -7,7 +7,7 @@ use rustq_core::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::facts::{HostFacts, QemuFacts};
+use crate::facts::{HostFacts, IsoFacts, QemuFacts};
 use crate::guest::RtcBase;
 use crate::kb::schema::ConfidenceTier;
 use crate::solver::rank::{CandidateRank, RankedCandidate, RejectedCandidate};
@@ -25,6 +25,7 @@ pub struct CompatRequest<'a> {
     pub host: &'a HostFacts,
     pub qemu: &'a QemuFacts,
     pub spec: &'a VmSpec,
+    pub iso_facts: Option<&'a IsoFacts>,
     pub policy: PolicyMode,
 }
 
@@ -102,6 +103,10 @@ pub enum AuxMediaPlan {
     Win11UnattendIso {
         bypass_tpm: bool,
         bypass_secboot: bool,
+        #[serde(default)]
+        bypass_ram: bool,
+        #[serde(default)]
+        bypass_cpu: bool,
     },
 }
 

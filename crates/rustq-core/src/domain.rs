@@ -201,6 +201,19 @@ impl TpmModel {
     }
 }
 
+/// Explicit user policy for attaching the generated Windows 11 unattended assist ISO.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AssistMediaPolicy {
+    /// Let `rustq-compat` decide automatically from `GuestOsProfile`, `IsoFacts`, and TPM/Secure Boot state.
+    #[default]
+    Auto,
+    /// Force generating and attaching the Windows 11 assist ISO even on custom/unrecognized ISOs or profiles.
+    ForceEnable,
+    /// Never attach the generated Windows 11 assist ISO, even if TPM/Secure Boot are degraded.
+    Disable,
+}
+
 /// Per-VM firmware security and virtual TPM 2.0 configuration persisted in `vm.toml`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub struct SecurityConfig {
@@ -213,6 +226,9 @@ pub struct SecurityConfig {
     /// Guest TPM 2.0 hardware interface model.
     #[serde(default)]
     pub tpm_model: TpmModel,
+    /// Policy for the generated Windows 11 unattended bypass ISO (`autounattend.xml`).
+    #[serde(default)]
+    pub win11_assist: AssistMediaPolicy,
 }
 
 /// Boot device priority order passed to QEMU `-boot`.

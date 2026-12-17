@@ -19,10 +19,11 @@ pub use diagnostics::{
     MAX_LOG_EXCERPT_LINES, diagnose, sanitize_log_line, sanitize_logs_for_issue, split_tagged_logs,
 };
 pub use facts::{
-    AccelBits, BinaryFingerprint, CpuFeatureBits, CpuTopology, CpuVendor, DeviceBits, DisplayBits,
-    FirmwareArtifact, FirmwareDeliveryBits, FirmwareMetaSource, HostCpuFacts, HostFacts,
-    HostMemoryFacts, HostOsInfo, IsaLevel, KvmAccessState, ProbeCompleteness, QemuFacts, SemVer,
-    SwtpmFacts, TpmBackendBits, TriState,
+    AccelBits, BinaryFingerprint, CpuFeatureBits, CpuTopology, CpuVendor, DetectedIsoOs,
+    DeviceBits, DisplayBits, FirmwareArtifact, FirmwareDeliveryBits, FirmwareMetaSource,
+    HostCpuFacts, HostFacts, HostMemoryFacts, HostOsInfo, IsaLevel, IsoFacts,
+    IsoInspectionConfidence, KvmAccessState, ProbeCompleteness, QemuFacts, SemVer, SwtpmFacts,
+    TpmBackendBits, TriState,
 };
 pub use guest::{FirmwarePolicy, GuestRequirements, RtcBase, SecurityRequirement};
 pub use kb::{KbError, KbRegistry};
@@ -32,7 +33,8 @@ pub use plan::{
     FirmwarePlan, LaunchPlan, LaunchReadiness, MachinePlan, PolicyMode, TpmPlan,
 };
 pub use ports::{
-    CompatEngine, CompatServices, HostFactsProvider, PlannedVmLauncher, QemuFactsProber,
+    CompatEngine, CompatServices, HostFactsProvider, IsoInspector, PlannedVmLauncher,
+    QemuFactsProber,
 };
 pub use recovery::{
     AttemptOutcome, MAX_AUTO_ATTEMPTS, RecoveryAttempt, RecoveryCandidate, RecoveryMutation,

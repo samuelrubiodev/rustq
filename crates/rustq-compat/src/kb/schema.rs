@@ -1,6 +1,4 @@
-use rustq_core::{
-    AcceleratorKind, Architecture, CpuModelPreset, GuestOsProfile, WhpxIrqchipMode,
-};
+use rustq_core::{AcceleratorKind, Architecture, CpuModelPreset, GuestOsProfile, WhpxIrqchipMode};
 use serde::{Deserialize, Serialize};
 
 use crate::facts::CpuVendor;

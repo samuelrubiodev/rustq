@@ -180,14 +180,26 @@ impl VmProcessManager for LocalVmProcessManager {
         let ovmf_resolved: Option<(PathBuf, Option<PathBuf>)> = if spec.firmware
             == FirmwareMode::Uefi
         {
-            let secure_boot = spec.security.secure_boot;
+            // edk2-x86_64-secure-code.fd is compiled with SMM_REQUIRE=TRUE and halts
+            // before display initialization if launched without `-machine q35,smm=on` + pflash.
+            // Because WHPX does not support SMM + split pflash, fall back to standard UEFI
+            // firmware under WHPX so the guest actually boots.
+            let effective_secure_boot =
+                spec.security.secure_boot && resolved_accelerator != AcceleratorKind::Whpx;
+            if spec.security.secure_boot && resolved_accelerator == AcceleratorKind::Whpx {
+                Self::append_log(
+                    &self.logs,
+                    &spec.id,
+                    "[rustq] warning: Secure Boot (edk2-x86_64-secure-code.fd) requires SMM + pflash, which WHPX does not support; falling back to standard UEFI firmware so the VM can boot. Use KVM or TCG for strict Secure Boot.".to_string(),
+                );
+            }
             let found = OvmfLocator::locate_for_security(
                 Some(&installation.root_dir),
                 spec.architecture,
-                secure_boot,
+                effective_secure_boot,
             )
             .ok_or_else(|| {
-                if secure_boot {
+                if effective_secure_boot {
                     CoreError::Qemu(format!(
                         "UEFI Secure Boot firmware (edk2-x86_64-secure-code.fd / OVMF_CODE.secboot.fd) not found for {} in '{}' or system firmware directories",
                         spec.architecture.label(),
@@ -202,21 +214,11 @@ impl VmProcessManager for LocalVmProcessManager {
                 }
             })?;
             if resolved_accelerator == AcceleratorKind::Whpx {
-                if secure_boot {
-                    Self::append_log(
-                        &self.logs,
-                        &spec.id,
-                        format!(
-                            "[rustq] Secure Boot under WHPX: using combined UEFI firmware '{}'",
-                            found.code_path.display()
-                        ),
-                    );
-                }
                 let combined = OvmfLocator::prepare_whpx_combined_bios_for_security(
                     vm_dir,
                     &found.code_path,
                     found.vars_template_path.as_deref(),
-                    secure_boot,
+                    false,
                 )?;
                 Some((combined, None))
             } else {
@@ -224,7 +226,7 @@ impl VmProcessManager for LocalVmProcessManager {
                     Some(template) => Some(OvmfLocator::prepare_vm_nvram_for_security(
                         vm_dir,
                         &template,
-                        secure_boot,
+                        effective_secure_boot,
                     )?),
                     None => None,
                 };
@@ -478,17 +480,18 @@ impl VmProcessManager for LocalVmProcessManager {
             .disk_path
             .parent()
             .unwrap_or_else(|| self.platform.directories().machines_dir.as_path());
-        let secure_boot = spec.security.secure_boot;
+        let effective_secure_boot =
+            spec.security.secure_boot && resolved_accelerator != AcceleratorKind::Whpx;
         let ovmf_preview = if spec.firmware == FirmwareMode::Uefi {
             OvmfLocator::locate_for_security(
                 installation.map(|i| i.root_dir.as_path()),
                 spec.architecture,
-                secure_boot,
+                effective_secure_boot,
             )
             .map(|found| {
                 if resolved_accelerator == AcceleratorKind::Whpx {
                     let bios = if found.vars_template_path.is_some() {
-                        OvmfLocator::whpx_combined_bios_path_for_security(vm_dir, secure_boot)
+                        OvmfLocator::whpx_combined_bios_path_for_security(vm_dir, false)
                     } else {
                         found.code_path
                     };
@@ -496,7 +499,7 @@ impl VmProcessManager for LocalVmProcessManager {
                 } else {
                     let vars = found
                         .vars_template_path
-                        .map(|_| OvmfLocator::vm_nvram_path(vm_dir, secure_boot));
+                        .map(|_| OvmfLocator::vm_nvram_path(vm_dir, effective_secure_boot));
                     (found.code_path, vars)
                 }
             })

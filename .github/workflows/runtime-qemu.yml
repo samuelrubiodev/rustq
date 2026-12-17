@@ -76,7 +76,7 @@ jobs:
       - name: Install QEMU, OVMF, and packaging tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 qemu-utils ovmf patchelf zip
+          sudo apt-get install -y qemu-system-x86 qemu-utils ovmf swtpm patchelf zip
 
       - name: Build relocatable Linux x64 portable QEMU ZIP
         run: |
@@ -98,7 +98,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install QEMU via Homebrew
-        run: brew install qemu
+        run: brew install qemu swtpm
 
       - name: Build relocatable macOS ARM64 portable QEMU ZIP
         run: |

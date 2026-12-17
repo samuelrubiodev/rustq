@@ -45,6 +45,7 @@ fn base_win11_vm() -> VmSpec {
             secure_boot: true,
             tpm_enabled: true,
             tpm_model: TpmModel::Crb,
+            ..Default::default()
         },
         guest_os: GuestOsProfile::Windows11,
         guest_resolution: Resolution::new(1920, 1080),
@@ -174,6 +175,7 @@ fn v1_win11_intel_hybrid_whpx_no_tpm() {
         host: &host,
         qemu: &qemu,
         spec: &spec,
+        iso_facts: None,
         policy: PolicyMode::Automatic,
     });
 
@@ -229,6 +231,8 @@ fn v1_win11_intel_hybrid_whpx_no_tpm() {
             .contains(&AuxMediaPlan::Win11UnattendIso {
                 bypass_tpm: true,
                 bypass_secboot: true,
+                bypass_ram: false,
+                bypass_cpu: true,
             })
     );
 
@@ -272,6 +276,7 @@ fn v2_future_proof_custom_ovmf_whpx_nosmm_selected_without_code_change() {
         host: &host,
         qemu: &qemu,
         spec: &spec,
+        iso_facts: None,
         policy: PolicyMode::Automatic,
     });
 
@@ -297,6 +302,8 @@ fn v2_future_proof_custom_ovmf_whpx_nosmm_selected_without_code_change() {
             .contains(&AuxMediaPlan::Win11UnattendIso {
                 bypass_tpm: true,
                 bypass_secboot: false,
+                bypass_ram: false,
+                bypass_cpu: true,
             })
     );
 
@@ -311,6 +318,7 @@ fn v2_future_proof_custom_ovmf_whpx_nosmm_selected_without_code_change() {
         host: &host,
         qemu: &qemu,
         spec: &spec,
+        iso_facts: None,
         policy: PolicyMode::Automatic,
     });
     assert_eq!(res_ready.readiness, LaunchReadiness::Ready);
@@ -334,6 +342,7 @@ fn v3_future_proof_windows_qemu_with_tpm_emulator_enables_swtpm_without_code_cha
         host: &host,
         qemu: &qemu,
         spec: &spec,
+        iso_facts: None,
         policy: PolicyMode::Automatic,
     });
 
@@ -351,6 +360,8 @@ fn v3_future_proof_windows_qemu_with_tpm_emulator_enables_swtpm_without_code_cha
             .contains(&AuxMediaPlan::Win11UnattendIso {
                 bypass_tpm: false,
                 bypass_secboot: true,
+                bypass_ram: false,
+                bypass_cpu: true,
             })
     );
 }
@@ -390,6 +401,7 @@ fn v4_linux_same_intel_hybrid_cpu_uses_kvm_host_smm_split_pflash_and_swtpm() {
         host: &host,
         qemu: &qemu,
         spec: &spec,
+        iso_facts: None,
         policy: PolicyMode::Automatic,
     });
 
@@ -458,6 +470,7 @@ reason_key = "hyp.westmere"
         host: &host,
         qemu: &qemu,
         spec: &spec,
+        iso_facts: None,
         policy: PolicyMode::Automatic,
     });
     assert_eq!(res_hyp.plan.cpu.model, "Westmere");
@@ -472,6 +485,7 @@ reason_key = "hyp.westmere"
         host: &host,
         qemu: &qemu,
         spec: &pinned_spec,
+        iso_facts: None,
         policy: PolicyMode::Strict,
     });
     assert_eq!(res_strict.readiness, LaunchReadiness::Blocked);
@@ -493,6 +507,7 @@ reason_key = "hyp.westmere"
         host: &host,
         qemu: &qemu,
         spec: &pinned_spec,
+        iso_facts: None,
         policy: PolicyMode::Automatic,
     });
     assert_eq!(res_auto.plan.cpu.model, "Westmere");
@@ -511,6 +526,7 @@ fn v6_solver_latency_and_determinism() {
         host: &host,
         qemu: &qemu,
         spec: &spec,
+        iso_facts: None,
         policy: PolicyMode::Automatic,
     };
 
@@ -549,6 +565,7 @@ fn v7_intel_uniform_x86v2_host_enforces_isa_ceiling() {
         host: &host,
         qemu: &qemu,
         spec: &spec,
+        iso_facts: None,
         policy: PolicyMode::Automatic,
     });
 
@@ -588,6 +605,7 @@ fn v8_amd_uniform_x86v3_whpx_selects_haswell_and_strips_tsx() {
         host: &host,
         qemu: &qemu,
         spec: &spec,
+        iso_facts: None,
         policy: PolicyMode::Automatic,
     });
 
@@ -687,6 +705,7 @@ fn v9_macos_apple_silicon_native_hvf_and_cross_arch_tcg() {
         host: &host,
         qemu: &qemu_arm,
         spec: &arm_vm,
+        iso_facts: None,
         policy: PolicyMode::Automatic,
     });
 
@@ -713,6 +732,7 @@ fn v9_macos_apple_silicon_native_hvf_and_cross_arch_tcg() {
         host: &host,
         qemu: &qemu_x86,
         spec: &x86_vm,
+        iso_facts: None,
         policy: PolicyMode::Automatic,
     });
 
@@ -879,6 +899,7 @@ fn tcg_on_x86v1_host_accepts_max_cpu_for_win11() {
         host: &host,
         qemu: &qemu,
         spec: &spec,
+        iso_facts: None,
         policy: PolicyMode::Automatic,
     });
 
@@ -918,6 +939,7 @@ fn tpm_model_preference_and_macos_fallback_display() {
         host: &host,
         qemu: &qemu,
         spec: &spec,
+        iso_facts: None,
         policy: PolicyMode::Automatic,
     });
 

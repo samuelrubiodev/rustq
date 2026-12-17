@@ -51,6 +51,7 @@ fn base_win11_vm() -> VmSpec {
             secure_boot: true,
             tpm_enabled: true,
             tpm_model: TpmModel::Crb,
+            ..Default::default()
         },
         guest_os: GuestOsProfile::Windows11,
         guest_resolution: Resolution::new(1920, 1080),
@@ -661,6 +662,7 @@ fn r9_recovery_priority_dedup_isolation_and_immutability() {
         host: &host,
         qemu: &qemu,
         spec: &baseline,
+        iso_facts: None,
         policy: PolicyMode::Automatic,
     });
 

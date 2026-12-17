@@ -416,19 +416,20 @@ fn probe_windows_facts(
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-    // Single lightweight PowerShell call to gather build, free/total RAM, physical cores, and WHPX state.
+    // Single lightweight PowerShell call to gather build, free/total RAM, physical cores, and WHPX state
+    // using Win32_OptionalFeature (works without Administrator elevation).
     let ps_script = "$os=Get-CimInstance Win32_OperatingSystem; \
         $cpu=Get-CimInstance Win32_Processor | Select-Object -First 1; \
-        $whpx=Get-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -ErrorAction SilentlyContinue; \
+        $whpx=Get-CimInstance -ClassName Win32_OptionalFeature -Filter \"Name='HypervisorPlatform'\" -ErrorAction SilentlyContinue; \
         Write-Output \"BUILD=$($os.BuildNumber)\"; \
         Write-Output \"TOTAL_KB=$($os.TotalVisibleMemorySize)\"; \
         Write-Output \"FREE_KB=$($os.FreePhysicalMemory)\"; \
         Write-Output \"CORES=$($cpu.NumberOfCores)\"; \
         Write-Output \"LOGICAL=$($cpu.NumberOfLogicalProcessors)\"; \
-        Write-Output \"WHPX=$($whpx.State)\"";
+        Write-Output \"WHPX=$($whpx.InstallState)\"";
 
     let mut build: Option<u32> = None;
-    let mut total_mib: Option<u64> = os::total_memory_mib();
+    let mut total_mib: Option<u64> = None;
     let mut available_mib: Option<u64> = None;
     let mut physical_cores: Option<u16> = None;
     let mut whpx_enabled = TriState::Unknown;
@@ -455,9 +456,9 @@ fn probe_windows_facts(
                 physical_cores = v.trim().parse().ok();
             } else if let Some(v) = line.strip_prefix("WHPX=") {
                 let s = v.trim().to_ascii_lowercase();
-                if s == "enabled" {
+                if s == "1" || s == "enabled" {
                     whpx_enabled = TriState::Yes;
-                } else if s == "disabled" {
+                } else if s == "2" || s == "disabled" {
                     whpx_enabled = TriState::No;
                 }
             }
@@ -483,6 +484,7 @@ fn probe_windows_facts(
                     || l.contains("13th gen")
                     || l.contains("14th gen")
                     || l.contains("core(tm) ultra")
+                    || l.contains("core ultra")
             });
             if is_hybrid_brand {
                 CpuTopology::Hybrid {
@@ -519,7 +521,7 @@ fn probe_windows_facts(
         },
         topology,
         HostMemoryFacts {
-            total_mib,
+            total_mib: total_mib.or_else(os::total_memory_mib),
             available_mib,
         },
         vec![

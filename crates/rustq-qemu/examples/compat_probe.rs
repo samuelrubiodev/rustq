@@ -106,7 +106,11 @@ fn main() {
     let host_facts = platform.host_facts();
 
     let qemu_binary = if let Some(path) = args.qemu_override.clone() {
-        path
+        if path.is_dir() {
+            path.join(platform.executable_name(args.arch.qemu_binary_stem()))
+        } else {
+            path
+        }
     } else {
         let detector = DefaultQemuDetector::new(platform.clone());
         let settings = AppSettings::default();

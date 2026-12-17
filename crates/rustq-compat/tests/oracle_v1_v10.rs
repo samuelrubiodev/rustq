@@ -288,6 +288,10 @@ fn v2_future_proof_custom_ovmf_whpx_nosmm_selected_without_code_change() {
     }
     assert!(!res.plan.machine.smm);
     assert!(
+        !res.diagnostics.iter().any(|d| d.code == "KB-001"),
+        "KB-001 must not emit a warning when a non-SMM Secure Boot firmware succeeds"
+    );
+    assert!(
         res.plan
             .auxiliary_media
             .contains(&AuxMediaPlan::Win11UnattendIso {
@@ -295,6 +299,22 @@ fn v2_future_proof_custom_ovmf_whpx_nosmm_selected_without_code_change() {
                 bypass_secboot: false,
             })
     );
+
+    // When TPM emulator + swtpm are also present alongside non-SMM Secure Boot, readiness must be Ready.
+    qemu.tpm_backends = TpmBackendBits::EMULATOR;
+    qemu.devices.insert(DeviceBits::TPM_CRB);
+    qemu.swtpm = Some(SwtpmFacts {
+        binary_path: PathBuf::from("/qemu/swtpm.exe"),
+        version: Some(SemVer::new(0, 9, 0)),
+    });
+    let res_ready = engine.resolve(&CompatRequest {
+        host: &host,
+        qemu: &qemu,
+        spec: &spec,
+        policy: PolicyMode::Automatic,
+    });
+    assert_eq!(res_ready.readiness, LaunchReadiness::Ready);
+    assert!(!res_ready.diagnostics.iter().any(|d| d.code == "KB-001"));
 }
 
 #[test]
@@ -833,4 +853,80 @@ height = 720
 "#;
     let parsed: VmSpec = toml::from_str(legacy_toml).expect("legacy vm.toml must deserialize");
     assert_eq!(parsed.guest_os, GuestOsProfile::Generic);
+}
+
+#[test]
+fn tcg_on_x86v1_host_accepts_max_cpu_for_win11() {
+    let engine = DefaultCompatEngine::new();
+    let mut host = host_win11_intel_hybrid_v3();
+    host.cpu.topology = CpuTopology::Uniform {
+        logical_cpus: 4,
+        physical_cores: Some(4),
+    };
+    host.cpu.isa_level = IsaLevel::X86V1;
+    host.accelerators = vec![AcceleratorProbe {
+        kind: AcceleratorKind::Tcg,
+        availability: AcceleratorAvailability::Available,
+    }];
+
+    let mut qemu = qemu_win11_portable_no_tpm();
+    qemu.accelerators = AccelBits::TCG;
+
+    let mut spec = base_win11_vm();
+    spec.accelerator = AcceleratorKind::Tcg;
+
+    let res = engine.resolve(&CompatRequest {
+        host: &host,
+        qemu: &qemu,
+        spec: &spec,
+        policy: PolicyMode::Automatic,
+    });
+
+    assert_eq!(res.plan.accelerator, AcceleratorKind::Tcg);
+    assert_eq!(res.plan.cpu.model, "max");
+}
+
+#[test]
+fn tpm_model_preference_and_macos_fallback_display() {
+    let engine = DefaultCompatEngine::new();
+    let mut host = host_win11_intel_hybrid_v3();
+    host.os = HostOsInfo::MacOs {
+        version: Some(SemVer::new(15, 2, 0)),
+        hvf_supported: TriState::Yes,
+    };
+    host.accelerators = vec![AcceleratorProbe {
+        kind: AcceleratorKind::Tcg,
+        availability: AcceleratorAvailability::Available,
+    }];
+
+    let mut qemu = qemu_win11_portable_no_tpm();
+    qemu.completeness = ProbeCompleteness::FallbackOnly;
+    qemu.displays = DisplayBits::EMPTY;
+    qemu.tpm_backends = TpmBackendBits::EMULATOR;
+    qemu.devices.insert(DeviceBits::TPM_CRB);
+    qemu.devices.insert(DeviceBits::TPM_TIS);
+    qemu.swtpm = Some(SwtpmFacts {
+        binary_path: PathBuf::from("/opt/homebrew/bin/swtpm"),
+        version: Some(SemVer::new(0, 9, 0)),
+    });
+
+    let mut spec = base_win11_vm();
+    spec.accelerator = AcceleratorKind::Tcg;
+    spec.security.tpm_model = TpmModel::Tis;
+
+    let res = engine.resolve(&CompatRequest {
+        host: &host,
+        qemu: &qemu,
+        spec: &spec,
+        policy: PolicyMode::Automatic,
+    });
+
+    assert_eq!(res.plan.devices.display_backend, DisplayBackend::Cocoa);
+    assert_eq!(
+        res.plan.tpm,
+        TpmPlan::SwtpmEmulator {
+            device: "tpm-tis".to_string(),
+            swtpm_binary: PathBuf::from("/opt/homebrew/bin/swtpm"),
+        }
+    );
 }

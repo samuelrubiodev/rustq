@@ -652,6 +652,19 @@ pub fn split_qemu_args(raw: &str) -> Vec<String> {
     args
 }
 
+/// Persistent guest operating system profile used by compatibility and preset layers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum GuestOsProfile {
+    Windows11,
+    Windows10,
+    LinuxModern,
+    LinuxLegacy,
+    Bsd,
+    #[default]
+    Generic,
+}
+
 /// Quick creation profile that pre-populates recommended VM hardware defaults.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum VmPreset {
@@ -680,6 +693,16 @@ impl VmPreset {
         VmPreset::Windows,
         VmPreset::LightLab,
     ];
+
+    /// Maps a quick creation preset to its persistent [`GuestOsProfile`].
+    pub fn guest_os_profile(self) -> GuestOsProfile {
+        match self {
+            VmPreset::Windows => GuestOsProfile::Windows11,
+            VmPreset::LinuxDesktop | VmPreset::LinuxServer | VmPreset::LightLab => {
+                GuestOsProfile::LinuxModern
+            }
+        }
+    }
 
     /// Computes sensible resource defaults clamped to the host machine's capabilities.
     pub fn defaults_for_host(self, host_cpus: u16, host_ram_gib: Option<u32>) -> VmPresetValues {
@@ -927,6 +950,7 @@ impl CreateVmRequest {
             network: self.network.clone(),
             qemu_tuning: QemuTuningConfig::default(),
             security: self.security,
+            guest_os: GuestOsProfile::default(),
         };
         spec.validate()?;
         Ok(spec)
@@ -959,6 +983,8 @@ pub struct VmSpec {
     pub qemu_tuning: QemuTuningConfig,
     #[serde(default)]
     pub security: SecurityConfig,
+    #[serde(default)]
+    pub guest_os: GuestOsProfile,
 }
 
 impl VmSpec {

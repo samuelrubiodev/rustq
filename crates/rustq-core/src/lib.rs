@@ -6,12 +6,12 @@ pub mod settings;
 pub use domain::{
     AcceleratorKind, AppDirectories, AppLanguage, Architecture, BootOrder, CpuModelPreset,
     CreateVmRequest, DiskFormat, DiskInfo, ExtraDiskSpec, FirmwareMode, GUEST_RESOLUTION_PRESETS,
-    HostCapabilities, HostCpuProfile, NetworkConfig, NetworkMode, NicModel, OvmfFirmwarePaths,
-    PortForwardRule, PortProtocol, QemuDetectionReport, QemuInstallation, QemuSource,
-    QemuTuningConfig, Resolution, RuntimeInstallPlan, RuntimeInstallStage, SecurityConfig,
-    StorageMode, ThemeMode, TpmModel, VmPreset, VmPresetValues, VmProcessInfo, VmRunState,
-    VmSnapshot, VmSpec, VmStatus, WINDOW_RESOLUTION_PRESETS, WhpxIrqchipMode, format_bytes_human,
-    slugify_vm_id, split_qemu_args,
+    GuestOsProfile, HostCapabilities, HostCpuProfile, NetworkConfig, NetworkMode, NicModel,
+    OvmfFirmwarePaths, PortForwardRule, PortProtocol, QemuDetectionReport, QemuInstallation,
+    QemuSource, QemuTuningConfig, Resolution, RuntimeInstallPlan, RuntimeInstallStage,
+    SecurityConfig, StorageMode, ThemeMode, TpmModel, VmPreset, VmPresetValues, VmProcessInfo,
+    VmRunState, VmSnapshot, VmSpec, VmStatus, WINDOW_RESOLUTION_PRESETS, WhpxIrqchipMode,
+    format_bytes_human, slugify_vm_id, split_qemu_args,
 };
 pub use error::{CoreError, CoreResult};
 pub use ports::{
@@ -86,6 +86,7 @@ mod tests {
             network: NetworkConfig::default(),
             qemu_tuning: QemuTuningConfig::default(),
             security: SecurityConfig::default(),
+            guest_os: GuestOsProfile::default(),
         };
         assert!(spec.validate().is_ok());
 

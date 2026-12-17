@@ -720,6 +720,7 @@ impl RustQApp {
                         network: source.network.clone(),
                         qemu_tuning: source.qemu_tuning.clone(),
                         security: source.security,
+                        guest_os: source.guest_os,
                     };
                     catalog.save_machine(&storage_dir, &cloned_spec)?;
                     Ok::<VmSpec, rustq_core::CoreError>(cloned_spec)

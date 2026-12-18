@@ -1,4 +1,4 @@
-use rustq_core::{FirmwareMode, GuestOsProfile};
+use rustq_core::{FirmwareMode, GuestOsProfile, NicModel};
 use serde::{Deserialize, Serialize};
 
 use crate::facts::IsaLevel;
@@ -36,6 +36,7 @@ pub struct GuestRequirements {
     pub rtc_base: RtcBase,
     pub min_ram_mib: u32,
     pub min_vcpus: u16,
+    pub preferred_nic_order: [NicModel; 3],
 }
 
 impl GuestRequirements {
@@ -51,6 +52,7 @@ impl GuestRequirements {
                 rtc_base: RtcBase::Localtime,
                 min_ram_mib: 4096,
                 min_vcpus: 2,
+                preferred_nic_order: [NicModel::VirtioNet, NicModel::E1000, NicModel::Rtl8139],
             },
             GuestOsProfile::Windows10 => Self {
                 profile,
@@ -62,6 +64,7 @@ impl GuestRequirements {
                 rtc_base: RtcBase::Localtime,
                 min_ram_mib: 2048,
                 min_vcpus: 2,
+                preferred_nic_order: [NicModel::VirtioNet, NicModel::E1000, NicModel::Rtl8139],
             },
             GuestOsProfile::LinuxModern => Self {
                 profile,
@@ -73,6 +76,7 @@ impl GuestRequirements {
                 rtc_base: RtcBase::Utc,
                 min_ram_mib: 1024,
                 min_vcpus: 1,
+                preferred_nic_order: [NicModel::VirtioNet, NicModel::E1000, NicModel::Rtl8139],
             },
             GuestOsProfile::LinuxLegacy | GuestOsProfile::Bsd | GuestOsProfile::Generic => Self {
                 profile,
@@ -84,6 +88,7 @@ impl GuestRequirements {
                 rtc_base: RtcBase::Utc,
                 min_ram_mib: 512,
                 min_vcpus: 1,
+                preferred_nic_order: [NicModel::E1000, NicModel::VirtioNet, NicModel::Rtl8139],
             },
         }
     }

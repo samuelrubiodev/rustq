@@ -33,6 +33,7 @@ pub struct CompatRequest<'a> {
 #[serde(rename_all = "snake_case")]
 pub enum LaunchReadiness {
     Ready,
+    ReadyWithWarnings,
     ReadyWithAdaptations,
     Blocked,
 }
@@ -136,6 +137,10 @@ impl DisplayBackend {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DevicePlan {
     pub gpu_device: String,
@@ -144,6 +149,12 @@ pub struct DevicePlan {
     pub guest_resolution: Resolution,
     pub network: NetworkConfig,
     pub rtc_base: RtcBase,
+    #[serde(default = "default_true")]
+    pub usb_controller: bool,
+    #[serde(default = "default_true")]
+    pub usb_tablet: bool,
+    #[serde(default = "default_true")]
+    pub usb_kbd: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

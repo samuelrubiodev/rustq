@@ -124,6 +124,21 @@ impl CpuFeatureBits {
     pub const RTM: Self = Self(1 << 9);
     pub const TSC_DEADLINE: Self = Self(1 << 10);
     pub const ARAT: Self = Self(1 << 11);
+    pub const SSE3: Self = Self(1 << 12);
+    pub const SSSE3: Self = Self(1 << 13);
+    pub const SSE4_1: Self = Self(1 << 14);
+    pub const CMPXCHG16B: Self = Self(1 << 15);
+    pub const BMI1: Self = Self(1 << 16);
+    pub const BMI2: Self = Self(1 << 17);
+    pub const FMA: Self = Self(1 << 18);
+    pub const F16C: Self = Self(1 << 19);
+    pub const LZCNT: Self = Self(1 << 20);
+    pub const MOVBE: Self = Self(1 << 21);
+    pub const XSAVE: Self = Self(1 << 22);
+    pub const AVX512BW: Self = Self(1 << 23);
+    pub const AVX512CD: Self = Self(1 << 24);
+    pub const AVX512DQ: Self = Self(1 << 25);
+    pub const AVX512VL: Self = Self(1 << 26);
 
     pub const fn contains(self, other: Self) -> bool {
         (self.0 & other.0) == other.0
@@ -197,6 +212,7 @@ pub struct HostMemoryFacts {
 #[serde(rename_all = "snake_case")]
 pub enum AcceleratorAvailability {
     Available,
+    Unknown { reason: String },
     Unavailable { reason: String },
     PermissionDenied { reason: String },
 }
@@ -287,6 +303,9 @@ impl DeviceBits {
     pub const USB_TABLET: Self = Self(1 << 9);
     pub const USB_KBD: Self = Self(1 << 10);
     pub const CFI_PFLASH01: Self = Self(1 << 11);
+    pub const VGA: Self = Self(1 << 12);
+    pub const BOCHS_DISPLAY: Self = Self(1 << 13);
+    pub const RAMFB: Self = Self(1 << 14);
 
     pub const fn contains(self, other: Self) -> bool {
         (self.0 & other.0) == other.0
@@ -314,6 +333,9 @@ impl DeviceBits {
             "usb-tablet" => self.contains(Self::USB_TABLET),
             "usb-kbd" => self.contains(Self::USB_KBD),
             "cfi.pflash01" => self.contains(Self::CFI_PFLASH01),
+            "VGA" => self.contains(Self::VGA),
+            "bochs-display" => self.contains(Self::BOCHS_DISPLAY),
+            "ramfb" => self.contains(Self::RAMFB),
             _ => false,
         }
     }
@@ -422,6 +444,23 @@ pub struct QemuFacts {
     pub displays: DisplayBits,
     pub firmwares: Vec<FirmwareArtifact>,
     pub swtpm: Option<SwtpmFacts>,
+}
+
+impl QemuFacts {
+    /// Returns `true` when the named QEMU capability probe succeeded.
+    ///
+    /// Returns `false` for `FallbackOnly` or when `probe_name` is listed in
+    /// `ProbeCompleteness::Partial { failed_probes }`, preventing failed probes from being
+    /// misinterpreted as confirmed absence of a capability.
+    pub fn probe_succeeded(&self, probe_name: &str) -> bool {
+        match &self.completeness {
+            ProbeCompleteness::Complete => true,
+            ProbeCompleteness::FallbackOnly => false,
+            ProbeCompleteness::Partial { failed_probes } => {
+                !failed_probes.iter().any(|p| p == probe_name)
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]

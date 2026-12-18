@@ -7,8 +7,8 @@ use crate::contract::AcceleratorContract;
 use crate::guest::GuestRequirements;
 use crate::kb::KbRegistry;
 use crate::plan::{
-    CompatDiagnostic, CompatRequest, CompatResolution, DecisionTrace, DiagnosticSeverity,
-    LaunchPlan, LaunchReadiness,
+    AuxMediaPlan, CompatDiagnostic, CompatRequest, CompatResolution, DecisionTrace,
+    DiagnosticSeverity, LaunchPlan, LaunchReadiness,
 };
 use crate::preflight::run_preflight_checks;
 
@@ -29,7 +29,7 @@ pub fn solve(kb: &KbRegistry, req: &CompatRequest<'_>) -> CompatResolution {
     diagnostics.extend(kb_effects.diagnostics.iter().cloned());
 
     // Axis 2: Base Machine
-    let base_machine = axes::resolve_machine(req, &mut trace);
+    let base_machine = axes::resolve_machine(req, &mut diagnostics, &mut trace);
 
     // Axis 3: Firmware (+ derived machine SMM / S3 flags)
     let fw_res = axes::resolve_firmware(
@@ -69,7 +69,11 @@ pub fn solve(kb: &KbRegistry, req: &CompatRequest<'_>) -> CompatResolution {
     );
 
     // Axis 6: Devices
-    let devices = axes::resolve_devices(req, &guest, &mut diagnostics, &mut trace);
+    let has_win11_assist = auxiliary_media
+        .iter()
+        .any(|m| matches!(m, AuxMediaPlan::Win11UnattendIso { .. }));
+    let devices =
+        axes::resolve_devices(req, &guest, has_win11_assist, &mut diagnostics, &mut trace);
 
     // Axis 7: Structural Preflight Checks
     run_preflight_checks(req, &guest, &mut diagnostics);
@@ -112,13 +116,16 @@ fn compute_readiness(diagnostics: &[CompatDiagnostic]) -> LaunchReadiness {
         .any(|d| d.severity == DiagnosticSeverity::Blocker)
     {
         LaunchReadiness::Blocked
-    } else if diagnostics.iter().any(|d| {
-        matches!(
-            d.severity,
-            DiagnosticSeverity::Adaptation | DiagnosticSeverity::Warning
-        )
-    }) {
+    } else if diagnostics
+        .iter()
+        .any(|d| d.severity == DiagnosticSeverity::Adaptation)
+    {
         LaunchReadiness::ReadyWithAdaptations
+    } else if diagnostics
+        .iter()
+        .any(|d| d.severity == DiagnosticSeverity::Warning)
+    {
+        LaunchReadiness::ReadyWithWarnings
     } else {
         LaunchReadiness::Ready
     }

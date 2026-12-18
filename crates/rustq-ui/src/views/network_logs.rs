@@ -2,6 +2,7 @@ use gpui::{Context, IntoElement, SharedString, div, prelude::*, px};
 use rustq_core::{NetworkMode, NicModel, PortProtocol, VmSpec};
 
 use crate::app::RustQApp;
+use crate::compat_ui::render_diagnosis_and_recovery_card;
 use crate::components::{
     ButtonVariant, Tone, banner, button, inspector_row, inspector_section_header, on_app,
     segmented_option,
@@ -341,6 +342,8 @@ pub fn render_logs_tab(
 ) -> impl IntoElement {
     let t = &app.translator;
     let lines = &app.vm_logs_cache;
+    let selected_vm_id = app.selected_vm().map(|m| m.id.clone());
+    let selected_vm_id_btn = selected_vm_id.clone();
 
     div()
         .id("vm-logs-scroll")
@@ -369,6 +372,18 @@ pub fn render_logs_tab(
                                 .flex()
                                 .items_center()
                                 .gap(px(8.0))
+                                .when_some(selected_vm_id_btn, |row, vm_id| {
+                                    row.child(button(
+                                        "logs-diagnose",
+                                        t.t("compat.diag_analyze_btn").to_string(),
+                                        Some("icons/alert-triangle.svg"),
+                                        ButtonVariant::Primary,
+                                        theme,
+                                        on_app(cx, move |this, cx| {
+                                            this.diagnose_vm(&vm_id, cx);
+                                        }),
+                                    ))
+                                })
                                 .child(button(
                                     "logs-copy",
                                     t.t("dashboard.logs_copy").to_string(),
@@ -395,6 +410,19 @@ pub fn render_logs_tab(
                                 )),
                         ),
                 )
+                .when_some(selected_vm_id, |el, vm_id| {
+                    el.child(render_diagnosis_and_recovery_card(
+                        "logs-diag",
+                        &vm_id,
+                        app.vm_diagnoses.get(&vm_id),
+                        app.vm_recovery_sessions.get(&vm_id),
+                        app.active_recovery_trial.as_ref(),
+                        app.saved_settings.advanced_mode,
+                        theme,
+                        t,
+                        cx,
+                    ))
+                })
                 .child(
                     div()
                         .w_full()

@@ -9,7 +9,7 @@ pub fn render_titlebar(
     app: &RustQApp,
     theme: &ThemePalette,
     _window: &mut Window,
-    _cx: &mut Context<RustQApp>,
+    cx: &mut Context<RustQApp>,
 ) -> impl IntoElement {
     let t = &app.translator;
     let route_label = match app.route {
@@ -76,6 +76,44 @@ pub fn render_titlebar(
                                 .child(route_label.to_string()),
                         ),
                 ),
+        )
+        .child(
+            // Quick Simple / Advanced Mode toggle pill
+            div().pr(px(10.0)).flex().items_center().child(
+                div()
+                    .id("titlebar-mode-toggle")
+                    .px(px(8.0))
+                    .py(px(3.0))
+                    .rounded(px(999.0))
+                    .bg(if app.saved_settings.advanced_mode {
+                        theme.accent_subtle
+                    } else {
+                        theme.control_bg
+                    })
+                    .border_1()
+                    .border_color(if app.saved_settings.advanced_mode {
+                        theme.accent
+                    } else {
+                        theme.border
+                    })
+                    .text_size(px(10.5))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(if app.saved_settings.advanced_mode {
+                        theme.accent
+                    } else {
+                        theme.text_secondary
+                    })
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover_bg))
+                    .child(if app.saved_settings.advanced_mode {
+                        t.t("mode.advanced").to_string()
+                    } else {
+                        t.t("mode.simple").to_string()
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.toggle_advanced_mode(cx);
+                    })),
+            ),
         )
         .child(
             // Custom frameless window controls (Windows / Linux friendly)

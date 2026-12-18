@@ -316,6 +316,99 @@ pub fn render_settings(
                 )),
         )
         .child(
+            // 3b. Experience Mode, Strict Policy & compat-kb Sync
+            card(theme)
+                .p(px(22.0))
+                .flex()
+                .flex_col()
+                .child(section_title(t.t("settings.section_experience"), theme))
+                .child(setting_row(
+                    t.t("settings.advanced_mode_label").to_string(),
+                    t.t("settings.advanced_mode_desc").to_string(),
+                    div()
+                        .flex()
+                        .gap(px(6.0))
+                        .child(segmented_option(
+                            "settings-mode-simple",
+                            t.t("mode.simple").to_string(),
+                            !draft.advanced_mode,
+                            theme,
+                            on_app(cx, |this, cx| {
+                                this.update_draft(|s| s.advanced_mode = false, cx);
+                            }),
+                        ))
+                        .child(segmented_option(
+                            "settings-mode-advanced",
+                            t.t("mode.advanced").to_string(),
+                            draft.advanced_mode,
+                            theme,
+                            on_app(cx, |this, cx| {
+                                this.update_draft(|s| s.advanced_mode = true, cx);
+                            }),
+                        )),
+                    theme,
+                ))
+                .when(draft.advanced_mode, |el| {
+                    el.child(setting_row(
+                        t.t("settings.strict_policy_label").to_string(),
+                        t.t("settings.strict_policy_desc").to_string(),
+                        div()
+                            .flex()
+                            .gap(px(6.0))
+                            .child(segmented_option(
+                                "settings-policy-auto",
+                                t.t("settings.strict_policy_off").to_string(),
+                                !draft.strict_compat_policy,
+                                theme,
+                                on_app(cx, |this, cx| {
+                                    this.update_draft(|s| s.strict_compat_policy = false, cx);
+                                }),
+                            ))
+                            .child(segmented_option(
+                                "settings-policy-strict",
+                                t.t("settings.strict_policy_on").to_string(),
+                                draft.strict_compat_policy,
+                                theme,
+                                on_app(cx, |this, cx| {
+                                    this.update_draft(|s| s.strict_compat_policy = true, cx);
+                                }),
+                            )),
+                        theme,
+                    ))
+                })
+                .child(setting_row(
+                    t.t("settings.kb_section_title").to_string(),
+                    format!(
+                        "{}: {} · {}: v{} · {}: {}",
+                        t.t("settings.kb_rules_label"),
+                        app.kb_status.rule_count,
+                        t.t("settings.kb_schema_label"),
+                        app.kb_status.schema_version,
+                        t.t("settings.kb_layers_label"),
+                        if app.kb_status.loaded_layers.is_empty() {
+                            "embedded".to_string()
+                        } else {
+                            app.kb_status.loaded_layers.join(", ")
+                        }
+                    ),
+                    button(
+                        "settings-kb-sync",
+                        if app.kb_sync_busy {
+                            t.t("settings.kb_syncing").to_string()
+                        } else {
+                            t.t("settings.kb_sync_action").to_string()
+                        },
+                        Some("icons/refresh.svg"),
+                        ButtonVariant::Secondary,
+                        theme,
+                        on_app(cx, |this, cx| {
+                            this.trigger_kb_sync(false, cx);
+                        }),
+                    ),
+                    theme,
+                )),
+        )
+        .child(
             // 4. Default Hardware & Acceleration Resources
             card(theme)
                 .p(px(22.0))

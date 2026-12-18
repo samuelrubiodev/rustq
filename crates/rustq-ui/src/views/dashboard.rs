@@ -1629,7 +1629,80 @@ fn render_general_tab(
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.open_vm_folder(disk_path_for_folder.clone(), cx);
                                 })),
-                        ),
+                        )
+                        .child({
+                            let confirming_delete =
+                                app.confirm_delete_vm_id.as_deref() == Some(vm.id.as_str());
+                            let vm_id_request = vm.id.clone();
+                            let vm_id_confirm = vm.id.clone();
+                            let danger_hover = theme.danger_subtle;
+                            if confirming_delete {
+                                div()
+                                    .w_full()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .child(button(
+                                        "inspector-confirm-delete",
+                                        t.t("dashboard.action_confirm_delete").to_string(),
+                                        Some("icons/trash.svg"),
+                                        ButtonVariant::Danger,
+                                        theme,
+                                        on_app(cx, move |this, cx| {
+                                            this.confirm_delete_vm(vm_id_confirm.clone(), cx);
+                                        }),
+                                    ))
+                                    .child(button(
+                                        "inspector-cancel-delete",
+                                        t.t("dashboard.action_cancel").to_string(),
+                                        None,
+                                        ButtonVariant::Secondary,
+                                        theme,
+                                        on_app(cx, |this, cx| this.cancel_delete_vm(cx)),
+                                    ))
+                                    .into_any_element()
+                            } else {
+                                div()
+                                    .id("inspector-request-delete")
+                                    .w_full()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .px(px(12.0))
+                                    .py(px(9.0))
+                                    .rounded(Tokens::RADIUS_MD)
+                                    .bg(theme.control_bg)
+                                    .border_1()
+                                    .border_color(theme.border)
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(danger_hover))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(8.0))
+                                            .child(icon(
+                                                "icons/trash.svg",
+                                                px(14.0),
+                                                theme.danger,
+                                            ))
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                                    .text_color(theme.danger)
+                                                    .child(
+                                                        t.t("dashboard.action_delete_vm")
+                                                            .to_string(),
+                                                    ),
+                                            ),
+                                    )
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.request_delete_vm(vm_id_request.clone(), cx);
+                                    }))
+                                    .into_any_element()
+                            }
+                        }),
                 ),
         )
 }

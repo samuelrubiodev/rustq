@@ -7,6 +7,24 @@ use crate::facts::{HostFacts, IsoFacts, QemuFacts};
 use crate::plan::{CompatRequest, CompatResolution, LaunchPlan};
 use crate::recovery::RecoverySession;
 
+/// Live metadata describing the active compatibility knowledge base layers.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CompatKbStatus {
+    pub rule_count: usize,
+    pub schema_version: u32,
+    pub loaded_layers: Vec<String>,
+    pub last_sync_note: Option<String>,
+}
+
+/// Optional host-side synchronization port for remote `compat-kb` updates.
+///
+/// Implemented in `rustq-desktop` / `rustq-runtime` so `rustq-compat` and `rustq-ui`
+/// remain free of network or filesystem I/O.
+pub trait CompatKbSyncer: Send + Sync {
+    fn status(&self) -> CompatKbStatus;
+    fn sync_now(&self) -> Result<CompatKbStatus, String>;
+}
+
 /// Provides immutable host hardware, OS, and hypervisor facts.
 pub trait HostFactsProvider: Send + Sync {
     fn host_facts(&self) -> HostFacts;
@@ -59,4 +77,5 @@ pub struct CompatServices {
     pub iso_inspector: Arc<dyn IsoInspector>,
     pub engine: Arc<dyn CompatEngine>,
     pub planned_launcher: Arc<dyn PlannedVmLauncher>,
+    pub kb_syncer: Option<Arc<dyn CompatKbSyncer>>,
 }

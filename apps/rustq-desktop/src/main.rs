@@ -3,18 +3,21 @@
     windows_subsystem = "windows"
 )]
 
-use std::path::Path;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
-use rustq_compat::{CompatServices, DefaultCompatEngine, KbRegistry};
+use rustq_compat::{
+    CompatKbStatus, CompatKbSyncer, CompatServices, DefaultCompatEngine, KbRegistry,
+    SUPPORTED_KB_SCHEMA_VERSION,
+};
 use rustq_core::{AppServices, PlatformProvider};
 use rustq_platform::{HostPlatform, TomlMachineCatalog, TomlSettingsRepository};
 use rustq_qemu::{
     DefaultIsoInspector, DefaultQemuDetector, LocalVmProcessManager, ProcessQemuFactsProber,
     QemuDiskManager,
 };
-use rustq_runtime::{DefaultRuntimeManager, REMOTE_COMPAT_KB_FILENAME};
+use rustq_runtime::{DefaultRuntimeManager, REMOTE_COMPAT_KB_FILENAME, sync_remote_compat_kb};
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
@@ -61,22 +64,78 @@ fn load_optional_kb_layer(path: &Path, layer_label: &str) -> Option<KbRegistry> 
     }
 }
 
-fn load_compat_kb(config_dir: &Path) -> KbRegistry {
+fn load_compat_kb(config_dir: &Path) -> (KbRegistry, Vec<String>) {
     let mut layers = vec![KbRegistry::embedded()];
+    let mut layer_names = vec!["embedded".to_string()];
 
     // Layer 2: Verified remote KB channel (overrides embedded)
     let remote_path = config_dir.join(REMOTE_COMPAT_KB_FILENAME);
     if let Some(remote_kb) = load_optional_kb_layer(&remote_path, "remote") {
         layers.push(remote_kb);
+        layer_names.push("remote".to_string());
     }
 
     // Layer 3: Local user overrides (highest priority)
     let local_path = config_dir.join("compat-kb-local.toml");
     if let Some(local_kb) = load_optional_kb_layer(&local_path, "local") {
         layers.push(local_kb);
+        layer_names.push("local".to_string());
     }
 
-    KbRegistry::merge_layers(&layers)
+    (KbRegistry::merge_layers(&layers), layer_names)
+}
+
+struct RuntimeCompatKbSyncer {
+    config_dir: PathBuf,
+    engine: Arc<DefaultCompatEngine>,
+    status: Mutex<CompatKbStatus>,
+}
+
+impl RuntimeCompatKbSyncer {
+    fn new(config_dir: PathBuf, engine: Arc<DefaultCompatEngine>, initial: CompatKbStatus) -> Self {
+        Self {
+            config_dir,
+            engine,
+            status: Mutex::new(initial),
+        }
+    }
+}
+
+impl CompatKbSyncer for RuntimeCompatKbSyncer {
+    fn status(&self) -> CompatKbStatus {
+        self.status
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    fn sync_now(&self) -> Result<CompatKbStatus, String> {
+        let fetched_path = sync_remote_compat_kb(&self.config_dir, |raw| {
+            KbRegistry::from_toml(raw)
+                .map(|_| ())
+                .map_err(|err| err.to_string())
+        })
+        .map_err(|err| err.to_string())?;
+
+        let (merged, loaded_layers) = load_compat_kb(&self.config_dir);
+        let rule_count = merged.rules().len();
+        self.engine.reload_kb(merged);
+
+        let updated = CompatKbStatus {
+            rule_count,
+            schema_version: SUPPORTED_KB_SCHEMA_VERSION,
+            loaded_layers,
+            last_sync_note: fetched_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(str::to_string),
+        };
+        *self
+            .status
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = updated.clone();
+        Ok(updated)
+    }
 }
 
 fn compose_services() -> Result<(AppServices, CompatServices)> {
@@ -101,7 +160,13 @@ fn compose_services() -> Result<(AppServices, CompatServices)> {
     let disk_manager = Arc::new(QemuDiskManager::new());
     let vm_runner = Arc::new(LocalVmProcessManager::new(platform.clone()));
 
-    let kb = load_compat_kb(&dirs.config_dir);
+    let (kb, loaded_layers) = load_compat_kb(&dirs.config_dir);
+    let initial_kb_status = CompatKbStatus {
+        rule_count: kb.rules().len(),
+        schema_version: SUPPORTED_KB_SCHEMA_VERSION,
+        loaded_layers,
+        last_sync_note: None,
+    };
     let qemu_prober = Arc::new(ProcessQemuFactsProber::new(
         Some(dirs.data_dir.join("cache")),
         platform.well_known_qemu_dirs(),
@@ -109,6 +174,11 @@ fn compose_services() -> Result<(AppServices, CompatServices)> {
         platform.executable_name("swtpm"),
     ));
     let compat_engine = Arc::new(DefaultCompatEngine::with_kb(kb));
+    let kb_syncer: Arc<dyn CompatKbSyncer> = Arc::new(RuntimeCompatKbSyncer::new(
+        dirs.config_dir.clone(),
+        compat_engine.clone(),
+        initial_kb_status,
+    ));
 
     let iso_inspector = Arc::new(DefaultIsoInspector::new());
 
@@ -118,6 +188,7 @@ fn compose_services() -> Result<(AppServices, CompatServices)> {
         iso_inspector,
         engine: compat_engine,
         planned_launcher: vm_runner.clone(),
+        kb_syncer: Some(kb_syncer),
     };
 
     let app_services = AppServices {

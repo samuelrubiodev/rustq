@@ -197,6 +197,8 @@ pub enum CompatActionKind {
     FixKvmPermissionsGuide,
     FallbackStandardUefi,
     SwitchToTcg,
+    SwitchToWestmere,
+    DisableHyperV,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

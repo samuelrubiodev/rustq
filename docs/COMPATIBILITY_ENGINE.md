@@ -221,3 +221,25 @@ suggested_mutations = [
    ```
    You can also pass `--iso "C:\path\to\installer.iso"` to test the 3-level ISO inspector alongside the solver.
 4. **Automatic Publishing**: Once your PR targeting `dev` is merged into `main`, `.github/workflows/compat-kb.yml` runs `cargo test -p rustq-compat --locked` and automatically publishes the updated `compat-kb.toml` and `compat-kb.toml.sha256` to the rolling `compat-kb` GitHub Release.
+
+
+---
+
+## 7. Phase 4 — Desktop UX, Live Diagnosis, Reversible Recovery & `compat-kb` Hot-Reload
+
+The GPUI desktop client exposes the entire `rustq-compat` lifecycle through a two-tier experience controlled by `AppSettings`:
+
+- **Simple Mode (`advanced_mode = false`, default)**:
+  - Always runs the solver with `PolicyMode::Automatic`.
+  - Hides low-level security controls (manual Secure Boot, TPM 2.0, `tpm-crb` / `tpm-tis`, and legacy `.fd`/`swtpm` text hints) in VM creation and hardware editing, delegating firmware and security selection to `rustq-compat`.
+  - Automatically inspects any selected ISO via `IsoInspector`, displaying a discreet OS badge (`Verified` / `Inferred`) with 1-click profile suggestion or mismatch alignment (`COMPAT-ISO-PROFILE-MISMATCH`).
+  - Only surfaces the `AssistMediaPolicy` selector (`Auto` / `ForceEnable` / `Disable`) when relevant (Windows 11 profile/ISO or active `Win11UnattendIso`).
+- **Advanced Mode (`advanced_mode = true`)**:
+  - Toggleable from the titlebar pill or Settings; unlocks optional **Strict Policy** (`strict_compat_policy = true` → `PolicyMode::Strict`).
+  - Displays clean Secure Boot / TPM controls alongside live probed `QemuFacts` availability badges and a collapsible **`DecisionTrace`** viewer in the **Advanced** tab (matched KB rules, selected candidates, `CandidateRank` runner-ups, and rejected candidates with reasons).
+- **Pre-Flight Banners, Live Evidence Diagnosis & Reversible Guided Recovery**:
+  - Differentiated pre-flight banners for all four `LaunchReadiness` states (`Ready`, `ReadyWithAdaptations`, `ReadyWithWarnings`, `Blocked`) with 1-click remediation actions (`CompatActionKind`).
+  - Automatic Level 2 diagnosis (`CompatEngine::diagnose`) on launch failure or unexpected VM exit, plus manual **"Analyze logs / Diagnose"** in the Logs tab, with strict certainty badges (`Confirmed` / `Possible` / `Unknown`) and 1-click anonymized log export (`sanitize_logs_for_issue`).
+  - Non-destructive Level 3 guided recovery (`RecoverySession`) that launches single-variable candidate trials in memory without touching `vm.toml`, offering **"It worked — Save change"**, **"Try next alternative"**, and **"Revert to original"**.
+- **Hot-Reloadable `compat-kb` Sync**:
+  - `DefaultCompatEngine` stores its merged `KbRegistry` behind a `RwLock`, allowing `RuntimeCompatKbSyncer` to fetch, SHA-256 verify, and hot-reload remote `compat-kb` updates silently at startup or on demand from **Settings** without restarting RustQ.

@@ -24,20 +24,17 @@ This document summarizes **RustQ**'s completed milestones and the planned work l
 - Per-VM UEFI Secure Boot and TPM 2.0 (`swtpm`) integration, with relocatable `swtpm` bundling in Linux and macOS portable QEMU packages.
 - Rolling `runtime-qemu` release channel with SHA-256 verified manifests and improved release note generation.
 
-### `rustq-compat` Engine — Phases 0–3 (Completed & Merged into `main`)
+### `rustq-compat` Engine — Phases 0–4 (Completed on `dev`)
 See [docs/COMPATIBILITY_ENGINE.md](COMPATIBILITY_ENGINE.md) for architectural details:
 - **Phase 0 (Pure Solver & Live Probing)**: Pure `#![forbid(unsafe_code)]` `rustq-compat` crate with 6-axis lexicographic solver, `default-kb.toml`, `HostFactsProvider`, fingerprint-cached `ProcessQemuFactsProber`, portable JSON firmware relocation, and `compat_probe` CLI.
 - **Phase 1 (Unified `LaunchPlan` IR)**: Retired legacy `HostCpuProfile`, wired `CompatServices` and `PlannedVmLauncher`, and unified VM start, restart, and UI command previews through a single `LaunchPlan`.
 - **Phase 2 (Level 2 Diagnostics & Level 3 Safe Recovery)**: Declarative `[rules.symptom]` matching (`KB-001`..`KB-009`), strict `ConfidenceTier` guardrails, log sanitization, and single-variable non-cumulative `RecoverySession`.
 - **Phase 3 (Win11 Assist ISO, Pure-Rust ISO Inspector & Remote KB Channel)**: 3-level pure-Rust ISO inspector (`iso_inspect.rs`), deterministic pure-Rust `autounattend.xml` assist ISO generator (`win11_assist.rs`) solving upstream Windows QEMU `CONFIG_TPM=n` (`KB-002`) and WHPX SMM limits (`KB-001`), 3-layer KB merge (`embedded < remote < local`) with `min_rustq_version` guard, and rolling `compat-kb` GitHub Actions publishing workflow.
 
-## Upcoming Milestones
+- **Phase 3.5 (Compatibility Hardening)**: Strict UEFI enforcement for Windows 11, complete-probe machine/GPU/NIC/USB validation, partial-probe accelerator safeguards, low-RAM/1-vCPU Windows 11 preflight checks, and single-variable `AttachWin11Assist` recovery.
+- **Phase 4 (Simple vs. Advanced UX, Live Diagnosis, Reversible Recovery & `compat-kb` Sync)**: Simple/Advanced mode toggle with `PolicyMode::Strict` override, legacy Secure Boot/TPM hint removal, any-ISO detection badges & 1-click profile alignment, differentiated 4-state pre-flight banners with 1-click fixes, collapsible `DecisionTrace` viewer, automatic Level 2 diagnosis + anonymized log copy, reversible Level 3 guided recovery trials, and silent + manual hot-reloadable `compat-kb` sync in Settings.
 
-### Phase 4 — Simple vs. Advanced UX & Legacy UI Cleanup (Next on `dev`)
-See the long-term UX principles in [docs/FUTURE_VISION.md](FUTURE_VISION.md):
-- **Simple Mode by default**: hide low-level technical controls (such as legacy `swtpm` / `tpm-crb` / `tpm-tis` toggles and raw firmware `.fd` hints) from VM creation and the main dashboard while `rustq-compat` handles them automatically.
-- **Advanced Mode overrides**: surface granular QEMU parameters, `DecisionTrace` inspection, and compatibility overrides cleanly for power users.
-- **In-app Diagnostics & Recovery UX**: surface Level 2 diagnostic cards, actionable 1-click fixes, and Level 3 safe recovery prompts directly inside the GPUI interface.
+## Upcoming Milestones
 
 ### Cross-Platform Support, Official Runtime & `v1.0.0`
 - **Full Linux support**: `/dev/kvm` and permission checks, standard XDG paths, and automated packaging (`.tar.gz` / AppImage + `.sha256`).

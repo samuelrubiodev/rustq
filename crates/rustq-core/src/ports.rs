@@ -96,6 +96,10 @@ pub trait VmProcessManager: Send + Sync {
     fn vm_logs(&self, vm_id: &str) -> Vec<String>;
     /// Clears the captured diagnostic log buffer for a VM.
     fn clear_vm_logs(&self, vm_id: &str);
+    /// Returns the last observed process exit code for a VM, if available.
+    fn last_exit_code(&self, _vm_id: &str) -> Option<i32> {
+        None
+    }
     fn command_preview(
         &self,
         installation: Option<&QemuInstallation>,

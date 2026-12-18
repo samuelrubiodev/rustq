@@ -1449,10 +1449,7 @@ pub fn resolve_devices(
     if req.spec.architecture == Architecture::Aarch64 && has_win11_assist && !usb_controller {
         diagnostics.push(CompatDiagnostic {
             code: "COMPAT-DEV-USB-MISSING-FOR-ASSIST".to_string(),
-            severity: match req.policy {
-                PolicyMode::Automatic => DiagnosticSeverity::Warning,
-                PolicyMode::Strict => DiagnosticSeverity::Blocker,
-            },
+            severity: DiagnosticSeverity::Blocker,
             confidence: ConfidenceTier::Confirmed,
             summary_key: "compat.devices.usb_missing_for_assist".to_string(),
             detail: "AArch64 Windows 11 assist media requires a USB controller (qemu-xhci) for usb-storage, which was not reported by QEMU."

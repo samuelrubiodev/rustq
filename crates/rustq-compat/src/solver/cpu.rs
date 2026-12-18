@@ -119,7 +119,10 @@ pub fn resolve_cpu(
     };
 
     let selected_candidate = if let Some(preset) = pinned_preset {
-        if let Some(pos) = survivors.iter().position(|c| c.value.preset == Some(preset)) {
+        if let Some(pos) = survivors
+            .iter()
+            .position(|c| c.value.preset == Some(preset))
+        {
             Some(survivors.remove(pos))
         } else {
             let pinned_name = CPU_CATALOG

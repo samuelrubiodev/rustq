@@ -11,7 +11,9 @@ use rustq_core::{
     VmSpec,
 };
 
-use crate::app::{ActiveRecoveryTrial, ActiveVmLaunch, FeedbackNotice, RustQApp};
+use crate::app::{
+    ActiveRecoveryTrial, ActiveVmLaunch, FeedbackNotice, RecoveryTrialState, RustQApp,
+};
 use crate::compat_ui::{describe_recovery_mutation, policy_mode_for_settings};
 use crate::components::Tone;
 
@@ -429,6 +431,7 @@ impl RustQApp {
             vm_id: vm_id_owned.clone(),
             candidate_label,
             candidate_spec: candidate_spec.clone(),
+            state: RecoveryTrialState::Starting,
         });
         self.active_launches.insert(
             vm_id_owned.clone(),
@@ -452,6 +455,11 @@ impl RustQApp {
                     Ok(_) => {
                         app.running_vm_ids.insert(vm_id_owned.clone());
                         app.paused_vm_ids.remove(&vm_id_owned);
+                        if let Some(trial) = app.active_recovery_trial.as_mut()
+                            && trial.vm_id == vm_id_owned
+                        {
+                            trial.state = RecoveryTrialState::Running;
+                        }
                     }
                     Err(err) => {
                         let reason = err.to_string();
@@ -482,6 +490,13 @@ impl RustQApp {
 
     /// Commits the successful recovery trial permanently to `vm.toml` and ends the recovery session.
     pub fn commit_active_recovery(&mut self, vm_id: &str, cx: &mut Context<Self>) {
+        let can_commit = self
+            .active_recovery_trial
+            .as_ref()
+            .is_some_and(|t| t.vm_id == vm_id && t.can_commit());
+        if !can_commit {
+            return;
+        }
         let Some(mut session) = self.vm_recovery_sessions.remove(vm_id) else {
             self.active_recovery_trial = None;
             cx.notify();
@@ -524,9 +539,13 @@ impl RustQApp {
         let _ = self.services.vm_runner.stop_vm(vm_id);
         self.running_vm_ids.remove(vm_id);
         self.paused_vm_ids.remove(vm_id);
+        let already_failed = self
+            .active_recovery_trial
+            .as_ref()
+            .is_some_and(|t| t.vm_id == vm_id && t.state == RecoveryTrialState::Failed);
         self.active_recovery_trial = None;
 
-        if let Some(session) = self.vm_recovery_sessions.get_mut(vm_id) {
+        if !already_failed && let Some(session) = self.vm_recovery_sessions.get_mut(vm_id) {
             session.record_outcome(AttemptOutcome::Failed {
                 reason: "user reported candidate did not resolve issue".to_string(),
             });

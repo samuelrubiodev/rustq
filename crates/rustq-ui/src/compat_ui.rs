@@ -6,7 +6,7 @@ use rustq_compat::{
 };
 use rustq_core::{AppSettings, GuestOsProfile, WhpxIrqchipMode};
 
-use crate::app::{ActiveRecoveryTrial, RustQApp};
+use crate::app::{ActiveRecoveryTrial, RecoveryTrialState, RustQApp};
 use crate::components::{ButtonVariant, Tone, button, icon, on_app};
 use crate::i18n::Translator;
 use crate::theme::{ThemePalette, Tokens};
@@ -605,13 +605,33 @@ pub fn render_diagnosis_and_recovery_card(
 
         // 2. Guided Recovery section
         if let Some(trial) = active_trial.filter(|tr| tr.vm_id == vm_id) {
+            let (banner_bg, banner_border, banner_prefix) = match trial.state {
+                RecoveryTrialState::Starting => (
+                    theme.control_bg,
+                    theme.border_strong,
+                    t.t("compat.recovery_trial_starting"),
+                ),
+                RecoveryTrialState::Running => (
+                    theme.accent_subtle,
+                    theme.accent,
+                    t.t("compat.recovery_trial_banner"),
+                ),
+                RecoveryTrialState::Failed => (
+                    theme.danger_subtle,
+                    theme.danger,
+                    t.t("compat.recovery_trial_failed"),
+                ),
+            };
+            let show_commit = trial.can_commit();
+            let show_next = trial.state != RecoveryTrialState::Starting;
+
             inner = inner.child(
                 div()
                     .p(px(10.0))
                     .rounded(Tokens::RADIUS_SM)
-                    .bg(theme.accent_subtle)
+                    .bg(banner_bg)
                     .border_1()
-                    .border_color(theme.accent)
+                    .border_color(banner_border)
                     .flex()
                     .flex_col()
                     .gap(px(8.0))
@@ -620,37 +640,41 @@ pub fn render_diagnosis_and_recovery_card(
                             .text_xs()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(theme.text_primary)
-                            .child(format!(
-                                "{} — {}",
-                                t.t("compat.recovery_trial_banner"),
-                                trial.candidate_label
-                            )),
+                            .child(format!("{banner_prefix} — {}", trial.candidate_label)),
                     )
                     .child(
                         div()
                             .flex()
                             .flex_wrap()
                             .gap(px(6.0))
-                            .child(button(
-                                SharedString::from(format!("{id_prefix}-rec-commit")),
-                                t.t("compat.recovery_commit_btn").to_string(),
-                                Some("icons/check-circle.svg"),
-                                ButtonVariant::Primary,
-                                theme,
-                                on_app(cx, move |this, cx| {
-                                    this.commit_active_recovery(&vm_id_commit, cx);
-                                }),
-                            ))
-                            .child(button(
-                                SharedString::from(format!("{id_prefix}-rec-next")),
-                                t.t("compat.recovery_next_btn").to_string(),
-                                Some("icons/refresh.svg"),
-                                ButtonVariant::Secondary,
-                                theme,
-                                on_app(cx, move |this, cx| {
-                                    this.reject_and_try_next_recovery(&vm_id_next, cx);
-                                }),
-                            ))
+                            .when(show_commit, |row| {
+                                row.child(button(
+                                    SharedString::from(format!("{id_prefix}-rec-commit")),
+                                    t.t("compat.recovery_commit_btn").to_string(),
+                                    Some("icons/check-circle.svg"),
+                                    ButtonVariant::Primary,
+                                    theme,
+                                    on_app(cx, move |this, cx| {
+                                        this.commit_active_recovery(&vm_id_commit, cx);
+                                    }),
+                                ))
+                            })
+                            .when(show_next, |row| {
+                                row.child(button(
+                                    SharedString::from(format!("{id_prefix}-rec-next")),
+                                    t.t("compat.recovery_next_btn").to_string(),
+                                    Some("icons/refresh.svg"),
+                                    if show_commit {
+                                        ButtonVariant::Secondary
+                                    } else {
+                                        ButtonVariant::Primary
+                                    },
+                                    theme,
+                                    on_app(cx, move |this, cx| {
+                                        this.reject_and_try_next_recovery(&vm_id_next, cx);
+                                    }),
+                                ))
+                            })
                             .child(button(
                                 SharedString::from(format!("{id_prefix}-rec-revert")),
                                 t.t("compat.recovery_revert_btn").to_string(),
@@ -980,5 +1004,55 @@ mod tests {
             missing_in_en.is_empty() && missing_in_es.is_empty(),
             "Locale key mismatch! missing in en: {missing_in_en:?}, missing in es: {missing_in_es:?}"
         );
+    }
+
+    #[test]
+    fn recovery_trial_can_commit_only_when_running() {
+        use std::path::PathBuf;
+
+        use rustq_core::{
+            AcceleratorKind, Architecture, BootOrder, DiskFormat, FirmwareMode, GuestOsProfile,
+            NetworkConfig, QemuTuningConfig, Resolution, SecurityConfig, VmSpec,
+        };
+
+        use crate::app::{ActiveRecoveryTrial, RecoveryTrialState};
+
+        let spec = VmSpec {
+            id: "test-vm".into(),
+            name: "Test VM".into(),
+            architecture: Architecture::X86_64,
+            cpu_cores: 2,
+            memory_mib: 2048,
+            disk_path: PathBuf::from("disk.qcow2"),
+            disk_format: DiskFormat::Qcow2,
+            disk_size_gib: 20,
+            iso_path: None,
+            accelerator: AcceleratorKind::Auto,
+            guest_resolution: Resolution::new(1280, 720),
+            extra_disks: Vec::new(),
+            firmware: FirmwareMode::Uefi,
+            boot_order: BootOrder::DiskThenIso,
+            network: NetworkConfig::default(),
+            qemu_tuning: QemuTuningConfig::default(),
+            security: SecurityConfig::default(),
+            guest_os: GuestOsProfile::Generic,
+        };
+
+        let mut trial = ActiveRecoveryTrial {
+            vm_id: "test-vm".into(),
+            candidate_label: "Switch CPU model: Westmere".into(),
+            candidate_spec: spec,
+            state: RecoveryTrialState::Starting,
+        };
+        assert!(
+            !trial.can_commit(),
+            "Starting trial must not be committable"
+        );
+
+        trial.state = RecoveryTrialState::Running;
+        assert!(trial.can_commit(), "Running trial must be committable");
+
+        trial.state = RecoveryTrialState::Failed;
+        assert!(!trial.can_commit(), "Failed trial must not be committable");
     }
 }

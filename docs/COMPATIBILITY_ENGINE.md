@@ -11,7 +11,7 @@
    - `rustq-compat` depends only on `rustq-core`, `serde`, and `toml`.
    - `rustq-core` and `rustq-runtime` never depend on `rustq-compat`.
    - `rustq-platform`, `rustq-qemu`, and `rustq-ui` implement or consume `rustq-compat` ports, wired together exclusively in `apps/rustq-desktop/src/main.rs` via `CompatServices`.
-3. **Single Intermediate Representation (`LaunchPlan`)**: Both UI command previews and actual VM launches go through `CompatEngine::resolve()` → `LaunchPlan` → `emit_launch_plan()` / `PlannedVmLauncher`.
+3. **Single Intermediate Representation (`LaunchPlan`)**: Both UI command previews and actual VM launches go through `CompatEngine::resolve()` → `LaunchPlan` → `emit_launch_plan()` / `PlannedVmLauncher`. The UI preview is marked provisional until the initial `QemuFacts` probe finishes; once cached, it uses the exact same `LaunchPlan` as runtime launch (with dynamic `-qmp` attached on execution).
 
 ---
 
@@ -45,7 +45,7 @@ VmSpec + PolicyMode                   ──▶ CompatRequest
 2. **`machine`**: Selects machine type (`q35` / `pc` / `virt`), SMM flag, and S3 sleep policy.
 3. **`firmware`**: Selects `LegacyBios`, `SplitPflash`, or `CombinedBios` (e.g., combined `-bios ovmf-whpx.fd` on Windows WHPX) using probed JSON firmware descriptors (`share/firmware/*.json`).
 4. **`tpm`**: Selects `SwtpmEmulator` (`tpm-crb` / `tpm-tis`) when QEMU has `TpmBackendBits::EMULATOR` and `swtpm` is present, or degrades safely to `Disabled`.
-5. **`cpu`**: Uses `cpu_catalog.rs` + `cpu_algebra.rs` and active KB rules (penalties, bonuses, flag stripping) to produce a deterministic `CpuPlan` (`-cpu ...`).
+5. **`cpu`**: Uses `cpu_catalog.rs` + `cpu_algebra.rs` and active KB rules (penalties, bonuses, flag stripping) to produce a deterministic `CpuPlan` (`-cpu ...`). For `x86-64-v2` host detection, `lahf_lm` is read directly from `/proc/cpuinfo` on Linux and inferred via platform guarantee on Windows/macOS.
 6. **`devices` & Auxiliary Media**: Selects GPU, display backend (`gtk`, `sdl`, `cocoa`), networking, RTC base, and optional `AuxMediaPlan::Win11UnattendIso` (governed by `SecurityConfig.win11_assist: AssistMediaPolicy` and `PolicyMode::Automatic` vs. `PolicyMode::Strict`).
 
 When `AuxMediaPlan::Win11UnattendIso` is planned, `rustq-qemu/src/win11_assist.rs` generates a deterministic, pure-Rust ISO-9660 + Joliet image containing `autounattend.xml` (cached by SHA-256, zero external tools) and attaches it automatically at launch.

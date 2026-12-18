@@ -8,9 +8,10 @@ use gpui::{
     prelude::*,
 };
 use rustq_compat::{
-    AccelBits, BinaryFingerprint, CompatKbStatus, CompatRequest, CompatResolution, CompatServices,
-    DeviceBits, DiagnosisReport, DiagnosticSeverity, DisplayBits, HostFacts, IsoFacts, LaunchPlan,
-    LaunchReadiness, ProbeCompleteness, QemuFacts, RecoverySession, SemVer, TpmBackendBits,
+    AccelBits, AttemptOutcome, BinaryFingerprint, CompatKbStatus, CompatRequest, CompatResolution,
+    CompatServices, DeviceBits, DiagnosisReport, DiagnosticSeverity, DisplayBits, HostFacts,
+    IsoFacts, LaunchPlan, LaunchReadiness, ProbeCompleteness, QemuFacts, RecoverySession, SemVer,
+    TpmBackendBits,
 };
 use rustq_core::{
     AcceleratorKind, AppServices, AppSettings, Architecture, BootOrder, CreateVmRequest,
@@ -73,11 +74,25 @@ pub struct ActiveVmLaunch {
     pub user_stopped: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecoveryTrialState {
+    Starting,
+    Running,
+    Failed,
+}
+
 #[derive(Debug, Clone)]
 pub struct ActiveRecoveryTrial {
     pub vm_id: String,
     pub candidate_label: String,
     pub candidate_spec: VmSpec,
+    pub state: RecoveryTrialState,
+}
+
+impl ActiveRecoveryTrial {
+    pub fn can_commit(&self) -> bool {
+        self.state == RecoveryTrialState::Running
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -558,6 +573,7 @@ impl RustQApp {
                                 .get(&exited_id)
                                 .is_some_and(|l| !l.user_stopped);
                             if unexpected {
+                                app.invalidate_recovery_trial_on_unexpected_exit(&exited_id);
                                 app.diagnose_vm(&exited_id, cx);
                             }
                         }
@@ -1228,15 +1244,40 @@ impl RustQApp {
         .detach();
     }
 
+    pub(crate) fn invalidate_recovery_trial_on_unexpected_exit(&mut self, vm_id: &str) {
+        if let Some(trial) = self.active_recovery_trial.as_mut()
+            && trial.vm_id == vm_id
+            && trial.state != RecoveryTrialState::Failed
+        {
+            trial.state = RecoveryTrialState::Failed;
+            if let Some(session) = self.vm_recovery_sessions.get_mut(vm_id) {
+                session.record_outcome(AttemptOutcome::Failed {
+                    reason: "VM exited unexpectedly during recovery trial".to_string(),
+                });
+            }
+        }
+    }
+
     pub fn sync_running_vms(&mut self) {
-        self.running_vm_ids = self
+        let live_ids: HashSet<String> = self
             .services
             .vm_runner
             .running_vm_ids()
             .into_iter()
             .collect();
+        let exited_ids: Vec<String> = self.running_vm_ids.difference(&live_ids).cloned().collect();
+        self.running_vm_ids = live_ids;
         self.paused_vm_ids
             .retain(|id| self.running_vm_ids.contains(id));
+        for exited_id in exited_ids {
+            let unexpected = self
+                .active_launches
+                .get(&exited_id)
+                .is_some_and(|l| !l.user_stopped);
+            if unexpected {
+                self.invalidate_recovery_trial_on_unexpected_exit(&exited_id);
+            }
+        }
     }
 
     pub fn create_virtual_machine(&mut self, cx: &mut Context<Self>) {

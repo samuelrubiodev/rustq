@@ -126,6 +126,7 @@ pub fn render_create_vm(
         .and_then(|p| app.cached_iso_facts(p));
     let resolution = app.resolve_compat(&draft_spec);
     let is_probing = app.is_probing_qemu(draft.architecture);
+    let preview_provisional = app.is_preview_provisional(draft.architecture);
     let show_assist_selector = advanced_mode
         || draft.guest_os == GuestOsProfile::Windows11
         || iso_facts.is_some_and(|f| matches!(f.detected_os, DetectedIsoOs::Windows11 { .. }))
@@ -1255,6 +1256,17 @@ pub fn render_create_vm(
                                             .flex_col()
                                             .gap(px(6.0))
                                             .child(cmd_preview)
+                                            .when(preview_provisional, |el| {
+                                                el.child(
+                                                    div()
+                                                        .text_size(px(10.0))
+                                                        .text_color(theme.warning)
+                                                        .child(
+                                                            t.t("compat.provisional_preview_note")
+                                                                .to_string(),
+                                                        ),
+                                                )
+                                            })
                                             .child(
                                                 div()
                                                     .text_size(px(10.0))

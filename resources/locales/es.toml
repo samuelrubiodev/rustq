@@ -304,6 +304,7 @@ preset_linux_desktop = "Linux Desktop"
 preset_linux_server = "Linux Server"
 preset_windows = "Windows"
 preset_light_lab = "Laboratorio ligero"
+custom_profile = "Personalizado"
 field_firmware = "Firmware"
 
 [downloads]
@@ -492,3 +493,87 @@ mut_fallback_uefi = "Usar UEFI estándar (sin Secure Boot)"
 mut_switch_accel = "Cambiar acelerador"
 mut_attach_win11_assist = "Activar asistencia de instalación de Windows 11"
 mut_safe_flag = "Añadir parámetro seguro"
+readiness_adaptations_short = "Adaptada automáticamente para tu equipo"
+os_label = "Sistema operativo"
+iso_edition = "Edición"
+iso_build = "Compilación"
+iso_verification = "Verificación"
+iso_efi_boot = "Arranque EFI"
+iso_yes = "Sí"
+iso_no = "No"
+iso_source_file = "Imagen ISO"
+
+[compat.kb001]
+summary = "Secure Boot no es compatible con este acelerador; se usará UEFI estándar."
+
+[compat.kb002]
+summary = "Este binario de QEMU no incluye emulador TPM 2.0; se usará asistencia de instalación."
+
+[compat.firmware]
+secboot_degraded = "Secure Boot no está disponible en este entorno; se usará UEFI estándar."
+uefi_required = "Este sistema operativo requiere arranque UEFI y no se encontró ningún firmware compatible."
+uefi_upgraded = "Se activó automáticamente el arranque UEFI porque es necesario para este sistema."
+none_found = "No se encontró firmware UEFI instalado; se usará arranque BIOS tradicional."
+
+[compat.tpm]
+degraded = "No hay emulador TPM 2.0 disponible en este QEMU; se aplicará asistencia de instalación."
+
+[compat.win11_assist]
+attached = "Se adjuntará asistencia de instalación para Windows 11 automáticamente."
+forced = "La asistencia de instalación de Windows 11 está activada manualmente."
+
+[compat.iso]
+profile_mismatch = "La imagen ISO seleccionada corresponde a un sistema operativo distinto al perfil configurado."
+win11_detected = "Se detectó una imagen de Windows 11; se ajustaron los requisitos automáticamente."
+
+[compat.accel]
+pinned_unavailable = "El acelerador configurado manualmente no está disponible en este equipo."
+none_available = "No se encontró ningún acelerador compatible para esta arquitectura."
+availability_unverified = "No se pudo verificar el estado de la aceleración por hardware; se intentará igualmente."
+cross_arch_tcg = "Se usará emulación por software (TCG) porque la arquitectura es distinta a la del equipo."
+
+[compat.machine]
+none_available = "Esta instalación de QEMU no soporta ningún tipo de máquina compatible."
+
+[compat.cpu]
+pinned_rejected = "El modelo de procesador configurado no es compatible con este acelerador."
+none_available = "No se encontró ningún modelo de procesador compatible para iniciar la máquina."
+
+[compat.devices]
+gpu_fallback = "Se seleccionó un adaptador gráfico alternativo compatible con esta versión de QEMU."
+gpu_missing = "No se encontró ningún dispositivo gráfico compatible en esta instalación de QEMU."
+nic_fallback = "Se seleccionó un adaptador de red alternativo compatible con esta versión de QEMU."
+nic_missing = "No se encontró ningún adaptador de red compatible en esta instalación de QEMU."
+display_fallback = "Se seleccionó un modo de pantalla alternativo compatible con esta versión de QEMU."
+display_missing = "No se encontró ningún backend de pantalla compatible en esta instalación de QEMU."
+usb_missing_for_assist = "Falta soporte USB en QEMU para adjuntar el disco de asistencia de Windows 11."
+
+[compat.preflight]
+memory_exceeds_total = "La memoria RAM asignada supera la memoria total del equipo."
+memory_pressure = "La memoria RAM asignada ocupa casi toda la memoria libre del equipo."
+memory_below_guest_min = "La memoria RAM asignada es inferior al mínimo recomendado para este sistema."
+vcpu_below_guest_min = "El número de núcleos asignados es inferior al mínimo recomendado para este sistema."
+vcpu_overcommit = "Se asignaron más núcleos virtuales de los disponibles físicamente en el equipo."
+kvm_permission_denied = "Tu usuario no tiene permisos para usar la aceleración KVM (/dev/kvm)."
+whpx_disabled = "La aceleración de Windows (WHPX) no está activada; la máquina irá más lenta."
+
+[compat.diag.kb001]
+whpx_smm_pflash = "El firmware con Secure Boot falló bajo el acelerador WHPX. Prueba a cambiar a UEFI estándar."
+
+[compat.diag.kb002]
+tpm_unsupported = "Este binario de QEMU no soporta dispositivos TPM 2.0. Usa asistencia de instalación en su lugar."
+
+[compat.diag.kb003]
+whpx_cpu_boot_stall = "El sistema se detuvo durante el arranque con este modelo de procesador. Prueba un modelo compatible."
+
+[compat.diag.kb006]
+whpx_init_failed = "No se pudo inicializar el hipervisor de Windows (WHPX). Comprueba que esté activado o usa TCG."
+
+[compat.diag.kb007]
+kvm_permission_denied = "No se pudo abrir /dev/kvm por falta de permisos. Añade tu usuario al grupo kvm."
+
+[compat.diag.kb008]
+whpx_irqchip_failure = "Error al inicializar el controlador de interrupciones en WHPX. Prueba cambiar el modo irqchip."
+
+[compat.diag.kb009]
+cpu_or_hyperv_unsupported = "El modelo de procesador o las extensiones Hyper-V no son compatibles con este equipo."

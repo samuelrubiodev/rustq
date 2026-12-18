@@ -1,10 +1,13 @@
+use std::collections::HashSet;
+
 use gpui::{Context, IntoElement, SharedString, div, prelude::*, px};
 use rustq_compat::{
-    CauseCertainty, CompatActionKind, CompatResolution, DetectedIsoOs, DiagnosisReport,
-    DiagnosticSeverity, IsoFacts, IsoInspectionConfidence, LaunchReadiness, PolicyMode, QemuFacts,
-    RecoveryMutation, RecoverySession, TpmBackendBits, sanitize_logs_for_issue,
+    AuxMediaPlan, CauseCertainty, CompatActionKind, CompatDiagnostic, CompatResolution,
+    DetectedIsoOs, DiagnosedCause, DiagnosisReport, DiagnosticSeverity, FirmwarePlan, IsoFacts,
+    IsoInspectionConfidence, LaunchReadiness, PolicyMode, QemuFacts, RecoveryMutation,
+    RecoverySession, TpmBackendBits, sanitize_logs_for_issue,
 };
-use rustq_core::{AppSettings, GuestOsProfile, WhpxIrqchipMode};
+use rustq_core::{AcceleratorKind, AppSettings, GuestOsProfile, WhpxIrqchipMode};
 
 use crate::app::{ActiveRecoveryTrial, RecoveryTrialState, RustQApp};
 use crate::components::{ButtonVariant, Tone, button, icon, on_app};
@@ -23,42 +26,123 @@ pub fn policy_mode_for_settings(settings: &AppSettings) -> PolicyMode {
     }
 }
 
-/// Formats a compact human-readable label and confidence tag for an inspected ISO.
-pub fn iso_badge_parts(facts: &IsoFacts, t: &Translator) -> Option<(String, String)> {
-    let os_label = match &facts.detected_os {
-        DetectedIsoOs::Windows11 { build, image_name } => {
-            let mut label = "Windows 11".to_string();
-            if let Some(name) = image_name {
-                label.push_str(&format!(" ({name})"));
-            }
-            if let Some(b) = build {
-                label.push_str(&format!(" · build {b}"));
-            }
-            label
-        }
-        DetectedIsoOs::Windows10 { build, image_name } => {
-            let mut label = "Windows 10".to_string();
-            if let Some(name) = image_name {
-                label.push_str(&format!(" ({name})"));
-            }
-            if let Some(b) = build {
-                label.push_str(&format!(" · build {b}"));
-            }
-            label
-        }
-        DetectedIsoOs::WindowsUnknown => "Windows".to_string(),
-        DetectedIsoOs::Linux => "Linux".to_string(),
-        DetectedIsoOs::Bsd => "BSD".to_string(),
-        DetectedIsoOs::Unknown => return None,
-    };
+/// Translates a [`CompatDiagnostic`] purely via its `summary_key` using the active [`Translator`].
+///
+/// Never leaks raw English `diag.detail` or Rust `Debug` strings into the primary UI.
+pub fn localize_diagnostic(diag: &CompatDiagnostic, t: &Translator) -> String {
+    let translated = t.t(&diag.summary_key);
+    if translated != diag.summary_key {
+        translated.to_string()
+    } else {
+        t.t("compat.readiness_adaptations_short").to_string()
+    }
+}
 
-    let conf = match facts.confidence {
-        IsoInspectionConfidence::Verified => t.t("compat.iso_verified").to_string(),
-        IsoInspectionConfidence::Inferred => t.t("compat.iso_inferred").to_string(),
-        IsoInspectionConfidence::Unknown => return None,
-    };
+/// Translates a [`DiagnosedCause`] via its `summary_key` using the active [`Translator`].
+pub fn localize_diagnosed_cause(cause: &DiagnosedCause, t: &Translator) -> String {
+    let translated = t.t(&cause.summary_key);
+    if translated != cause.summary_key {
+        translated.to_string()
+    } else {
+        t.t("compat.diag_unknown_summary").to_string()
+    }
+}
 
-    Some((os_label, conf))
+fn diagnostic_dedup_group(summary_key: &str) -> &str {
+    match summary_key {
+        "compat.kb001.summary" | "compat.firmware.secboot_degraded" => "group.secboot_degraded",
+        "compat.kb002.summary" | "compat.tpm.degraded" | "compat.win11_assist.attached" => {
+            "group.tpm_and_assist"
+        }
+        other => other,
+    }
+}
+
+/// Localizes and deduplicates diagnostics so redundant KB + solver entries collapse into
+/// at most 3 concise, human-friendly bullet points.
+pub fn deduplicated_diagnostic_messages(
+    diagnostics: &[CompatDiagnostic],
+    t: &Translator,
+) -> Vec<(DiagnosticSeverity, String)> {
+    let mut seen_groups: HashSet<&str> = HashSet::new();
+    let mut seen_texts: HashSet<String> = HashSet::new();
+    let mut out = Vec::new();
+
+    for diag in diagnostics {
+        let group = diagnostic_dedup_group(&diag.summary_key);
+        if !seen_groups.insert(group) {
+            continue;
+        }
+        let text = localize_diagnostic(diag, t);
+        if !seen_texts.insert(text.clone()) {
+            continue;
+        }
+        out.push((diag.severity, text));
+        if out.len() >= 3 {
+            break;
+        }
+    }
+    out
+}
+
+/// Returns only pending 1-click [`CompatActionKind`] buttons that have not already been
+/// applied automatically in `resolution.plan`.
+pub fn filter_pending_actions(resolution: &CompatResolution) -> Vec<CompatActionKind> {
+    let plan = &resolution.plan;
+    let has_win11_assist = plan
+        .auxiliary_media
+        .iter()
+        .any(|m| matches!(m, AuxMediaPlan::Win11UnattendIso { .. }));
+    let uses_standard_uefi = matches!(
+        plan.firmware,
+        FirmwarePlan::CombinedBios { secure: false, .. }
+            | FirmwarePlan::SplitPflash { secure: false, .. }
+    );
+    let uses_tcg = plan.accelerator == AcceleratorKind::Tcg;
+
+    let mut actions = Vec::new();
+    for diag in &resolution.diagnostics {
+        let Some(act) = diag.action else {
+            continue;
+        };
+        let already_applied = match act {
+            CompatActionKind::AttachWin11Assist => has_win11_assist,
+            CompatActionKind::FallbackStandardUefi => uses_standard_uefi,
+            CompatActionKind::SwitchToTcg => uses_tcg,
+            _ => false,
+        };
+        if already_applied && resolution.readiness != LaunchReadiness::Blocked {
+            continue;
+        }
+        if !actions.contains(&act) {
+            actions.push(act);
+        }
+    }
+    actions
+}
+
+/// Returns a clean, short operating system display name (e.g., `"Windows 11"`, `"Linux"`, `"BSD"`).
+pub fn short_os_label(
+    guest_os: GuestOsProfile,
+    iso_facts: Option<&IsoFacts>,
+    t: &Translator,
+) -> String {
+    if let Some(facts) = iso_facts {
+        match &facts.detected_os {
+            DetectedIsoOs::Windows11 { .. } => return "Windows 11".to_string(),
+            DetectedIsoOs::Windows10 { .. } => return "Windows 10".to_string(),
+            DetectedIsoOs::WindowsUnknown => return "Windows".to_string(),
+            DetectedIsoOs::Linux => return "Linux".to_string(),
+            DetectedIsoOs::Bsd => return "BSD".to_string(),
+            DetectedIsoOs::Unknown => {}
+        }
+    }
+    match guest_os {
+        GuestOsProfile::Windows11 | GuestOsProfile::Windows10 => "Windows".to_string(),
+        GuestOsProfile::LinuxModern | GuestOsProfile::LinuxLegacy => "Linux".to_string(),
+        GuestOsProfile::Bsd => "BSD".to_string(),
+        GuestOsProfile::Generic => t.t("create_vm.custom_profile").to_string(),
+    }
 }
 
 /// Returns a compact probed TPM availability badge for Advanced Mode.
@@ -124,95 +208,228 @@ pub fn compat_action_label(action: CompatActionKind, t: &Translator) -> String {
     }
 }
 
-/// Renders a compact ISO detection badge with optional 1-click profile suggestion/alignment.
-pub fn render_iso_detection_badge(
+/// Renders a clean, aligned `Operating System` inspector row with a discreet `(i)` toggle
+/// that reveals ISO edition, build, verification, and EFI boot details without ever overflowing.
+#[allow(clippy::too_many_arguments)]
+pub fn render_os_summary_row(
     id_prefix: &'static str,
-    facts: &IsoFacts,
-    show_apply_profile: bool,
+    guest_os: GuestOsProfile,
+    iso_facts: Option<&IsoFacts>,
+    expanded: bool,
     vm_id_for_align: Option<String>,
     theme: &ThemePalette,
     t: &Translator,
     cx: &mut Context<RustQApp>,
 ) -> impl IntoElement {
-    let parts = iso_badge_parts(facts, t);
-    let suggested = facts.suggested_guest_os();
-    let show_cta = show_apply_profile && suggested.is_some();
+    let os_name = short_os_label(guest_os, iso_facts, t);
+    let active_facts = iso_facts.filter(|f| {
+        f.detected_os != DetectedIsoOs::Unknown && f.confidence != IsoInspectionConfidence::Unknown
+    });
+    let has_info = active_facts.is_some();
+    let toggle_key = id_prefix.to_string();
+    let hover_bg = theme.surface_hover;
+    let info_bg = if expanded {
+        theme.surface_active
+    } else {
+        gpui::transparent_black()
+    };
+    let info_fg = if expanded {
+        theme.accent
+    } else {
+        theme.text_muted
+    };
 
-    div().when_some(parts, |el, (os_label, conf)| {
-        let is_verified = facts.confidence == IsoInspectionConfidence::Verified;
-        let badge_fg = if is_verified {
-            theme.accent
-        } else {
-            theme.text_secondary
-        };
-        el.child(
+    div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .child(
             div()
-                .px(px(10.0))
-                .py(px(6.0))
-                .rounded(Tokens::RADIUS_SM)
-                .bg(theme.control_bg)
-                .border_1()
-                .border_color(theme.border)
+                .w_full()
+                .min_w_0()
                 .flex()
-                .flex_wrap()
                 .items_center()
                 .justify_between()
-                .gap(px(8.0))
+                .gap(px(12.0))
+                .py(px(7.0))
+                .border_b_1()
+                .border_color(theme.border_subtle)
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.text_muted)
+                        .flex_shrink_0()
+                        .child(t.t("compat.os_label").to_string()),
+                )
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .gap(px(6.0))
-                        .child(icon("icons/disc.svg", px(12.0), badge_fg))
+                        .min_w_0()
                         .child(
                             div()
                                 .text_xs()
-                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(theme.text_primary)
-                                .child(format!("{}: {os_label}", t.t("compat.iso_detected"))),
+                                .min_w_0()
+                                .overflow_hidden()
+                                .child(os_name),
                         )
-                        .child(
-                            div()
-                                .px(px(6.0))
-                                .py(px(1.5))
-                                .rounded(px(999.0))
-                                .bg(theme.surface_elevated)
-                                .border_1()
-                                .border_color(theme.border_subtle)
-                                .text_size(px(10.0))
-                                .text_color(badge_fg)
-                                .child(conf),
-                        ),
-                )
-                .when(show_cta, |row| {
-                    let target_profile = suggested.unwrap_or(GuestOsProfile::Generic);
-                    let cta_label = if vm_id_for_align.is_some() {
-                        t.t("compat.iso_align_profile").to_string()
-                    } else {
-                        t.t("compat.iso_apply_profile").to_string()
-                    };
-                    let vm_id_opt = vm_id_for_align.clone();
-                    row.child(button(
-                        SharedString::from(format!("{id_prefix}-apply-iso-profile")),
-                        cta_label,
-                        None,
-                        ButtonVariant::Secondary,
-                        theme,
-                        on_app(cx, move |this, cx| {
-                            if let Some(ref vm_id) = vm_id_opt {
-                                this.align_vm_guest_os_from_iso(vm_id, target_profile, cx);
-                            } else {
-                                this.set_vm_draft_guest_os(target_profile, cx);
-                            }
+                        .when(has_info, |row| {
+                            row.child(
+                                div()
+                                    .id(SharedString::from(format!("{id_prefix}-iso-info-toggle")))
+                                    .size(px(20.0))
+                                    .rounded(Tokens::RADIUS_SM)
+                                    .bg(info_bg)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .flex_shrink_0()
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(hover_bg))
+                                    .child(icon("icons/info.svg", px(12.0), info_fg))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.toggle_iso_details(&toggle_key, cx);
+                                    })),
+                            )
                         }),
-                    ))
-                }),
+                ),
         )
-    })
+        .when(expanded && has_info, |col| {
+            let Some(facts) = active_facts else {
+                return col;
+            };
+            let (edition, build) = match &facts.detected_os {
+                DetectedIsoOs::Windows11 { build, image_name }
+                | DetectedIsoOs::Windows10 { build, image_name } => {
+                    (image_name.clone(), build.or(facts.wim_build))
+                }
+                _ => (None, facts.wim_build),
+            };
+            let verification = match facts.confidence {
+                IsoInspectionConfidence::Verified => t.t("compat.iso_verified").to_string(),
+                IsoInspectionConfidence::Inferred | IsoInspectionConfidence::Unknown => {
+                    t.t("compat.iso_inferred").to_string()
+                }
+            };
+            let verification_color = if facts.confidence == IsoInspectionConfidence::Verified {
+                theme.accent
+            } else {
+                theme.text_secondary
+            };
+            let suggested = facts.suggested_guest_os();
+            let show_apply = suggested.is_some_and(|s| s != guest_os);
+
+            col.child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .mt(px(6.0))
+                    .mb(px(4.0))
+                    .p(px(10.0))
+                    .rounded(Tokens::RADIUS_SM)
+                    .bg(theme.control_bg)
+                    .border_1()
+                    .border_color(theme.border_subtle)
+                    .flex()
+                    .flex_col()
+                    .gap(px(5.0))
+                    .when_some(edition, |card, ed| {
+                        card.child(compact_detail_kv(
+                            t.t("compat.iso_edition").to_string(),
+                            ed,
+                            theme.text_primary,
+                            theme,
+                        ))
+                    })
+                    .when_some(build, |card, b| {
+                        card.child(compact_detail_kv(
+                            t.t("compat.iso_build").to_string(),
+                            b.to_string(),
+                            theme.text_primary,
+                            theme,
+                        ))
+                    })
+                    .child(compact_detail_kv(
+                        t.t("compat.iso_verification").to_string(),
+                        verification,
+                        verification_color,
+                        theme,
+                    ))
+                    .when(facts.has_efi_boot, |card| {
+                        card.child(compact_detail_kv(
+                            t.t("compat.iso_efi_boot").to_string(),
+                            t.t("compat.iso_yes").to_string(),
+                            theme.text_primary,
+                            theme,
+                        ))
+                    })
+                    .when(show_apply, |card| {
+                        let target_profile = suggested.unwrap_or(GuestOsProfile::Generic);
+                        let cta_label = if vm_id_for_align.is_some() {
+                            t.t("compat.iso_align_profile").to_string()
+                        } else {
+                            t.t("compat.iso_apply_profile").to_string()
+                        };
+                        let vm_id_opt = vm_id_for_align.clone();
+                        card.child(div().pt(px(4.0)).flex().child(button(
+                            SharedString::from(format!("{id_prefix}-apply-iso-profile")),
+                            cta_label,
+                            None,
+                            ButtonVariant::Secondary,
+                            theme,
+                            on_app(cx, move |this, cx| {
+                                if let Some(ref vm_id) = vm_id_opt {
+                                    this.align_vm_guest_os_from_iso(vm_id, target_profile, cx);
+                                } else {
+                                    this.set_vm_draft_guest_os(target_profile, cx);
+                                }
+                            }),
+                        )))
+                    }),
+            )
+        })
 }
 
-/// Renders the differentiated pre-flight compatibility banner for all 4 [`LaunchReadiness`] states,
-/// including 1-click actionable buttons and ISO profile mismatch alignment.
+fn compact_detail_kv(
+    label: String,
+    value: String,
+    value_color: gpui::Hsla,
+    theme: &ThemePalette,
+) -> impl IntoElement {
+    div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(8.0))
+        .child(
+            div()
+                .text_size(px(11.0))
+                .text_color(theme.text_muted)
+                .flex_shrink_0()
+                .child(label),
+        )
+        .child(
+            div()
+                .text_size(px(11.0))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(value_color)
+                .min_w_0()
+                .overflow_hidden()
+                .child(value),
+        )
+}
+
+/// Renders the compact pre-flight compatibility banner for all 4 [`LaunchReadiness`] states:
+/// - `Ready`: hidden (unless actively probing).
+/// - `ReadyWithAdaptations`: subtle 1-line bar + discreet `(i)` toggle for localized, deduplicated bullets.
+/// - `ReadyWithWarnings`: subtle 1-line warning bar + `(i)` toggle + pending user actions only.
+/// - `Blocked`: `Danger` banner expanded by default with localized reasons and 1-click fixes.
 #[allow(clippy::too_many_arguments)]
 pub fn render_preflight_banner(
     id_prefix: &'static str,
@@ -220,18 +437,24 @@ pub fn render_preflight_banner(
     iso_facts: Option<&IsoFacts>,
     vm_id: Option<String>,
     is_probing: bool,
+    expanded: bool,
     theme: &ThemePalette,
     t: &Translator,
     cx: &mut Context<RustQApp>,
 ) -> impl IntoElement {
+    let show_card = is_probing || resolution.readiness != LaunchReadiness::Ready;
+    if !show_card {
+        return div();
+    }
+
     let (title, tone, icon_path) = match resolution.readiness {
         LaunchReadiness::Ready => (
-            t.t("compat.readiness_ready").to_string(),
-            Tone::Success,
-            "icons/check-circle.svg",
+            t.t("compat.probing_qemu").to_string(),
+            Tone::Neutral,
+            "icons/info.svg",
         ),
         LaunchReadiness::ReadyWithAdaptations => (
-            t.t("compat.readiness_adaptations").to_string(),
+            t.t("compat.readiness_adaptations_short").to_string(),
             Tone::Info,
             "icons/info.svg",
         ),
@@ -249,8 +472,12 @@ pub fn render_preflight_banner(
 
     let (bg, border, accent_fg) = match tone {
         Tone::Success => (theme.success_subtle, theme.success, theme.success),
-        Tone::Info | Tone::Accent => (theme.accent_subtle, theme.accent, theme.accent),
-        Tone::Warning => (theme.warning_subtle, theme.warning, theme.warning),
+        Tone::Info | Tone::Accent => (theme.control_bg, theme.border, theme.accent),
+        Tone::Warning => (
+            theme.warning_subtle,
+            theme.warning.opacity(0.45),
+            theme.warning,
+        ),
         Tone::Danger => (theme.danger_subtle, theme.danger, theme.danger),
         Tone::Neutral => (theme.control_bg, theme.border, theme.text_secondary),
     };
@@ -260,70 +487,116 @@ pub fn render_preflight_banner(
         .iter()
         .any(|d| d.code == "COMPAT-ISO-PROFILE-MISMATCH");
     let suggested_profile = iso_facts.and_then(IsoFacts::suggested_guest_os);
+    let actions = filter_pending_actions(resolution);
+    let visible_diags = deduplicated_diagnostic_messages(&resolution.diagnostics, t);
 
-    let mut actions: Vec<CompatActionKind> = Vec::new();
-    for diag in &resolution.diagnostics {
-        if let Some(act) = diag.action
-            && !actions.contains(&act)
-        {
-            actions.push(act);
-        }
-    }
+    let is_blocked = resolution.readiness == LaunchReadiness::Blocked;
+    let details_open = is_blocked || expanded;
+    let has_toggle = !is_blocked && !visible_diags.is_empty();
+    let toggle_key = id_prefix.to_string();
+    let hover_bg = theme.surface_hover;
+    let info_btn_bg = if expanded {
+        theme.surface_active
+    } else {
+        gpui::transparent_black()
+    };
+    let info_btn_fg = if expanded {
+        theme.accent
+    } else {
+        theme.text_muted
+    };
 
-    let visible_diags: Vec<(DiagnosticSeverity, String)> = resolution
-        .diagnostics
-        .iter()
-        .take(4)
-        .map(|d| (d.severity, d.detail.clone()))
-        .collect();
+    let show_actions = !actions.is_empty() || (has_mismatch && suggested_profile.is_some());
 
-    let show_card =
-        is_probing || resolution.readiness != LaunchReadiness::Ready || !visible_diags.is_empty();
-
-    div().when(show_card, |outer| {
-        outer.child(
-            div()
-                .w_full()
-                .p(px(12.0))
-                .rounded(Tokens::RADIUS_MD)
-                .bg(bg)
-                .border_1()
-                .border_color(border)
-                .flex()
-                .flex_col()
-                .gap(px(8.0))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(8.0))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(7.0))
-                                .child(icon(icon_path, px(14.0), accent_fg))
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(theme.text_primary)
-                                        .child(title),
-                                ),
-                        )
-                        .when(is_probing, |row| {
-                            row.child(
+    div().w_full().min_w_0().child(
+        div()
+            .w_full()
+            .min_w_0()
+            .px(px(11.0))
+            .py(px(8.0))
+            .rounded(Tokens::RADIUS_MD)
+            .bg(bg)
+            .border_1()
+            .border_color(border)
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(7.0))
+                            .flex_1()
+                            .min_w_0()
+                            .child(icon(icon_path, px(13.0), accent_fg))
+                            .child(
                                 div()
-                                    .text_size(px(10.5))
-                                    .text_color(theme.text_muted)
-                                    .child(t.t("compat.probing_qemu").to_string()),
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(theme.text_primary)
+                                    .min_w_0()
+                                    .child(title),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .flex_shrink_0()
+                            .when(
+                                is_probing && resolution.readiness != LaunchReadiness::Ready,
+                                |row| {
+                                    row.child(
+                                        div()
+                                            .text_size(px(10.5))
+                                            .text_color(theme.text_muted)
+                                            .child(t.t("compat.probing_qemu").to_string()),
+                                    )
+                                },
                             )
-                        }),
-                )
-                .when(!visible_diags.is_empty(), |col| {
-                    col.child(div().flex().flex_col().gap(px(4.0)).children(
-                        visible_diags.into_iter().map(|(sev, msg)| {
+                            .when(has_toggle, |row| {
+                                row.child(
+                                    div()
+                                        .id(SharedString::from(format!(
+                                            "{id_prefix}-preflight-toggle"
+                                        )))
+                                        .size(px(22.0))
+                                        .rounded(Tokens::RADIUS_SM)
+                                        .bg(info_btn_bg)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .hover(move |s| s.bg(hover_bg))
+                                        .child(icon("icons/info.svg", px(13.0), info_btn_fg))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.toggle_preflight_details(&toggle_key, cx);
+                                        })),
+                                )
+                            }),
+                    ),
+            )
+            .when(details_open && !visible_diags.is_empty(), |col| {
+                col.child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .pt(px(6.0))
+                        .border_t_1()
+                        .border_color(theme.border_subtle)
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.0))
+                        .children(visible_diags.into_iter().map(|(sev, msg)| {
                             let bullet_color = match sev {
                                 DiagnosticSeverity::Blocker => theme.danger,
                                 DiagnosticSeverity::Warning => theme.warning,
@@ -332,6 +605,8 @@ pub fn render_preflight_banner(
                                 }
                             };
                             div()
+                                .w_full()
+                                .min_w_0()
                                 .flex()
                                 .items_start()
                                 .gap(px(6.0))
@@ -351,60 +626,55 @@ pub fn render_preflight_banner(
                                         .min_w_0()
                                         .child(msg),
                                 )
-                        }),
-                    ))
-                })
-                .when(
-                    !actions.is_empty() || (has_mismatch && suggested_profile.is_some()),
-                    |col| {
-                        let vm_id_align = vm_id.clone();
-                        col.child(
-                            div()
-                                .pt(px(2.0))
-                                .flex()
-                                .flex_wrap()
-                                .gap(px(6.0))
-                                .children(actions.into_iter().enumerate().map(|(idx, action)| {
-                                    let label = compat_action_label(action, t);
-                                    let vm_id_for_btn = vm_id.clone();
-                                    button(
-                                        SharedString::from(format!("{id_prefix}-act-{idx}")),
-                                        label,
-                                        None,
-                                        ButtonVariant::Secondary,
-                                        theme,
-                                        on_app(cx, move |this, cx| {
-                                            if let Some(ref id) = vm_id_for_btn {
-                                                this.apply_compat_action(id, action, cx);
-                                            } else {
-                                                this.apply_draft_compat_action(action, cx);
-                                            }
-                                        }),
-                                    )
-                                }))
-                                .when(has_mismatch && suggested_profile.is_some(), |row| {
-                                    let target =
-                                        suggested_profile.unwrap_or(GuestOsProfile::Generic);
-                                    row.child(button(
-                                        SharedString::from(format!("{id_prefix}-align-iso")),
-                                        t.t("compat.iso_align_profile").to_string(),
-                                        None,
-                                        ButtonVariant::Secondary,
-                                        theme,
-                                        on_app(cx, move |this, cx| {
-                                            if let Some(ref id) = vm_id_align {
-                                                this.align_vm_guest_os_from_iso(id, target, cx);
-                                            } else {
-                                                this.set_vm_draft_guest_os(target, cx);
-                                            }
-                                        }),
-                                    ))
+                        })),
+                )
+            })
+            .when(show_actions, |col| {
+                let vm_id_align = vm_id.clone();
+                col.child(
+                    div()
+                        .pt(px(2.0))
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(6.0))
+                        .children(actions.into_iter().enumerate().map(|(idx, action)| {
+                            let label = compat_action_label(action, t);
+                            let vm_id_for_btn = vm_id.clone();
+                            button(
+                                SharedString::from(format!("{id_prefix}-act-{idx}")),
+                                label,
+                                None,
+                                ButtonVariant::Secondary,
+                                theme,
+                                on_app(cx, move |this, cx| {
+                                    if let Some(ref id) = vm_id_for_btn {
+                                        this.apply_compat_action(id, action, cx);
+                                    } else {
+                                        this.apply_draft_compat_action(action, cx);
+                                    }
                                 }),
-                        )
-                    },
-                ),
-        )
-    })
+                            )
+                        }))
+                        .when(has_mismatch && suggested_profile.is_some(), |row| {
+                            let target = suggested_profile.unwrap_or(GuestOsProfile::Generic);
+                            row.child(button(
+                                SharedString::from(format!("{id_prefix}-align-iso")),
+                                t.t("compat.iso_align_profile").to_string(),
+                                None,
+                                ButtonVariant::Secondary,
+                                theme,
+                                on_app(cx, move |this, cx| {
+                                    if let Some(ref id) = vm_id_align {
+                                        this.align_vm_guest_os_from_iso(id, target, cx);
+                                    } else {
+                                        this.set_vm_draft_guest_os(target, cx);
+                                    }
+                                }),
+                            ))
+                        }),
+                )
+            }),
+    )
 }
 
 /// Renders the Evidence Diagnosis card + Reversible Guided Recovery bar (used in Dashboard and Logs tab).
@@ -505,22 +775,24 @@ pub fn render_diagnosis_and_recovery_card(
                                     .child(cert_label),
                             ),
                     )
-                    .child(button(
-                        SharedString::from(format!("{id_prefix}-copy-sanitized")),
-                        t.t("compat.diag_copy_sanitized").to_string(),
-                        Some("icons/copy.svg"),
-                        ButtonVariant::Secondary,
-                        theme,
-                        on_app(cx, move |this, cx| {
-                            let text = if !sanitized_text.is_empty() {
-                                sanitized_text.clone()
-                            } else {
-                                let raw = this.services.vm_runner.vm_logs(&vm_id_copy_logs);
-                                sanitize_logs_for_issue(&raw, 40).join("\n")
-                            };
-                            this.copy_to_clipboard(text, copied_notice.clone(), false, cx);
-                        }),
-                    )),
+                    .when(advanced_mode, |row| {
+                        row.child(button(
+                            SharedString::from(format!("{id_prefix}-copy-sanitized")),
+                            t.t("compat.diag_copy_sanitized").to_string(),
+                            Some("icons/copy.svg"),
+                            ButtonVariant::Secondary,
+                            theme,
+                            on_app(cx, move |this, cx| {
+                                let text = if !sanitized_text.is_empty() {
+                                    sanitized_text.clone()
+                                } else {
+                                    let raw = this.services.vm_runner.vm_logs(&vm_id_copy_logs);
+                                    sanitize_logs_for_issue(&raw, 40).join("\n")
+                                };
+                                this.copy_to_clipboard(text, copied_notice.clone(), false, cx);
+                            }),
+                        ))
+                    }),
             );
 
             if report.causes.is_empty() {
@@ -533,6 +805,12 @@ pub fn render_diagnosis_and_recovery_card(
             } else {
                 inner = inner.child(div().flex().flex_col().gap(px(6.0)).children(
                     report.causes.iter().take(3).map(|cause| {
+                        let localized = localize_diagnosed_cause(cause, t);
+                        let line = if advanced_mode {
+                            format!("[{}] {localized}", cause.rule_id)
+                        } else {
+                            localized
+                        };
                         div()
                             .p(px(8.0))
                             .rounded(Tokens::RADIUS_SM)
@@ -547,13 +825,13 @@ pub fn render_diagnosis_and_recovery_card(
                                     .text_xs()
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(theme.text_primary)
-                                    .child(format!("[{}] {}", cause.rule_id, cause.detail)),
+                                    .child(line),
                             )
                     }),
                 ));
             }
 
-            if let Some(last_line) = &report.last_error_line {
+            if advanced_mode && let Some(last_line) = &report.last_error_line {
                 inner = inner.child(
                     div()
                         .p(px(8.0))
@@ -933,17 +1211,19 @@ pub fn render_decision_trace_panel(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
 
-    use rustq_compat::PolicyMode;
-    use rustq_core::AppSettings;
+    use rustq_compat::kb::schema::ConfidenceTier;
+    use rustq_compat::{CompatDiagnostic, DiagnosticSeverity, PolicyMode};
+    use rustq_core::{AppLanguage, AppSettings};
 
-    use super::policy_mode_for_settings;
+    use super::{deduplicated_diagnostic_messages, localize_diagnostic, policy_mode_for_settings};
+    use crate::i18n::Translator;
 
-    fn collect_toml_keys(
+    fn collect_toml_entries(
         table: &toml::map::Map<String, toml::Value>,
         prefix: &str,
-        out: &mut BTreeSet<String>,
+        out: &mut BTreeMap<String, String>,
     ) {
         for (k, v) in table {
             let full = if prefix.is_empty() {
@@ -952,11 +1232,34 @@ mod tests {
                 format!("{prefix}.{k}")
             };
             match v {
-                toml::Value::Table(inner) => collect_toml_keys(inner, &full, out),
-                _ => {
-                    out.insert(full);
+                toml::Value::Table(inner) => collect_toml_entries(inner, &full, out),
+                toml::Value::String(s) => {
+                    out.insert(full, s.clone());
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn collect_kb_summary_keys(value: &toml::Value, out: &mut BTreeSet<String>) {
+        match value {
+            toml::Value::Table(tbl) => {
+                for (k, v) in tbl {
+                    if k == "summary_key"
+                        && let Some(s) = v.as_str()
+                    {
+                        out.insert(s.to_string());
+                    } else {
+                        collect_kb_summary_keys(v, out);
+                    }
                 }
             }
+            toml::Value::Array(items) => {
+                for item in items {
+                    collect_kb_summary_keys(item, out);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -993,16 +1296,143 @@ mod tests {
         let es_val: toml::Value = toml::from_str(es_raw).expect("valid es.toml");
         let en_val: toml::Value = toml::from_str(en_raw).expect("valid en.toml");
 
-        let mut es_keys = BTreeSet::new();
-        let mut en_keys = BTreeSet::new();
-        collect_toml_keys(es_val.as_table().unwrap(), "", &mut es_keys);
-        collect_toml_keys(en_val.as_table().unwrap(), "", &mut en_keys);
+        let mut es_entries = BTreeMap::new();
+        let mut en_entries = BTreeMap::new();
+        collect_toml_entries(es_val.as_table().unwrap(), "", &mut es_entries);
+        collect_toml_entries(en_val.as_table().unwrap(), "", &mut en_entries);
+
+        let es_keys: BTreeSet<_> = es_entries.keys().cloned().collect();
+        let en_keys: BTreeSet<_> = en_entries.keys().cloned().collect();
 
         let missing_in_en: Vec<_> = es_keys.difference(&en_keys).collect();
         let missing_in_es: Vec<_> = en_keys.difference(&es_keys).collect();
         assert!(
             missing_in_en.is_empty() && missing_in_es.is_empty(),
             "Locale key mismatch! missing in en: {missing_in_en:?}, missing in es: {missing_in_es:?}"
+        );
+
+        let forbidden = [
+            "{:?}",
+            "AcceleratorLacksSmm",
+            "QemuMissingTpmDevice",
+            "SwtpmBinaryMissing",
+        ];
+        for (lang, entries) in [("es", &es_entries), ("en", &en_entries)] {
+            for (key, text) in entries {
+                for pat in forbidden {
+                    assert!(
+                        !text.contains(pat),
+                        "Locale {lang} key '{key}' contains forbidden internal token '{pat}': {text}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn all_kb_and_solver_summary_keys_are_translated_in_es_and_en() {
+        let kb_raw = include_str!("../../rustq-compat/data/default-kb.toml");
+        let kb_val: toml::Value = toml::from_str(kb_raw).expect("valid default-kb.toml");
+
+        let mut required_keys = BTreeSet::new();
+        collect_kb_summary_keys(&kb_val, &mut required_keys);
+
+        for solver_key in [
+            "compat.firmware.secboot_degraded",
+            "compat.firmware.uefi_required",
+            "compat.firmware.uefi_upgraded",
+            "compat.firmware.none_found",
+            "compat.tpm.degraded",
+            "compat.win11_assist.attached",
+            "compat.win11_assist.forced",
+            "compat.iso.profile_mismatch",
+            "compat.iso.win11_detected",
+            "compat.accel.pinned_unavailable",
+            "compat.accel.none_available",
+            "compat.accel.availability_unverified",
+            "compat.accel.cross_arch_tcg",
+            "compat.machine.none_available",
+            "compat.cpu.pinned_rejected",
+            "compat.cpu.none_available",
+            "compat.devices.gpu_fallback",
+            "compat.devices.gpu_missing",
+            "compat.devices.nic_fallback",
+            "compat.devices.nic_missing",
+            "compat.devices.display_fallback",
+            "compat.devices.display_missing",
+            "compat.devices.usb_missing_for_assist",
+            "compat.preflight.memory_exceeds_total",
+            "compat.preflight.memory_pressure",
+            "compat.preflight.memory_below_guest_min",
+            "compat.preflight.vcpu_below_guest_min",
+            "compat.preflight.vcpu_overcommit",
+            "compat.preflight.kvm_permission_denied",
+            "compat.preflight.whpx_disabled",
+        ] {
+            required_keys.insert(solver_key.to_string());
+        }
+
+        let t_es = Translator::new(AppLanguage::Es);
+        let t_en = Translator::new(AppLanguage::En);
+
+        for key in &required_keys {
+            let es = t_es.t(key);
+            let en = t_en.t(key);
+            assert_ne!(es, key.as_str(), "Missing Spanish translation for '{key}'");
+            assert_ne!(en, key.as_str(), "Missing English translation for '{key}'");
+            assert!(!es.trim().is_empty());
+            assert!(!en.trim().is_empty());
+        }
+    }
+
+    #[test]
+    fn localize_and_deduplicate_diagnostics_collapses_redundant_kb_and_solver_entries() {
+        let t_es = Translator::new(AppLanguage::Es);
+        let diags = vec![
+            CompatDiagnostic {
+                code: "KB-001".into(),
+                severity: DiagnosticSeverity::Adaptation,
+                confidence: ConfidenceTier::Confirmed,
+                summary_key: "compat.kb001.summary".into(),
+                detail: "RAW ENGLISH AcceleratorLacksSmm { rule_id: Some(\"KB-001\") }".into(),
+                action: None,
+            },
+            CompatDiagnostic {
+                code: "COMPAT-FW-SECBOOT-DEGRADED".into(),
+                severity: DiagnosticSeverity::Adaptation,
+                confidence: ConfidenceTier::Confirmed,
+                summary_key: "compat.firmware.secboot_degraded".into(),
+                detail: "RAW ENGLISH secboot degraded".into(),
+                action: None,
+            },
+            CompatDiagnostic {
+                code: "KB-002".into(),
+                severity: DiagnosticSeverity::Adaptation,
+                confidence: ConfidenceTier::Confirmed,
+                summary_key: "compat.kb002.summary".into(),
+                detail: "RAW ENGLISH QemuMissingTpmDevice".into(),
+                action: None,
+            },
+            CompatDiagnostic {
+                code: "COMPAT-TPM-DEGRADED".into(),
+                severity: DiagnosticSeverity::Adaptation,
+                confidence: ConfidenceTier::Confirmed,
+                summary_key: "compat.tpm.degraded".into(),
+                detail: "RAW ENGLISH SwtpmBinaryMissing".into(),
+                action: None,
+            },
+        ];
+
+        assert!(
+            !localize_diagnostic(&diags[0], &t_es).contains("AcceleratorLacksSmm"),
+            "Localized diagnostic must never expose raw Rust Debug output"
+        );
+
+        let deduped = deduplicated_diagnostic_messages(&diags, &t_es);
+        assert_eq!(
+            deduped.len(),
+            2,
+            "Redundant KB-001/secboot and KB-002/tpm pairs must collapse to 2 concise bullets"
         );
     }
 
@@ -1054,5 +1484,46 @@ mod tests {
 
         trial.state = RecoveryTrialState::Failed;
         assert!(!trial.can_commit(), "Failed trial must not be committable");
+    }
+
+    #[test]
+    fn short_os_label_translates_generic_and_avoids_assuming_win11_without_iso() {
+        use rustq_compat::{DetectedIsoOs, IsoFacts, IsoInspectionConfidence};
+        use rustq_core::GuestOsProfile;
+
+        use super::short_os_label;
+
+        let t_es = Translator::new(AppLanguage::Es);
+        let t_en = Translator::new(AppLanguage::En);
+
+        assert_eq!(
+            short_os_label(GuestOsProfile::Generic, None, &t_es),
+            "Personalizado"
+        );
+        assert_eq!(
+            short_os_label(GuestOsProfile::Generic, None, &t_en),
+            "Custom"
+        );
+        assert_eq!(
+            short_os_label(GuestOsProfile::Windows11, None, &t_es),
+            "Windows"
+        );
+        assert_eq!(
+            short_os_label(GuestOsProfile::Windows10, None, &t_es),
+            "Windows"
+        );
+
+        let win11_iso = IsoFacts {
+            detected_os: DetectedIsoOs::Windows11 {
+                build: Some(26200),
+                image_name: Some("Windows 11 Home".to_string()),
+            },
+            confidence: IsoInspectionConfidence::Verified,
+            ..IsoFacts::default()
+        };
+        assert_eq!(
+            short_os_label(GuestOsProfile::Windows11, Some(&win11_iso), &t_es),
+            "Windows 11"
+        );
     }
 }

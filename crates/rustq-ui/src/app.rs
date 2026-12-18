@@ -170,6 +170,8 @@ pub struct RustQApp {
     pub kb_status: CompatKbStatus,
     pub kb_sync_busy: bool,
     pub show_decision_trace: bool,
+    pub expanded_preflight_details: HashSet<String>,
+    pub expanded_iso_details: HashSet<String>,
     pub capabilities: HostCapabilities,
     pub route: NavRoute,
     pub saved_settings: AppSettings,
@@ -487,6 +489,8 @@ impl RustQApp {
             kb_status,
             kb_sync_busy: false,
             show_decision_trace: false,
+            expanded_preflight_details: HashSet::new(),
+            expanded_iso_details: HashSet::new(),
             capabilities,
             route: NavRoute::Dashboard,
             draft_settings: saved_settings.clone(),
@@ -1008,6 +1012,9 @@ impl RustQApp {
                 let storage_changed =
                     self.saved_settings.vm_storage_dir != self.draft_settings.vm_storage_dir;
                 self.saved_settings = self.draft_settings.clone();
+                if !self.saved_settings.advanced_mode {
+                    self.ensure_simple_mode_tab();
+                }
                 self.vm_draft = VmDraft::from_settings(
                     &self.saved_settings,
                     self.capabilities.default_architecture(),

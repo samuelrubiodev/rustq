@@ -33,21 +33,34 @@ impl Translator {
     }
 }
 
+fn flatten_toml_table(
+    table: &toml::map::Map<String, toml::Value>,
+    prefix: &str,
+    out: &mut HashMap<String, String>,
+) {
+    for (key, val) in table {
+        let full_key = if prefix.is_empty() {
+            key.clone()
+        } else {
+            format!("{prefix}.{key}")
+        };
+        match val {
+            toml::Value::Table(inner) => flatten_toml_table(inner, &full_key, out),
+            toml::Value::String(text) => {
+                out.insert(full_key, text.clone());
+            }
+            _ => {}
+        }
+    }
+}
+
 fn parse_locale_table(raw: &str) -> HashMap<String, String> {
     let mut map = HashMap::new();
     let Ok(value) = toml::from_str::<toml::Value>(raw) else {
         return map;
     };
     if let Some(root) = value.as_table() {
-        for (section, section_val) in root {
-            if let Some(section_table) = section_val.as_table() {
-                for (key, val) in section_table {
-                    if let Some(text) = val.as_str() {
-                        map.insert(format!("{section}.{key}"), text.to_string());
-                    }
-                }
-            }
-        }
+        flatten_toml_table(root, "", &mut map);
     }
     map
 }

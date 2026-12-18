@@ -1,10 +1,15 @@
 use gpui::{Context, IntoElement, SharedString, div, prelude::*, px};
+use rustq_compat::{AuxMediaPlan, DetectedIsoOs};
 use rustq_core::{
-    AcceleratorKind, Architecture, BootOrder, FirmwareMode, Resolution, TpmModel, VmSpec,
-    format_bytes_human,
+    AcceleratorKind, Architecture, AssistMediaPolicy, BootOrder, FirmwareMode, GuestOsProfile,
+    Resolution, TpmModel, VmSpec, format_bytes_human,
 };
 
 use crate::app::{InventoryStatusFilter, RustQApp, VmDetailTab};
+use crate::compat_ui::{
+    render_diagnosis_and_recovery_card, render_iso_detection_badge, render_preflight_banner,
+    tpm_probe_badge,
+};
 use crate::components::{
     ButtonVariant, Tone, banner, button, command_preview_row, icon, inspector_row,
     inspector_section_header, numeric_stepper, on_app, segmented_option, step_slider,
@@ -596,6 +601,9 @@ fn render_general_tab(
         "{} × {} (virtio-vga)",
         vm.guest_resolution.width, vm.guest_resolution.height
     );
+    let resolution = app.resolve_compat(vm);
+    let iso_facts = vm.iso_path.as_deref().and_then(|p| app.cached_iso_facts(p));
+    let is_probing = app.is_probing_qemu(vm.architecture);
     let cmd_preview = build_qemu_preview(app, vm);
     let cmd_for_copy = cmd_preview.clone();
     let cmd_for_overview_copy = cmd_preview.clone();
@@ -725,6 +733,38 @@ fn render_general_tab(
                 .flex()
                 .flex_col()
                 .gap(px(16.0))
+                .child(render_preflight_banner(
+                    "dash-preflight",
+                    &resolution,
+                    iso_facts,
+                    Some(vm.id.clone()),
+                    is_probing,
+                    theme,
+                    t,
+                    cx,
+                ))
+                .child(render_diagnosis_and_recovery_card(
+                    "dash-diag",
+                    &vm.id,
+                    app.vm_diagnoses.get(&vm.id),
+                    app.vm_recovery_sessions.get(&vm.id),
+                    app.active_recovery_trial.as_ref(),
+                    app.saved_settings.advanced_mode,
+                    theme,
+                    t,
+                    cx,
+                ))
+                .when_some(iso_facts, |el, facts| {
+                    el.child(render_iso_detection_badge(
+                        "dash-iso",
+                        facts,
+                        false,
+                        Some(vm.id.clone()),
+                        theme,
+                        t,
+                        cx,
+                    ))
+                })
                 .child(
                     // 1. Graphical Session & Boot Card
                     div()
@@ -1333,7 +1373,19 @@ fn render_general_tab(
                                 .bg(theme.control_bg)
                                 .text_size(px(11.0))
                                 .text_color(theme.text_secondary)
-                                .child(cmd_preview)
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(6.0))
+                                        .child(cmd_preview)
+                                        .child(
+                                            div()
+                                                .text_size(px(10.0))
+                                                .text_color(theme.text_muted)
+                                                .child(t.t("compat.qmp_dynamic_note").to_string()),
+                                        ),
+                                )
                                 .into_any_element()
                         } else {
                             div()
@@ -1846,94 +1898,185 @@ fn render_hardware_tab(
                                 .text_color(theme.text_primary)
                                 .child(t.t("dashboard.field_security").to_string()),
                         )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .gap(px(6.0))
-                                .child(segmented_option(
-                                    "edit-secboot-toggle",
-                                    t.t("dashboard.secure_boot_label").to_string(),
-                                    draft.security.secure_boot,
-                                    theme,
-                                    on_app(cx, move |this, cx| {
-                                        if !is_running {
-                                            this.update_editing_vm(
-                                                |s| {
-                                                    s.security.secure_boot =
-                                                        !s.security.secure_boot;
-                                                    if s.security.secure_boot {
-                                                        s.firmware = FirmwareMode::Uefi;
-                                                    }
-                                                },
-                                                cx,
-                                            );
-                                        }
-                                    }),
-                                ))
-                                .child(segmented_option(
-                                    "edit-tpm-toggle",
-                                    t.t("dashboard.tpm_label").to_string(),
-                                    draft.security.tpm_enabled,
-                                    theme,
-                                    on_app(cx, move |this, cx| {
-                                        if !is_running {
-                                            this.update_editing_vm(
-                                                |s| {
-                                                    s.security.tpm_enabled =
-                                                        !s.security.tpm_enabled;
-                                                },
-                                                cx,
-                                            );
-                                        }
-                                    }),
-                                )),
-                        )
-                        .when(draft.security.tpm_enabled, |el| {
+                        .when(!app.saved_settings.advanced_mode, |el| {
+                            el.child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(theme.text_muted)
+                                    .child(t.t("compat.simple_security_auto").to_string()),
+                            )
+                        })
+                        .when(app.saved_settings.advanced_mode, |el| {
+                            let qemu_facts = app.qemu_facts_for(draft.architecture);
+                            let (tpm_badge_text, tpm_badge_tone) = tpm_probe_badge(&qemu_facts, t);
+                            let tpm_badge_fg = match tpm_badge_tone {
+                                Tone::Success => theme.success,
+                                Tone::Warning => theme.warning,
+                                _ => theme.text_secondary,
+                            };
                             el.child(
                                 div()
                                     .flex()
                                     .flex_wrap()
                                     .items_center()
                                     .gap(px(6.0))
+                                    .child(segmented_option(
+                                        "edit-secboot-toggle",
+                                        t.t("dashboard.secure_boot_label").to_string(),
+                                        draft.security.secure_boot,
+                                        theme,
+                                        on_app(cx, move |this, cx| {
+                                            if !is_running {
+                                                this.update_editing_vm(
+                                                    |s| {
+                                                        s.security.secure_boot =
+                                                            !s.security.secure_boot;
+                                                        if s.security.secure_boot {
+                                                            s.firmware = FirmwareMode::Uefi;
+                                                        }
+                                                    },
+                                                    cx,
+                                                );
+                                            }
+                                        }),
+                                    ))
+                                    .child(segmented_option(
+                                        "edit-tpm-toggle",
+                                        t.t("dashboard.tpm_label").to_string(),
+                                        draft.security.tpm_enabled,
+                                        theme,
+                                        on_app(cx, move |this, cx| {
+                                            if !is_running {
+                                                this.update_editing_vm(
+                                                    |s| {
+                                                        s.security.tpm_enabled =
+                                                            !s.security.tpm_enabled;
+                                                    },
+                                                    cx,
+                                                );
+                                            }
+                                        }),
+                                    ))
                                     .child(
                                         div()
-                                            .text_size(px(11.0))
-                                            .text_color(theme.text_secondary)
-                                            .child(t.t("dashboard.tpm_model_label").to_string()),
-                                    )
-                                    .children(TpmModel::ALL.into_iter().map(|model| {
-                                        segmented_option(
-                                            SharedString::from(format!(
-                                                "edit-tpm-model-{}",
-                                                model.label()
-                                            )),
-                                            model.label().to_string(),
-                                            draft.security.tpm_model == model,
-                                            theme,
-                                            on_app(cx, move |this, cx| {
-                                                if !is_running {
-                                                    this.update_editing_vm(
-                                                        |s| s.security.tpm_model = model,
-                                                        cx,
-                                                    );
-                                                }
-                                            }),
-                                        )
-                                    })),
+                                            .px(px(7.0))
+                                            .py(px(2.0))
+                                            .rounded(px(999.0))
+                                            .bg(theme.control_bg)
+                                            .border_1()
+                                            .border_color(theme.border_subtle)
+                                            .text_size(px(10.0))
+                                            .text_color(tpm_badge_fg)
+                                            .child(tpm_badge_text),
+                                    ),
                             )
+                            .when(draft.security.tpm_enabled, |el2| {
+                                el2.child(
+                                    div()
+                                        .flex()
+                                        .flex_wrap()
+                                        .items_center()
+                                        .gap(px(6.0))
+                                        .child(
+                                            div()
+                                                .text_size(px(11.0))
+                                                .text_color(theme.text_secondary)
+                                                .child(
+                                                    t.t("dashboard.tpm_model_label").to_string(),
+                                                ),
+                                        )
+                                        .children(TpmModel::ALL.into_iter().map(|model| {
+                                            segmented_option(
+                                                SharedString::from(format!(
+                                                    "edit-tpm-model-{}",
+                                                    model.label()
+                                                )),
+                                                model.label().to_string(),
+                                                draft.security.tpm_model == model,
+                                                theme,
+                                                on_app(cx, move |this, cx| {
+                                                    if !is_running {
+                                                        this.update_editing_vm(
+                                                            |s| s.security.tpm_model = model,
+                                                            cx,
+                                                        );
+                                                    }
+                                                }),
+                                            )
+                                        })),
+                                )
+                            })
                         })
-                        .child(
-                            div()
-                                .text_size(px(11.0))
-                                .text_color(theme.text_muted)
-                                .child(t.t("dashboard.secure_boot_hint").to_string()),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(11.0))
-                                .text_color(theme.text_muted)
-                                .child(t.t("dashboard.tpm_hint").to_string()),
+                        .when(
+                            app.saved_settings.advanced_mode
+                                || draft.guest_os == GuestOsProfile::Windows11
+                                || draft
+                                    .iso_path
+                                    .as_deref()
+                                    .and_then(|p| app.cached_iso_facts(p))
+                                    .is_some_and(|f| {
+                                        matches!(f.detected_os, DetectedIsoOs::Windows11 { .. })
+                                    })
+                                || app
+                                    .resolve_compat(draft)
+                                    .plan
+                                    .auxiliary_media
+                                    .iter()
+                                    .any(|m| matches!(m, AuxMediaPlan::Win11UnattendIso { .. })),
+                            |el| {
+                                el.child(
+                                    div()
+                                        .pt(px(4.0))
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(5.0))
+                                        .child(
+                                            div()
+                                                .text_size(px(11.0))
+                                                .text_color(theme.text_secondary)
+                                                .child(
+                                                    t.t("compat.assist_media_label").to_string(),
+                                                ),
+                                        )
+                                        .child(
+                                            div().flex().flex_wrap().gap(px(6.0)).children(
+                                                [
+                                                    (AssistMediaPolicy::Auto, "compat.assist_auto"),
+                                                    (
+                                                        AssistMediaPolicy::ForceEnable,
+                                                        "compat.assist_force_enable",
+                                                    ),
+                                                    (
+                                                        AssistMediaPolicy::Disable,
+                                                        "compat.assist_force_disable",
+                                                    ),
+                                                ]
+                                                .into_iter()
+                                                .map(|(pol, key)| {
+                                                    segmented_option(
+                                                        SharedString::from(format!(
+                                                            "edit-assist-{key}"
+                                                        )),
+                                                        t.t(key).to_string(),
+                                                        draft.security.win11_assist == pol,
+                                                        theme,
+                                                        on_app(cx, move |this, cx| {
+                                                            if !is_running {
+                                                                this.update_editing_vm(
+                                                                    |s| {
+                                                                        s.security.win11_assist =
+                                                                            pol
+                                                                    },
+                                                                    cx,
+                                                                );
+                                                            }
+                                                        }),
+                                                    )
+                                                }),
+                                            ),
+                                        ),
+                                )
+                            },
                         ),
                 )
                 .child(

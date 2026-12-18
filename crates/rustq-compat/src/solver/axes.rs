@@ -6,8 +6,7 @@ use rustq_core::{
 use crate::contract::AcceleratorContract;
 use crate::facts::{
     AcceleratorAvailability, DetectedIsoOs, DeviceBits, DisplayBits, FirmwareArtifact,
-    FirmwareDeliveryBits, HostOsInfo, IsoFacts, IsoInspectionConfidence, ProbeCompleteness,
-    TpmBackendBits,
+    FirmwareDeliveryBits, HostOsInfo, IsoFacts, IsoInspectionConfidence, TpmBackendBits,
 };
 use crate::guest::{FirmwarePolicy, GuestRequirements, SecurityRequirement};
 use crate::kb::KbRegistry;
@@ -51,27 +50,31 @@ pub fn resolve_accelerator(
     let mut survivors: Vec<(AcceleratorKind, RankedCandidate)> = Vec::new();
     let mut rejected: Vec<RejectedCandidate> = Vec::new();
 
+    let accel_probe_ok = req.qemu.probe_succeeded("-accel help");
+
     for (idx, kind) in ACCELERATOR_DOMAIN.iter().copied().enumerate() {
         let contract = AcceleratorContract::for_kind(kind);
         let mut reasons = Vec::new();
 
-        if req.qemu.completeness != ProbeCompleteness::FallbackOnly
-            && !req.qemu.accelerators.supports(kind)
-        {
+        if accel_probe_ok && !req.qemu.accelerators.supports(kind) {
             reasons.push(RejectionReason::AcceleratorUnsupportedByQemu);
         }
 
         let host_probe = req.host.accelerators.iter().find(|p| p.kind == kind);
+        let mut unknown_reason: Option<String> = None;
         match host_probe {
-            Some(probe) if probe.availability == AcceleratorAvailability::Available => {}
-            Some(probe) => {
-                let reason = match &probe.availability {
-                    AcceleratorAvailability::Unavailable { reason }
-                    | AcceleratorAvailability::PermissionDenied { reason } => reason.clone(),
-                    AcceleratorAvailability::Available => String::new(),
-                };
-                reasons.push(RejectionReason::AcceleratorUnavailableOnHost { reason });
-            }
+            Some(probe) => match &probe.availability {
+                AcceleratorAvailability::Available => {}
+                AcceleratorAvailability::Unknown { reason } => {
+                    unknown_reason = Some(reason.clone());
+                }
+                AcceleratorAvailability::Unavailable { reason }
+                | AcceleratorAvailability::PermissionDenied { reason } => {
+                    reasons.push(RejectionReason::AcceleratorUnavailableOnHost {
+                        reason: reason.clone(),
+                    });
+                }
+            },
             None => {
                 reasons.push(RejectionReason::AcceleratorUnavailableOnHost {
                     reason: "not reported by host platform".to_string(),
@@ -85,18 +88,30 @@ pub fn resolve_accelerator(
 
         if reasons.is_empty() {
             let tie = (ACCELERATOR_DOMAIN.len() - idx) as i16;
-            let rank = CandidateRank::new(1, 0, contract.performance_score, tie);
+            let mut factors = vec![ScoreFactor {
+                source: "contract".to_string(),
+                delta_stability: 0,
+                delta_performance: contract.performance_score,
+                reason: "accelerator contract performance baseline".to_string(),
+            }];
+            let stability = if let Some(ref reason) = unknown_reason {
+                factors.push(ScoreFactor {
+                    source: "host_probe".to_string(),
+                    delta_stability: -10,
+                    delta_performance: 0,
+                    reason: format!("host accelerator availability unverified: {reason}"),
+                });
+                -10
+            } else {
+                0
+            };
+            let rank = CandidateRank::new(1, stability, contract.performance_score, tie);
             survivors.push((
                 kind,
                 RankedCandidate {
                     id: accel_label(kind).to_string(),
                     rank,
-                    factors: vec![ScoreFactor {
-                        source: "contract".to_string(),
-                        delta_stability: 0,
-                        delta_performance: contract.performance_score,
-                        reason: "accelerator contract performance baseline".to_string(),
-                    }],
+                    factors,
                 },
             ));
         } else {
@@ -167,6 +182,26 @@ pub fn resolve_accelerator(
             (AcceleratorKind::Tcg, None)
         }
     };
+
+    if let Some(AcceleratorAvailability::Unknown { reason }) = req
+        .host
+        .accelerators
+        .iter()
+        .find(|p| p.kind == selected_kind)
+        .map(|p| &p.availability)
+    {
+        diagnostics.push(CompatDiagnostic {
+            code: "COMPAT-ACCEL-UNVERIFIED".to_string(),
+            severity: DiagnosticSeverity::Warning,
+            confidence: ConfidenceTier::Reproduced,
+            summary_key: "compat.accel.availability_unverified".to_string(),
+            detail: format!(
+                "Host availability of accelerator '{}' could not be verified ({reason}).",
+                accel_label(selected_kind)
+            ),
+            action: None,
+        });
+    }
 
     if req.host.arch != req.spec.architecture && selected_kind == AcceleratorKind::Tcg {
         diagnostics.push(CompatDiagnostic {
@@ -388,21 +423,25 @@ fn apply_rule_effects(rule: &KbRule, out: &mut ActiveKbEffects, trace: &mut Deci
     }
 }
 
-pub fn resolve_machine(req: &CompatRequest<'_>, trace: &mut DecisionTrace) -> String {
+pub fn resolve_machine(
+    req: &CompatRequest<'_>,
+    diagnostics: &mut Vec<CompatDiagnostic>,
+    trace: &mut DecisionTrace,
+) -> String {
     let domain: &[(&str, i16, i16)] = match req.spec.architecture {
         Architecture::X86_64 => &[("q35", 100, 2), ("pc", 40, 1)],
         Architecture::Aarch64 => &[("virt", 100, 2)],
     };
+
+    let machines_probed =
+        req.qemu.probe_succeeded("-machine help") && !req.qemu.machines.is_empty();
 
     let mut survivors: Vec<(String, RankedCandidate)> = Vec::new();
     let mut rejected: Vec<RejectedCandidate> = Vec::new();
 
     for &(name, perf, tie) in domain {
         let mut reasons = Vec::new();
-        if req.qemu.completeness == ProbeCompleteness::Complete
-            && !req.qemu.machines.is_empty()
-            && !req.qemu.machines.contains(name)
-        {
+        if machines_probed && !req.qemu.machines.contains(name) {
             reasons.push(RejectionReason::MachineUnsupportedByQemu);
         }
 
@@ -431,12 +470,43 @@ pub fn resolve_machine(req: &CompatRequest<'_>, trace: &mut DecisionTrace) -> St
 
     survivors.sort_by_key(|a| std::cmp::Reverse(a.1.rank));
 
-    let (selected, selected_rank) = if survivors.is_empty() {
-        (domain[0].0.to_string(), None)
-    } else {
-        let chosen = survivors.remove(0);
-        (chosen.0, Some(chosen.1.rank))
-    };
+    if survivors.is_empty() {
+        let rejected_list = rejected
+            .iter()
+            .map(|r| r.id.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let available_preview = req
+            .qemu
+            .machines
+            .iter()
+            .take(8)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        diagnostics.push(CompatDiagnostic {
+            code: "COMPAT-MACHINE-NONE".to_string(),
+            severity: DiagnosticSeverity::Blocker,
+            confidence: ConfidenceTier::Confirmed,
+            summary_key: "compat.machine.none_available".to_string(),
+            detail: format!(
+                "No compatible QEMU machine survived filtering (rejected: [{rejected_list}]; QEMU reported: [{available_preview}])."
+            ),
+            action: None,
+        });
+        trace.axes.push(AxisDecision {
+            axis: "machine".to_string(),
+            selected: None,
+            selected_rank: None,
+            runner_ups: Vec::new(),
+            rejected,
+        });
+        return domain[0].0.to_string();
+    }
+
+    let chosen = survivors.remove(0);
+    let selected = chosen.0;
+    let selected_rank = Some(chosen.1.rank);
 
     trace.axes.push(AxisDecision {
         axis: "machine".to_string(),
@@ -634,25 +704,45 @@ pub fn resolve_firmware(
         if secure_boot_wanted {
             diagnostics.extend(kb_effects.firmware_degradation_diagnostics.iter().cloned());
         }
-        diagnostics.push(CompatDiagnostic {
-            code: "COMPAT-FW-NONE".to_string(),
-            severity: match req.policy {
-                PolicyMode::Automatic => DiagnosticSeverity::Warning,
-                PolicyMode::Strict => DiagnosticSeverity::Blocker,
-            },
-            confidence: ConfidenceTier::Confirmed,
-            summary_key: "compat.firmware.none_found".to_string(),
-            detail: "No compatible UEFI firmware artifact found; falling back to legacy BIOS."
-                .to_string(),
-            action: Some(CompatActionKind::FallbackStandardUefi),
-        });
-        trace.axes.push(AxisDecision {
-            axis: "firmware".to_string(),
-            selected: Some("legacy-bios".to_string()),
-            selected_rank: None,
-            runner_ups: Vec::new(),
-            rejected,
-        });
+        let uefi_mandatory = guest.firmware_policy == FirmwarePolicy::Required(FirmwareMode::Uefi)
+            || req.policy == PolicyMode::Strict;
+        if uefi_mandatory {
+            diagnostics.push(CompatDiagnostic {
+                code: "COMPAT-FW-NONE".to_string(),
+                severity: DiagnosticSeverity::Blocker,
+                confidence: ConfidenceTier::Confirmed,
+                summary_key: "compat.firmware.none_found".to_string(),
+                detail: format!(
+                    "Guest {:?} requires UEFI firmware, but no compatible UEFI firmware artifact is available for this QEMU installation / accelerator.",
+                    guest.profile
+                ),
+                action: Some(CompatActionKind::FallbackStandardUefi),
+            });
+            trace.axes.push(AxisDecision {
+                axis: "firmware".to_string(),
+                selected: None,
+                selected_rank: None,
+                runner_ups: Vec::new(),
+                rejected,
+            });
+        } else {
+            diagnostics.push(CompatDiagnostic {
+                code: "COMPAT-FW-NONE".to_string(),
+                severity: DiagnosticSeverity::Adaptation,
+                confidence: ConfidenceTier::Confirmed,
+                summary_key: "compat.firmware.none_found".to_string(),
+                detail: "No compatible UEFI firmware artifact found; falling back to legacy BIOS."
+                    .to_string(),
+                action: Some(CompatActionKind::FallbackStandardUefi),
+            });
+            trace.axes.push(AxisDecision {
+                axis: "firmware".to_string(),
+                selected: Some("legacy-bios".to_string()),
+                selected_rank: None,
+                runner_ups: Vec::new(),
+                rejected,
+            });
+        }
         return FirmwareResolution {
             plan: FirmwarePlan::LegacyBios,
             machine: MachinePlan {
@@ -763,14 +853,18 @@ pub fn resolve_security_and_assist(
     let mut survivors: Vec<(String, RankedCandidate)> = Vec::new();
     let mut rejected: Vec<RejectedCandidate> = Vec::new();
 
+    let tpmdev_probed = req.qemu.probe_succeeded("-tpmdev help");
+    let devices_probed =
+        req.qemu.probe_succeeded("-device help") && req.qemu.devices != DeviceBits::EMPTY;
+
     if tpm_wanted {
         let mut native_reasons = Vec::new();
-        if !req.qemu.tpm_backends.contains(TpmBackendBits::EMULATOR) {
+        if tpmdev_probed && !req.qemu.tpm_backends.contains(TpmBackendBits::EMULATOR) {
             native_reasons.push(RejectionReason::QemuMissingTpmEmulator {
                 rule_id: kb_effects.tpm_emulator_missing_rule.clone(),
             });
         }
-        if !req.qemu.devices.contains(preferred_tpm_bit) {
+        if devices_probed && !req.qemu.devices.contains(preferred_tpm_bit) {
             native_reasons.push(RejectionReason::QemuMissingTpmDevice {
                 device: preferred_tpm_device.to_string(),
             });
@@ -948,26 +1042,38 @@ pub fn resolve_security_and_assist(
 
                 let bypass_tpm = tpm_degraded || !matches!(tpm_plan, TpmPlan::SwtpmEmulator { .. });
                 let bypass_secboot = secure_boot_degraded || !firmware_has_secure_boot;
-                if bypass_tpm || bypass_secboot {
+                if bypass_tpm || bypass_secboot || bypass_ram {
                     auxiliary_media.push(AuxMediaPlan::Win11UnattendIso {
                         bypass_tpm,
                         bypass_secboot,
                         bypass_ram,
                         bypass_cpu: true,
                     });
+                    emit_win11_assist_adaptation(
+                        diagnostics,
+                        bypass_tpm,
+                        bypass_secboot,
+                        bypass_ram,
+                    );
                 }
             } else if is_win11_by_profile {
                 let bypass_tpm =
                     tpm_degraded && guest.tpm2 == SecurityRequirement::RequiredOrAssistedBypass;
                 let bypass_secboot = secure_boot_degraded
                     && guest.secure_boot == SecurityRequirement::RequiredOrAssistedBypass;
-                if bypass_tpm || bypass_secboot {
+                if bypass_tpm || bypass_secboot || bypass_ram {
                     auxiliary_media.push(AuxMediaPlan::Win11UnattendIso {
                         bypass_tpm,
                         bypass_secboot,
                         bypass_ram,
                         bypass_cpu: true,
                     });
+                    emit_win11_assist_adaptation(
+                        diagnostics,
+                        bypass_tpm,
+                        bypass_secboot,
+                        bypass_ram,
+                    );
                 }
             }
         }
@@ -998,7 +1104,7 @@ pub fn resolve_cpu(
     for entry in catalog_for_arch(req.spec.architecture) {
         let mut reasons = Vec::new();
 
-        if req.qemu.completeness == ProbeCompleteness::Complete
+        if req.qemu.probe_succeeded("-cpu help")
             && !req.qemu.cpu_models.is_empty()
             && !req.qemu.cpu_models.contains(entry.qemu_name)
         {
@@ -1170,43 +1276,106 @@ pub fn resolve_cpu(
 pub fn resolve_devices(
     req: &CompatRequest<'_>,
     guest: &GuestRequirements,
+    has_win11_assist: bool,
     diagnostics: &mut Vec<CompatDiagnostic>,
     trace: &mut DecisionTrace,
 ) -> DevicePlan {
-    let (gpu_device, gpu_bit) = match req.spec.architecture {
-        Architecture::X86_64 => ("virtio-vga".to_string(), DeviceBits::VIRTIO_VGA),
-        Architecture::Aarch64 => ("virtio-gpu-pci".to_string(), DeviceBits::VIRTIO_GPU_PCI),
+    let devices_probed =
+        req.qemu.probe_succeeded("-device help") && req.qemu.devices != DeviceBits::EMPTY;
+    let displays_probed =
+        req.qemu.probe_succeeded("-display help") && req.qemu.displays != DisplayBits::EMPTY;
+
+    let gpu_candidates: &[(&str, DeviceBits)] = match req.spec.architecture {
+        Architecture::X86_64 => &[
+            ("virtio-vga", DeviceBits::VIRTIO_VGA),
+            ("bochs-display", DeviceBits::BOCHS_DISPLAY),
+            ("VGA", DeviceBits::VGA),
+        ],
+        Architecture::Aarch64 => &[
+            ("virtio-gpu-pci", DeviceBits::VIRTIO_GPU_PCI),
+            ("ramfb", DeviceBits::RAMFB),
+        ],
     };
 
-    if req.qemu.completeness == ProbeCompleteness::Complete && req.qemu.devices != DeviceBits::EMPTY
-    {
-        if !req.qemu.devices.contains(gpu_bit) {
+    let gpu_device = if devices_probed {
+        if let Some((idx, (name, _))) = gpu_candidates
+            .iter()
+            .enumerate()
+            .find(|(_, (_, bit))| req.qemu.devices.contains(*bit))
+        {
+            if idx > 0 {
+                diagnostics.push(CompatDiagnostic {
+                    code: "COMPAT-DEV-GPU-FALLBACK".to_string(),
+                    severity: DiagnosticSeverity::Adaptation,
+                    confidence: ConfidenceTier::Confirmed,
+                    summary_key: "compat.devices.gpu_fallback".to_string(),
+                    detail: format!(
+                        "Preferred GPU '{}' was not reported by QEMU -device help; falling back to '{name}'.",
+                        gpu_candidates[0].0
+                    ),
+                    action: None,
+                });
+            }
+            (*name).to_string()
+        } else {
+            let tried = gpu_candidates
+                .iter()
+                .map(|(n, _)| *n)
+                .collect::<Vec<_>>()
+                .join(", ");
             diagnostics.push(CompatDiagnostic {
                 code: "COMPAT-DEV-GPU-MISSING".to_string(),
-                severity: DiagnosticSeverity::Warning,
+                severity: DiagnosticSeverity::Blocker,
                 confidence: ConfidenceTier::Confirmed,
                 summary_key: "compat.devices.gpu_missing".to_string(),
                 detail: format!(
-                    "Expected GPU device '{gpu_device}' was not reported by QEMU -device help."
+                    "None of the supported GPU devices ([{tried}]) were reported by QEMU -device help."
                 ),
                 action: None,
             });
+            gpu_candidates[0].0.to_string()
         }
-        if req.spec.network.mode == NetworkMode::UserNat {
-            let nic_bit = match req.spec.network.model {
-                NicModel::VirtioNet => DeviceBits::VIRTIO_NET_PCI,
-                NicModel::E1000 => DeviceBits::E1000,
-                NicModel::Rtl8139 => DeviceBits::RTL8139,
+    } else {
+        gpu_candidates[0].0.to_string()
+    };
+
+    let mut network = req.spec.network.clone();
+    if devices_probed && network.mode == NetworkMode::UserNat {
+        let requested_bit = nic_device_bit(network.model);
+        if !req.qemu.devices.contains(requested_bit) {
+            let fallback_nic = if req.policy == PolicyMode::Automatic {
+                guest
+                    .preferred_nic_order
+                    .iter()
+                    .copied()
+                    .find(|cand| req.qemu.devices.contains(nic_device_bit(*cand)))
+            } else {
+                None
             };
-            if !req.qemu.devices.contains(nic_bit) {
+
+            if let Some(chosen_nic) = fallback_nic {
+                let prev_name = network.model.qemu_device();
+                network.model = chosen_nic;
+                diagnostics.push(CompatDiagnostic {
+                    code: "COMPAT-DEV-NIC-FALLBACK".to_string(),
+                    severity: DiagnosticSeverity::Adaptation,
+                    confidence: ConfidenceTier::Confirmed,
+                    summary_key: "compat.devices.nic_fallback".to_string(),
+                    detail: format!(
+                        "Requested NIC device '{prev_name}' was not reported by QEMU -device help; falling back to '{}'.",
+                        chosen_nic.qemu_device()
+                    ),
+                    action: None,
+                });
+            } else {
                 diagnostics.push(CompatDiagnostic {
                     code: "COMPAT-DEV-NIC-MISSING".to_string(),
-                    severity: DiagnosticSeverity::Warning,
+                    severity: DiagnosticSeverity::Blocker,
                     confidence: ConfidenceTier::Confirmed,
                     summary_key: "compat.devices.nic_missing".to_string(),
                     detail: format!(
-                        "Requested NIC device '{}' was not reported by QEMU -device help.",
-                        req.spec.network.model.qemu_device()
+                        "Requested NIC device '{}' was not reported by QEMU -device help and no compatible fallback is available.",
+                        network.model.qemu_device()
                     ),
                     action: None,
                 });
@@ -1214,31 +1383,87 @@ pub fn resolve_devices(
         }
     }
 
-    let display_candidates = [
-        (DisplayBackend::Cocoa, DisplayBits::COCOA),
-        (DisplayBackend::Gtk, DisplayBits::GTK),
-        (DisplayBackend::Sdl, DisplayBits::SDL),
-        (DisplayBackend::None, DisplayBits::NONE),
-    ];
+    let display_candidates: [(DisplayBackend, DisplayBits); 4] =
+        if matches!(req.host.os, HostOsInfo::MacOs { .. }) {
+            [
+                (DisplayBackend::Cocoa, DisplayBits::COCOA),
+                (DisplayBackend::Gtk, DisplayBits::GTK),
+                (DisplayBackend::Sdl, DisplayBits::SDL),
+                (DisplayBackend::None, DisplayBits::NONE),
+            ]
+        } else {
+            [
+                (DisplayBackend::Gtk, DisplayBits::GTK),
+                (DisplayBackend::Sdl, DisplayBits::SDL),
+                (DisplayBackend::Cocoa, DisplayBits::COCOA),
+                (DisplayBackend::None, DisplayBits::NONE),
+            ]
+        };
 
-    let fallback_display = if matches!(req.host.os, HostOsInfo::MacOs { .. }) {
-        DisplayBackend::Cocoa
+    let display_backend = if displays_probed {
+        if let Some((idx, (backend, _))) = display_candidates
+            .iter()
+            .enumerate()
+            .find(|(_, (_, bit))| req.qemu.displays.contains(*bit))
+        {
+            if idx > 0 {
+                diagnostics.push(CompatDiagnostic {
+                    code: "COMPAT-DEV-DISPLAY-FALLBACK".to_string(),
+                    severity: DiagnosticSeverity::Adaptation,
+                    confidence: ConfidenceTier::Confirmed,
+                    summary_key: "compat.devices.display_fallback".to_string(),
+                    detail: format!(
+                        "Preferred display backend '{}' is unavailable in QEMU; falling back to '{}'.",
+                        display_candidates[0].0.qemu_arg(false),
+                        backend.qemu_arg(false)
+                    ),
+                    action: None,
+                });
+            }
+            *backend
+        } else {
+            diagnostics.push(CompatDiagnostic {
+                code: "COMPAT-DEV-DISPLAY-MISSING".to_string(),
+                severity: DiagnosticSeverity::Blocker,
+                confidence: ConfidenceTier::Confirmed,
+                summary_key: "compat.devices.display_missing".to_string(),
+                detail: "QEMU -display help did not report any display backend supported by RustQ (cocoa, gtk, sdl, none)."
+                    .to_string(),
+                action: None,
+            });
+            display_candidates[0].0
+        }
     } else {
-        DisplayBackend::Gtk
+        display_candidates[0].0
     };
 
-    let display_backend = display_candidates
-        .iter()
-        .find(|(_, bit)| req.qemu.displays.contains(*bit))
-        .map(|(backend, _)| *backend)
-        .unwrap_or(fallback_display);
+    let (usb_controller, usb_tablet, usb_kbd) = if devices_probed {
+        let controller = req.qemu.devices.contains(DeviceBits::QEMU_XHCI);
+        let tablet = controller && req.qemu.devices.contains(DeviceBits::USB_TABLET);
+        let kbd = controller && req.qemu.devices.contains(DeviceBits::USB_KBD);
+        (controller, tablet, kbd)
+    } else {
+        (true, true, true)
+    };
+
+    if req.spec.architecture == Architecture::Aarch64 && has_win11_assist && !usb_controller {
+        diagnostics.push(CompatDiagnostic {
+            code: "COMPAT-DEV-USB-MISSING-FOR-ASSIST".to_string(),
+            severity: DiagnosticSeverity::Blocker,
+            confidence: ConfidenceTier::Confirmed,
+            summary_key: "compat.devices.usb_missing_for_assist".to_string(),
+            detail: "AArch64 Windows 11 assist media requires a USB controller (qemu-xhci) for usb-storage, which was not reported by QEMU."
+                .to_string(),
+            action: None,
+        });
+    }
 
     let zoom_to_fit = display_backend == DisplayBackend::Gtk;
 
     trace.axes.push(AxisDecision {
         axis: "devices".to_string(),
         selected: Some(format!(
-            "gpu={gpu_device}, display={}",
+            "gpu={gpu_device}, display={}, usb={usb_controller}",
             display_backend.qemu_arg(zoom_to_fit)
         )),
         selected_rank: Some(CandidateRank::new(1, 0, 100, 1)),
@@ -1251,9 +1476,50 @@ pub fn resolve_devices(
         display_backend,
         zoom_to_fit,
         guest_resolution: req.spec.guest_resolution,
-        network: req.spec.network.clone(),
+        network,
         rtc_base: guest.rtc_base,
+        usb_controller,
+        usb_tablet,
+        usb_kbd,
     }
+}
+
+fn nic_device_bit(model: NicModel) -> DeviceBits {
+    match model {
+        NicModel::VirtioNet => DeviceBits::VIRTIO_NET_PCI,
+        NicModel::E1000 => DeviceBits::E1000,
+        NicModel::Rtl8139 => DeviceBits::RTL8139,
+    }
+}
+
+fn emit_win11_assist_adaptation(
+    diagnostics: &mut Vec<CompatDiagnostic>,
+    bypass_tpm: bool,
+    bypass_secboot: bool,
+    bypass_ram: bool,
+) {
+    let mut bypassed = Vec::new();
+    if bypass_tpm {
+        bypassed.push("TPM 2.0");
+    }
+    if bypass_secboot {
+        bypassed.push("Secure Boot");
+    }
+    if bypass_ram {
+        bypassed.push("RAM (< 4096 MiB)");
+    }
+    bypassed.push("CPU");
+    diagnostics.push(CompatDiagnostic {
+        code: "COMPAT-WIN11-ASSIST-ATTACHED".to_string(),
+        severity: DiagnosticSeverity::Adaptation,
+        confidence: ConfidenceTier::Confirmed,
+        summary_key: "compat.win11_assist.attached".to_string(),
+        detail: format!(
+            "Attaching Windows 11 unattended assist ISO to bypass installer checks: {}.",
+            bypassed.join(", ")
+        ),
+        action: None,
+    });
 }
 
 fn accel_label(kind: AcceleratorKind) -> &'static str {

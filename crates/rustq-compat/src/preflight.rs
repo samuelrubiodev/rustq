@@ -3,7 +3,7 @@ use crate::guest::GuestRequirements;
 use crate::kb::schema::ConfidenceTier;
 use crate::plan::{CompatActionKind, CompatDiagnostic, CompatRequest, DiagnosticSeverity};
 
-/// Level-1 structural pre-flight checks (memory, vCPU overcommit, host hypervisor hints).
+/// Level-1 structural pre-flight checks (memory, vCPU bounds, host hypervisor hints).
 pub fn run_preflight_checks(
     req: &CompatRequest<'_>,
     guest: &GuestRequirements,
@@ -51,6 +51,20 @@ pub fn run_preflight_checks(
             detail: format!(
                 "Configured {} MiB RAM is below recommended minimum ({} MiB) for {:?}.",
                 req.spec.memory_mib, guest.min_ram_mib, guest.profile
+            ),
+            action: None,
+        });
+    }
+
+    if req.spec.cpu_cores < guest.min_vcpus {
+        diagnostics.push(CompatDiagnostic {
+            code: "PREFLIGHT-VCPU-BELOW-GUEST-MIN".to_string(),
+            severity: DiagnosticSeverity::Warning,
+            confidence: ConfidenceTier::Confirmed,
+            summary_key: "compat.preflight.vcpu_below_guest_min".to_string(),
+            detail: format!(
+                "Configured {} vCPU(s) is below recommended minimum ({}) for {:?}.",
+                req.spec.cpu_cores, guest.min_vcpus, guest.profile
             ),
             action: None,
         });

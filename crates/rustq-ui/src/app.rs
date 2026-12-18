@@ -1,22 +1,23 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
     ClipboardItem, Context, Entity, KeyDownEvent, PathPromptOptions, Render, Window, div,
     prelude::*,
 };
 use rustq_compat::{
-    AccelBits, BinaryFingerprint, CompatRequest, CompatResolution, CompatServices, DeviceBits,
-    DiagnosticSeverity, DisplayBits, HostFacts, LaunchReadiness, PolicyMode, ProbeCompleteness,
-    QemuFacts, SemVer, TpmBackendBits,
+    AccelBits, AttemptOutcome, BinaryFingerprint, CompatKbStatus, CompatRequest, CompatResolution,
+    CompatServices, DeviceBits, DiagnosisReport, DiagnosticSeverity, DisplayBits, HostFacts,
+    IsoFacts, LaunchPlan, LaunchReadiness, ProbeCompleteness, QemuFacts, RecoverySession, SemVer,
+    TpmBackendBits,
 };
 use rustq_core::{
     AcceleratorKind, AppServices, AppSettings, Architecture, BootOrder, CreateVmRequest,
-    DiskFormat, DiskInfo, FirmwareMode, HostCapabilities, NetworkConfig, PortProtocol,
-    QemuDetectionReport, QemuInstallation, Resolution, RuntimeInstallPlan, RuntimeInstallStage,
-    SecurityConfig, VmPreset, VmRunState, VmSnapshot, VmSpec,
+    DiskFormat, DiskInfo, FirmwareMode, GuestOsProfile, HostCapabilities, NetworkConfig,
+    PortProtocol, QemuDetectionReport, QemuInstallation, Resolution, RuntimeInstallPlan,
+    RuntimeInstallStage, SecurityConfig, VmPreset, VmRunState, VmSnapshot, VmSpec,
 };
 use tracing::{error, info};
 
@@ -66,6 +67,35 @@ pub struct FeedbackNotice {
 }
 
 #[derive(Debug, Clone)]
+pub struct ActiveVmLaunch {
+    pub plan: LaunchPlan,
+    pub resolution: CompatResolution,
+    pub started_at: Instant,
+    pub user_stopped: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecoveryTrialState {
+    Starting,
+    Running,
+    Failed,
+}
+
+#[derive(Debug, Clone)]
+pub struct ActiveRecoveryTrial {
+    pub vm_id: String,
+    pub candidate_label: String,
+    pub candidate_spec: VmSpec,
+    pub state: RecoveryTrialState,
+}
+
+impl ActiveRecoveryTrial {
+    pub fn can_commit(&self) -> bool {
+        self.state == RecoveryTrialState::Running
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct VmDraft {
     pub architecture: Architecture,
     pub cpu_cores: u16,
@@ -80,6 +110,7 @@ pub struct VmDraft {
     pub network: NetworkConfig,
     pub security: SecurityConfig,
     pub active_preset: Option<VmPreset>,
+    pub guest_os: GuestOsProfile,
 }
 
 impl VmDraft {
@@ -98,6 +129,7 @@ impl VmDraft {
             network: NetworkConfig::default(),
             security: SecurityConfig::default(),
             active_preset: None,
+            guest_os: GuestOsProfile::Generic,
         }
     }
 }
@@ -129,6 +161,15 @@ pub struct RustQApp {
     pub compat: CompatServices,
     pub host_facts: HostFacts,
     pub qemu_facts: HashMap<(PathBuf, Architecture), QemuFacts>,
+    pub probing_qemu_archs: HashSet<Architecture>,
+    pub iso_facts_cache: HashMap<PathBuf, IsoFacts>,
+    pub active_launches: HashMap<String, ActiveVmLaunch>,
+    pub vm_diagnoses: HashMap<String, DiagnosisReport>,
+    pub vm_recovery_sessions: HashMap<String, RecoverySession>,
+    pub active_recovery_trial: Option<ActiveRecoveryTrial>,
+    pub kb_status: CompatKbStatus,
+    pub kb_sync_busy: bool,
+    pub show_decision_trace: bool,
     pub capabilities: HostCapabilities,
     pub route: NavRoute,
     pub saved_settings: AppSettings,
@@ -184,6 +225,11 @@ pub struct RustQApp {
 impl RustQApp {
     pub fn new(services: AppServices, compat: CompatServices, cx: &mut Context<Self>) -> Self {
         let host_facts = compat.host_facts.host_facts();
+        let kb_status = compat
+            .kb_syncer
+            .as_ref()
+            .map(|syncer| syncer.status())
+            .unwrap_or_default();
         let capabilities = services.platform.capabilities();
         let saved_settings = services.settings_repo.load().unwrap_or_else(|err| {
             error!("failed to load settings.toml, falling back to defaults: {err}");
@@ -432,6 +478,15 @@ impl RustQApp {
             compat,
             host_facts,
             qemu_facts: HashMap::new(),
+            probing_qemu_archs: HashSet::new(),
+            iso_facts_cache: HashMap::new(),
+            active_launches: HashMap::new(),
+            vm_diagnoses: HashMap::new(),
+            vm_recovery_sessions: HashMap::new(),
+            active_recovery_trial: None,
+            kb_status,
+            kb_sync_busy: false,
+            show_decision_trace: false,
             capabilities,
             route: NavRoute::Dashboard,
             draft_settings: saved_settings.clone(),
@@ -487,6 +542,7 @@ impl RustQApp {
         app.trigger_qemu_scan(cx);
         app.refresh_machines(cx);
         app.start_process_monitor(cx);
+        app.trigger_kb_sync(true, cx);
         app
     }
 
@@ -507,8 +563,20 @@ impl RustQApp {
                 let updated = this.update(cx, |app, cx| {
                     let mut changed = false;
                     if app.running_vm_ids != live_ids || app.paused_vm_ids != paused_ids {
+                        let exited_ids: Vec<String> =
+                            app.running_vm_ids.difference(&live_ids).cloned().collect();
                         app.running_vm_ids = live_ids;
                         app.paused_vm_ids = paused_ids;
+                        for exited_id in exited_ids {
+                            let unexpected = app
+                                .active_launches
+                                .get(&exited_id)
+                                .is_some_and(|l| !l.user_stopped);
+                            if unexpected {
+                                app.invalidate_recovery_trial_on_unexpected_exit(&exited_id);
+                                app.diagnose_vm(&exited_id, cx);
+                            }
+                        }
                         changed = true;
                     }
                     if let Some(vm) = app.selected_vm() {
@@ -561,6 +629,12 @@ impl RustQApp {
                 VmDetailTab::Hardware | VmDetailTab::Storage
             ) {
                 self.ensure_editing_selected_vm();
+            }
+            if let Some(vm) = self.selected_vm().cloned() {
+                self.ensure_qemu_facts_probed(vm.architecture, cx);
+                if let Some(iso) = vm.iso_path {
+                    self.ensure_iso_inspected(iso, false, cx);
+                }
             }
             self.sync_edit_vm_inputs(cx);
             self.sync_storage_and_clone_inputs(cx);
@@ -834,11 +908,7 @@ impl RustQApp {
             boot_order: self.vm_draft.boot_order,
             network: self.vm_draft.network.clone(),
             security: self.vm_draft.security,
-            guest_os: self
-                .vm_draft
-                .active_preset
-                .map(VmPreset::guest_os_profile)
-                .unwrap_or_default(),
+            guest_os: self.vm_draft.guest_os,
         }
     }
 
@@ -902,16 +972,18 @@ impl RustQApp {
 
     pub fn resolve_compat(&self, spec: &VmSpec) -> CompatResolution {
         let qemu = self.qemu_facts_for(spec.architecture);
-        let iso_facts = spec
-            .iso_path
-            .as_deref()
-            .map(|path| self.compat.iso_inspector.inspect(path));
+        let iso_facts = spec.iso_path.as_deref().map(|path| {
+            self.iso_facts_cache
+                .get(path)
+                .cloned()
+                .unwrap_or_else(|| self.compat.iso_inspector.inspect(path))
+        });
         self.compat.engine.resolve(&CompatRequest {
             host: &self.host_facts,
             qemu: &qemu,
             spec,
             iso_facts: iso_facts.as_ref(),
-            policy: PolicyMode::Automatic,
+            policy: self.active_policy_mode(),
         })
     }
 
@@ -1038,7 +1110,8 @@ impl RustQApp {
                 && let Some(iso) = paths.into_iter().next()
             {
                 let _ = this.update(cx, |app, cx| {
-                    app.update_vm_draft(|d| d.iso_path = Some(iso), cx);
+                    app.update_vm_draft(|d| d.iso_path = Some(iso.clone()), cx);
+                    app.ensure_iso_inspected(iso, true, cx);
                 });
             }
         })
@@ -1076,7 +1149,8 @@ impl RustQApp {
                 && let Some(iso) = paths.into_iter().next()
             {
                 let _ = this.update(cx, |app, cx| {
-                    app.update_editing_vm(|spec| spec.iso_path = Some(iso), cx);
+                    app.update_editing_vm(|spec| spec.iso_path = Some(iso.clone()), cx);
+                    app.ensure_iso_inspected(iso, false, cx);
                 });
             }
         })
@@ -1170,15 +1244,40 @@ impl RustQApp {
         .detach();
     }
 
+    pub(crate) fn invalidate_recovery_trial_on_unexpected_exit(&mut self, vm_id: &str) {
+        if let Some(trial) = self.active_recovery_trial.as_mut()
+            && trial.vm_id == vm_id
+            && trial.state != RecoveryTrialState::Failed
+        {
+            trial.state = RecoveryTrialState::Failed;
+            if let Some(session) = self.vm_recovery_sessions.get_mut(vm_id) {
+                session.record_outcome(AttemptOutcome::Failed {
+                    reason: "VM exited unexpectedly during recovery trial".to_string(),
+                });
+            }
+        }
+    }
+
     pub fn sync_running_vms(&mut self) {
-        self.running_vm_ids = self
+        let live_ids: HashSet<String> = self
             .services
             .vm_runner
             .running_vm_ids()
             .into_iter()
             .collect();
+        let exited_ids: Vec<String> = self.running_vm_ids.difference(&live_ids).cloned().collect();
+        self.running_vm_ids = live_ids;
         self.paused_vm_ids
             .retain(|id| self.running_vm_ids.contains(id));
+        for exited_id in exited_ids {
+            let unexpected = self
+                .active_launches
+                .get(&exited_id)
+                .is_some_and(|l| !l.user_stopped);
+            if unexpected {
+                self.invalidate_recovery_trial_on_unexpected_exit(&exited_id);
+            }
+        }
     }
 
     pub fn create_virtual_machine(&mut self, cx: &mut Context<Self>) {
@@ -1286,13 +1385,15 @@ impl RustQApp {
             .get(&(qemu_bin.clone(), spec.architecture))
             .cloned();
         let host_facts = self.host_facts.clone();
+        let policy = self.active_policy_mode();
         let prober = self.compat.qemu_prober.clone();
         let engine = self.compat.engine.clone();
         let iso_inspector = self.compat.iso_inspector.clone();
         let launcher = self.compat.planned_launcher.clone();
+        let vm_id_for_launch = vm_id.clone();
 
         cx.spawn(async move |this, cx| {
-            let (result, probed_entry) = cx
+            let (result, probed_entry, resolution) = cx
                 .background_executor()
                 .spawn(async move {
                     let (qemu_facts, freshly_probed) = match cached_qemu {
@@ -1310,7 +1411,7 @@ impl RustQApp {
                         qemu: &qemu_facts,
                         spec: &spec,
                         iso_facts: iso_facts.as_ref(),
-                        policy: PolicyMode::Automatic,
+                        policy,
                     });
                     if resolution.readiness == LaunchReadiness::Blocked {
                         let reason = resolution
@@ -1321,10 +1422,10 @@ impl RustQApp {
                             .unwrap_or_else(|| {
                                 "VM launch blocked by compatibility check".to_string()
                             });
-                        return (Err(rustq_core::CoreError::Qemu(reason)), probed);
+                        return (Err(rustq_core::CoreError::Qemu(reason)), probed, resolution);
                     }
                     let res = launcher.start_with_plan(&installation, &resolution.plan);
-                    (res, probed)
+                    (res, probed, resolution)
                 })
                 .await;
 
@@ -1332,10 +1433,20 @@ impl RustQApp {
                 if let Some((bin, arch, facts)) = probed_entry {
                     app.qemu_facts.insert((bin, arch), facts);
                 }
+                app.active_launches.insert(
+                    vm_id_for_launch.clone(),
+                    ActiveVmLaunch {
+                        plan: resolution.plan.clone(),
+                        resolution,
+                        started_at: Instant::now(),
+                        user_stopped: false,
+                    },
+                );
                 app.sync_running_vms();
                 match result {
                     Ok(info_proc) => {
                         info!(vm = %info_proc.vm_id, pid = info_proc.pid, "started QEMU VM");
+                        app.vm_diagnoses.remove(&vm_id_for_launch);
                         app.dashboard_notice = Some(FeedbackNotice {
                             message: app.translator.t("dashboard.vm_started_notice").to_string(),
                             tone: Tone::Success,
@@ -1346,6 +1457,7 @@ impl RustQApp {
                             message: err.to_string(),
                             tone: Tone::Danger,
                         });
+                        app.diagnose_vm(&vm_id_for_launch, cx);
                     }
                 }
                 cx.notify();
@@ -1355,6 +1467,9 @@ impl RustQApp {
     }
 
     pub fn stop_vm(&mut self, vm_id: String, cx: &mut Context<Self>) {
+        if let Some(launch) = self.active_launches.get_mut(&vm_id) {
+            launch.user_stopped = true;
+        }
         let runner = self.services.vm_runner.clone();
         cx.spawn(async move |this, cx| {
             let result = cx
@@ -1397,14 +1512,16 @@ impl RustQApp {
             .get(&(qemu_bin.clone(), spec.architecture))
             .cloned();
         let host_facts = self.host_facts.clone();
+        let policy = self.active_policy_mode();
         let prober = self.compat.qemu_prober.clone();
         let engine = self.compat.engine.clone();
         let iso_inspector = self.compat.iso_inspector.clone();
         let launcher = self.compat.planned_launcher.clone();
         let runner = self.services.vm_runner.clone();
+        let vm_id_for_launch = vm_id.clone();
 
         cx.spawn(async move |this, cx| {
-            let (result, probed_entry) = cx
+            let (result, probed_entry, resolution) = cx
                 .background_executor()
                 .spawn(async move {
                     let _ = runner.stop_vm(&vm_id);
@@ -1423,7 +1540,7 @@ impl RustQApp {
                         qemu: &qemu_facts,
                         spec: &spec,
                         iso_facts: iso_facts.as_ref(),
-                        policy: PolicyMode::Automatic,
+                        policy,
                     });
                     if resolution.readiness == LaunchReadiness::Blocked {
                         let reason = resolution
@@ -1434,10 +1551,10 @@ impl RustQApp {
                             .unwrap_or_else(|| {
                                 "VM launch blocked by compatibility check".to_string()
                             });
-                        return (Err(rustq_core::CoreError::Qemu(reason)), probed);
+                        return (Err(rustq_core::CoreError::Qemu(reason)), probed, resolution);
                     }
                     let res = launcher.start_with_plan(&installation, &resolution.plan);
-                    (res, probed)
+                    (res, probed, resolution)
                 })
                 .await;
 
@@ -1445,9 +1562,19 @@ impl RustQApp {
                 if let Some((bin, arch, facts)) = probed_entry {
                     app.qemu_facts.insert((bin, arch), facts);
                 }
+                app.active_launches.insert(
+                    vm_id_for_launch.clone(),
+                    ActiveVmLaunch {
+                        plan: resolution.plan.clone(),
+                        resolution,
+                        started_at: Instant::now(),
+                        user_stopped: false,
+                    },
+                );
                 app.sync_running_vms();
                 match result {
                     Ok(_) => {
+                        app.vm_diagnoses.remove(&vm_id_for_launch);
                         app.dashboard_notice = Some(FeedbackNotice {
                             message: app.translator.t("dashboard.vm_started_notice").to_string(),
                             tone: Tone::Success,
@@ -1458,6 +1585,7 @@ impl RustQApp {
                             message: err.to_string(),
                             tone: Tone::Danger,
                         });
+                        app.diagnose_vm(&vm_id_for_launch, cx);
                     }
                 }
                 cx.notify();
@@ -1551,6 +1679,10 @@ impl RustQApp {
         let prober = self.compat.qemu_prober.clone();
         let x86_bin = self.qemu_binary_for_arch(&installation, Architecture::X86_64);
         let arm_bin = self.qemu_binary_for_arch(&installation, Architecture::Aarch64);
+        self.probing_qemu_archs.insert(Architecture::X86_64);
+        if arm_bin.is_file() {
+            self.probing_qemu_archs.insert(Architecture::Aarch64);
+        }
 
         cx.spawn(async move |this, cx| {
             let probed = cx
@@ -1568,12 +1700,12 @@ impl RustQApp {
                 .await;
 
             let _ = this.update(cx, |app, cx| {
-                if !probed.is_empty() {
-                    for (bin, arch, facts) in probed {
-                        app.qemu_facts.insert((bin, arch), facts);
-                    }
-                    cx.notify();
+                app.probing_qemu_archs.remove(&Architecture::X86_64);
+                app.probing_qemu_archs.remove(&Architecture::Aarch64);
+                for (bin, arch, facts) in probed {
+                    app.qemu_facts.insert((bin, arch), facts);
                 }
+                cx.notify();
             });
         })
         .detach();

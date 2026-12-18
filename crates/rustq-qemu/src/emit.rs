@@ -133,13 +133,15 @@ pub fn emit_launch_plan_with_paths(
                 args.push("ide-cd,drive=rustq_assist".to_string());
             }
             Architecture::Aarch64 => {
-                args.push("-drive".to_string());
-                args.push(format!(
-                    "file={},if=none,id=rustq_assist,format=raw,readonly=on",
-                    assist_path.display()
-                ));
-                args.push("-device".to_string());
-                args.push("usb-storage,drive=rustq_assist,removable=on".to_string());
+                if plan.devices.usb_controller {
+                    args.push("-drive".to_string());
+                    args.push(format!(
+                        "file={},if=none,id=rustq_assist,format=raw,readonly=on",
+                        assist_path.display()
+                    ));
+                    args.push("-device".to_string());
+                    args.push("usb-storage,drive=rustq_assist,removable=on".to_string());
+                }
             }
         }
     }
@@ -153,12 +155,19 @@ pub fn emit_launch_plan_with_paths(
     args.push("none".to_string());
 
     args.push("-device".to_string());
-    args.push(format!(
-        "{},edid=on,xres={},yres={}",
-        plan.devices.gpu_device,
-        plan.devices.guest_resolution.width,
-        plan.devices.guest_resolution.height
-    ));
+    if matches!(
+        plan.devices.gpu_device.as_str(),
+        "virtio-vga" | "virtio-gpu-pci"
+    ) {
+        args.push(format!(
+            "{},edid=on,xres={},yres={}",
+            plan.devices.gpu_device,
+            plan.devices.guest_resolution.width,
+            plan.devices.guest_resolution.height
+        ));
+    } else {
+        args.push(plan.devices.gpu_device.clone());
+    }
 
     args.push("-display".to_string());
     args.push(
@@ -172,14 +181,18 @@ pub fn emit_launch_plan_with_paths(
         args.push("base=localtime".to_string());
     }
 
-    args.extend([
-        "-device".to_string(),
-        "qemu-xhci".to_string(),
-        "-device".to_string(),
-        "usb-tablet".to_string(),
-        "-device".to_string(),
-        "usb-kbd".to_string(),
-    ]);
+    if plan.devices.usb_controller {
+        args.push("-device".to_string());
+        args.push("qemu-xhci".to_string());
+    }
+    if plan.devices.usb_tablet {
+        args.push("-device".to_string());
+        args.push("usb-tablet".to_string());
+    }
+    if plan.devices.usb_kbd {
+        args.push("-device".to_string());
+        args.push("usb-kbd".to_string());
+    }
 
     match plan.devices.network.mode {
         NetworkMode::Isolated => {

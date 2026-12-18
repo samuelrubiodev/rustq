@@ -567,6 +567,9 @@ pub fn parse_devices(stdout: &str, _stderr: &str, success: bool) -> DeviceBits {
             "usb-tablet" => bits.insert(DeviceBits::USB_TABLET),
             "usb-kbd" => bits.insert(DeviceBits::USB_KBD),
             "cfi.pflash01" => bits.insert(DeviceBits::CFI_PFLASH01),
+            "VGA" => bits.insert(DeviceBits::VGA),
+            "bochs-display" => bits.insert(DeviceBits::BOCHS_DISPLAY),
+            "ramfb" => bits.insert(DeviceBits::RAMFB),
             _ => {}
         }
     }

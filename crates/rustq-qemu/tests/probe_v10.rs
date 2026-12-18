@@ -262,7 +262,12 @@ fn v6_emit_launch_plan_deterministic_linux_kvm() {
         accelerators: AccelBits::KVM.union(AccelBits::TCG),
         machines: BTreeSet::from(["q35".to_string()]),
         cpu_models: BTreeSet::from(["host".to_string(), "max".to_string()]),
-        devices: DeviceBits::VIRTIO_VGA.union(DeviceBits::VIRTIO_NET_PCI),
+        devices: DeviceBits::VIRTIO_VGA
+            .union(DeviceBits::VIRTIO_NET_PCI)
+            .union(DeviceBits::E1000)
+            .union(DeviceBits::QEMU_XHCI)
+            .union(DeviceBits::USB_TABLET)
+            .union(DeviceBits::USB_KBD),
         tpm_backends: TpmBackendBits::EMPTY,
         displays: DisplayBits::GTK,
         firmwares: Vec::new(),

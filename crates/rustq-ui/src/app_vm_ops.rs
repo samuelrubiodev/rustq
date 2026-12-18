@@ -10,6 +10,9 @@ use crate::components::Tone;
 
 impl RustQApp {
     pub fn shutdown_vm_acpi(&mut self, vm_id: String, cx: &mut Context<Self>) {
+        if let Some(launch) = self.active_launches.get_mut(&vm_id) {
+            launch.user_stopped = true;
+        }
         let runner = self.services.vm_runner.clone();
         cx.spawn(async move |this, cx| {
             let result = cx

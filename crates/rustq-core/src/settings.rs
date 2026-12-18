@@ -33,6 +33,12 @@ pub struct AppSettings {
     pub default_disk_format: DiskFormat,
     /// Preferred virtualization acceleration backend.
     pub preferred_accelerator: AcceleratorKind,
+    /// When enabled, exposes advanced QEMU/compatibility controls and decision traces.
+    #[serde(default)]
+    pub advanced_mode: bool,
+    /// When enabled alongside `advanced_mode`, runs `rustq-compat` in `PolicyMode::Strict`.
+    #[serde(default)]
+    pub strict_compat_policy: bool,
 }
 
 impl Default for AppSettings {
@@ -50,6 +56,8 @@ impl Default for AppSettings {
             default_disk_size_gib: 40,
             default_disk_format: DiskFormat::Qcow2,
             preferred_accelerator: AcceleratorKind::Auto,
+            advanced_mode: false,
+            strict_compat_policy: false,
         }
     }
 }
@@ -106,5 +114,17 @@ impl AppSettings {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AppSettings;
+
+    #[test]
+    fn default_settings_start_in_simple_automatic_mode() {
+        let settings = AppSettings::default();
+        assert!(!settings.advanced_mode);
+        assert!(!settings.strict_compat_policy);
     }
 }

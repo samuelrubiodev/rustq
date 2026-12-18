@@ -32,6 +32,7 @@ struct ManagedVmProcess {
 }
 
 type LogStore = Arc<Mutex<HashMap<String, VecDeque<String>>>>;
+type ExitCodeStore = Arc<Mutex<HashMap<String, i32>>>;
 
 /// Spawns and tracks active local QEMU child processes with isolated QMP control endpoints
 /// and circular `stdout`/`stderr` diagnostic log buffers.
@@ -39,6 +40,7 @@ pub struct LocalVmProcessManager {
     platform: Arc<dyn PlatformProvider>,
     children: Mutex<HashMap<String, ManagedVmProcess>>,
     logs: LogStore,
+    exit_codes: ExitCodeStore,
 }
 
 impl LocalVmProcessManager {
@@ -47,6 +49,7 @@ impl LocalVmProcessManager {
             platform,
             children: Mutex::new(HashMap::new()),
             logs: Arc::new(Mutex::new(HashMap::new())),
+            exit_codes: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -113,10 +116,19 @@ impl LocalVmProcessManager {
         }
     }
 
-    fn prune_exited(map: &mut HashMap<String, ManagedVmProcess>, logs: &LogStore) {
+    fn prune_exited(
+        map: &mut HashMap<String, ManagedVmProcess>,
+        logs: &LogStore,
+        exit_codes: &ExitCodeStore,
+    ) {
         map.retain(|vm_id, proc| match proc.child.try_wait() {
             Ok(None) => true,
             Ok(Some(status)) => {
+                if let Some(code) = status.code()
+                    && let Ok(mut codes) = exit_codes.lock()
+                {
+                    codes.insert(vm_id.clone(), code);
+                }
                 if let Some(mut tpm) = proc.swtpm.take() {
                     tpm.stop();
                 }
@@ -141,7 +153,7 @@ impl LocalVmProcessManager {
             .children
             .lock()
             .map_err(|_| CoreError::Qemu("VM process table lock poisoned".into()))?;
-        Self::prune_exited(&mut guard, &self.logs);
+        Self::prune_exited(&mut guard, &self.logs, &self.exit_codes);
 
         let proc = guard
             .get(vm_id)
@@ -258,7 +270,7 @@ impl PlannedVmLauncher for LocalVmProcessManager {
             .children
             .lock()
             .map_err(|_| CoreError::Qemu("VM process table lock poisoned".into()))?;
-        Self::prune_exited(&mut guard, &self.logs);
+        Self::prune_exited(&mut guard, &self.logs, &self.exit_codes);
 
         if guard.contains_key(&plan.vm_id) {
             return Err(CoreError::Qemu(format!(
@@ -572,7 +584,7 @@ impl VmProcessManager for LocalVmProcessManager {
         let Ok(mut guard) = self.children.lock() else {
             return VmRunState::Stopped;
         };
-        Self::prune_exited(&mut guard, &self.logs);
+        Self::prune_exited(&mut guard, &self.logs, &self.exit_codes);
 
         let Some(proc) = guard.get_mut(vm_id) else {
             return VmRunState::Stopped;
@@ -596,7 +608,7 @@ impl VmProcessManager for LocalVmProcessManager {
         let Ok(mut guard) = self.children.lock() else {
             return Vec::new();
         };
-        Self::prune_exited(&mut guard, &self.logs);
+        Self::prune_exited(&mut guard, &self.logs, &self.exit_codes);
         guard.keys().cloned().collect()
     }
 
@@ -616,6 +628,13 @@ impl VmProcessManager for LocalVmProcessManager {
         {
             buf.clear();
         }
+    }
+
+    fn last_exit_code(&self, vm_id: &str) -> Option<i32> {
+        self.exit_codes
+            .lock()
+            .ok()
+            .and_then(|guard| guard.get(vm_id).copied())
     }
 
     fn command_preview(

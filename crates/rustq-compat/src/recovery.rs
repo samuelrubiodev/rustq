@@ -131,11 +131,9 @@ pub fn apply_mutation(baseline: &VmSpec, mutation: &RecoveryMutation) -> Option<
             next.accelerator = *accel;
         }
         RecoveryMutation::AttachWin11AssistMedia => {
-            if !baseline.security.secure_boot && !baseline.security.tpm_enabled {
+            if baseline.security.win11_assist == AssistMediaPolicy::ForceEnable {
                 return None;
             }
-            next.security.secure_boot = false;
-            next.security.tpm_enabled = false;
             next.security.win11_assist = AssistMediaPolicy::ForceEnable;
         }
         RecoveryMutation::ToggleSafeFlag(flag) => {

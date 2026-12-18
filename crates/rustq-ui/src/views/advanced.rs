@@ -3,6 +3,7 @@ use rustq_compat::{CpuTopology, CpuVendor};
 use rustq_core::{AcceleratorKind, Architecture, CpuModelPreset, VmSpec, WhpxIrqchipMode};
 
 use crate::app::RustQApp;
+use crate::compat_ui::render_decision_trace_panel;
 use crate::components::{
     ButtonVariant, Tone, banner, button, icon, inspector_section_header, on_app, segmented_option,
 };
@@ -691,6 +692,12 @@ pub fn render_advanced_tab(
                                 .text_color(theme.text_secondary)
                                 .child(cmd),
                         )
+                        .child(
+                            div()
+                                .text_size(px(10.5))
+                                .text_color(theme.text_muted)
+                                .child(t.t("compat.qmp_dynamic_note").to_string()),
+                        )
                         .child(div().flex().child(button(
                             "adv-copy-cmd",
                             t.t("dashboard.action_copy").to_string(),
@@ -707,6 +714,15 @@ pub fn render_advanced_tab(
                             }),
                         ))),
                 )
+                .when(app.saved_settings.advanced_mode, |el| {
+                    el.child(render_decision_trace_panel(
+                        &resolution,
+                        app.show_decision_trace,
+                        theme,
+                        t,
+                        cx,
+                    ))
+                })
                 .child(
                     // 4. Clone VM
                     div()

@@ -297,3 +297,26 @@ echo ok
         );
     }
 }
+
+#[cfg(test)]
+mod phase4_settings_compat_tests {
+    use rustq_core::AppSettings;
+
+    #[test]
+    fn legacy_settings_toml_defaults_phase4_fields() {
+        let legacy_toml = r#"
+theme = "dark"
+language = "es"
+vm_storage_dir = "/tmp/rustq-vms"
+default_cpu_cores = 4
+default_memory_mib = 4096
+default_disk_size_gib = 40
+default_disk_format = "qcow2"
+preferred_accelerator = "auto"
+"#;
+        let parsed: AppSettings =
+            toml::from_str(legacy_toml).expect("legacy settings.toml should parse");
+        assert!(!parsed.advanced_mode);
+        assert!(!parsed.strict_compat_policy);
+    }
+}

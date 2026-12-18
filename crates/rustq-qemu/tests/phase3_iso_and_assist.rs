@@ -653,3 +653,51 @@ fn emit_and_preview_attach_win11_assist_for_x86_64_and_aarch64_without_second_cd
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn emit_launch_plan_respects_device_plan_usb_flags_and_fallback_gpu() {
+    let spec = VmSpec {
+        id: "no-usb-fallback-gpu".into(),
+        name: "NoUsbFallbackGpu".into(),
+        architecture: Architecture::X86_64,
+        cpu_cores: 2,
+        memory_mib: 2048,
+        disk_path: PathBuf::from("disk.qcow2"),
+        disk_format: DiskFormat::Qcow2,
+        disk_size_gib: 32,
+        iso_path: None,
+        accelerator: AcceleratorKind::Auto,
+        guest_resolution: Resolution::new(1920, 1080),
+        extra_disks: Vec::new(),
+        firmware: FirmwareMode::Bios,
+        boot_order: BootOrder::default(),
+        network: NetworkConfig::default(),
+        qemu_tuning: QemuTuningConfig::default(),
+        security: SecurityConfig::default(),
+        guest_os: GuestOsProfile::LinuxModern,
+    };
+
+    let mut qemu = qemu_facts_for(Architecture::X86_64);
+    qemu.devices = DeviceBits::BOCHS_DISPLAY.union(DeviceBits::VIRTIO_NET_PCI);
+    let host = win_host();
+    let engine = DefaultCompatEngine::new();
+    let res = engine.resolve(&CompatRequest {
+        host: &host,
+        qemu: &qemu,
+        spec: &spec,
+        iso_facts: None,
+        policy: PolicyMode::Automatic,
+    });
+
+    assert_eq!(res.plan.devices.gpu_device, "bochs-display");
+    assert!(!res.plan.devices.usb_controller);
+    assert!(!res.plan.devices.usb_tablet);
+    assert!(!res.plan.devices.usb_kbd);
+
+    let args = emit_launch_plan_with_paths(&res.plan, None, None, EmittedFirmwarePaths::default());
+    assert!(!args.iter().any(|a| a == "qemu-xhci"));
+    assert!(!args.iter().any(|a| a == "usb-tablet"));
+    assert!(!args.iter().any(|a| a == "usb-kbd"));
+    assert!(args.iter().any(|a| a == "bochs-display"));
+    assert!(!args.iter().any(|a| a.starts_with("bochs-display,edid=")));
+}

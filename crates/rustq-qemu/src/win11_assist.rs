@@ -1,6 +1,11 @@
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use rustq_core::{Architecture, CoreError, CoreResult};
+
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 const SECTOR_SIZE: usize = 2048;
 const SYSTEM_AREA_SECTORS: u32 = 16;
@@ -210,30 +215,69 @@ pub fn ensure_win11_assist_iso(
         })?;
     }
 
-    let tmp_path = vm_dir.join(format!(
-        "{WIN11_ASSIST_ISO_FILENAME}.tmp.{}",
-        std::process::id()
-    ));
-    std::fs::write(&tmp_path, &iso_bytes).map_err(|err| {
+    safe_replace_file(&target_path, &iso_bytes).map_err(|err| {
         CoreError::Qemu(format!(
-            "failed to write temporary Win11 assist ISO '{}': {err}",
-            tmp_path.display()
+            "failed to finalize Win11 assist ISO '{}': {err}",
+            target_path.display()
         ))
     })?;
 
-    if let Err(err) = std::fs::rename(&tmp_path, &target_path) {
-        // On Windows, rename over an existing file can fail; remove target and retry once.
-        let _ = std::fs::remove_file(&target_path);
-        if let Err(retry_err) = std::fs::rename(&tmp_path, &target_path) {
-            let _ = std::fs::remove_file(&tmp_path);
-            return Err(CoreError::Qemu(format!(
-                "failed to finalize Win11 assist ISO '{}': {err} (retry: {retry_err})",
-                target_path.display()
-            )));
-        }
+    Ok(target_path)
+}
+
+fn unique_temp_suffix() -> String {
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("{}.{seq}.{nanos}", std::process::id())
+}
+
+/// Safely replaces `target_path` with `payload` using a unique temporary file, best-effort
+/// `sync_all()`, and backup/rollback so an existing valid file is never lost if replacement fails.
+pub(crate) fn safe_replace_file(target_path: &Path, payload: &[u8]) -> std::io::Result<()> {
+    let parent = target_path.parent().unwrap_or_else(|| Path::new("."));
+    let base_name = target_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(WIN11_ASSIST_ISO_FILENAME);
+    let suffix = unique_temp_suffix();
+    let tmp_path = parent.join(format!("{base_name}.tmp.{suffix}"));
+
+    {
+        let mut file = std::fs::File::create(&tmp_path)?;
+        file.write_all(payload)?;
+        let _ = file.sync_all();
     }
 
-    Ok(target_path)
+    if let Err(first_err) = std::fs::rename(&tmp_path, target_path) {
+        if target_path.exists() {
+            let backup_path = parent.join(format!("{base_name}.bak.{suffix}"));
+            if let Err(backup_err) = std::fs::rename(target_path, &backup_path) {
+                let _ = std::fs::remove_file(&tmp_path);
+                return Err(std::io::Error::new(
+                    backup_err.kind(),
+                    format!("replace failed ({first_err}); backup move failed ({backup_err})"),
+                ));
+            }
+            match std::fs::rename(&tmp_path, target_path) {
+                Ok(()) => {
+                    let _ = std::fs::remove_file(&backup_path);
+                    return Ok(());
+                }
+                Err(second_err) => {
+                    let _ = std::fs::rename(&backup_path, target_path);
+                    let _ = std::fs::remove_file(&tmp_path);
+                    return Err(second_err);
+                }
+            }
+        }
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(first_err);
+    }
+
+    Ok(())
 }
 
 fn sector_mut(image: &mut [u8], sector: u32) -> &mut [u8] {

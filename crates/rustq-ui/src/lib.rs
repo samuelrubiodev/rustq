@@ -1,7 +1,9 @@
 pub mod app;
+mod app_compat_ops;
 mod app_phase5_ops;
 mod app_vm_ops;
 pub mod assets;
+pub mod compat_ui;
 pub mod components;
 pub mod i18n;
 pub mod text_input;

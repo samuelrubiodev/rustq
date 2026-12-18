@@ -492,3 +492,87 @@ mut_fallback_uefi = "Use standard UEFI (without Secure Boot)"
 mut_switch_accel = "Switch accelerator"
 mut_attach_win11_assist = "Enable Windows 11 installation assistance"
 mut_safe_flag = "Add safe launch flag"
+readiness_adaptations_short = "Automatically adapted for your system"
+os_label = "Operating System"
+iso_edition = "Edition"
+iso_build = "Build"
+iso_verification = "Verification"
+iso_efi_boot = "EFI boot"
+iso_yes = "Yes"
+iso_no = "No"
+iso_source_file = "ISO image"
+
+[compat.kb001]
+summary = "Secure Boot is not supported by this accelerator; standard UEFI will be used."
+
+[compat.kb002]
+summary = "This QEMU build does not include TPM 2.0 emulation; installation assist will be used."
+
+[compat.firmware]
+secboot_degraded = "Secure Boot is unavailable on this setup; standard UEFI will be used."
+uefi_required = "This operating system requires UEFI boot and no compatible UEFI firmware was found."
+uefi_upgraded = "UEFI boot was enabled automatically because it is required by this operating system."
+none_found = "No UEFI firmware was found; falling back to legacy BIOS boot."
+
+[compat.tpm]
+degraded = "No TPM 2.0 emulator is available in this QEMU build; installation assist will be used."
+
+[compat.win11_assist]
+attached = "Windows 11 installation assist will be attached automatically."
+forced = "Windows 11 installation assist is manually enabled."
+
+[compat.iso]
+profile_mismatch = "The selected ISO image matches a different operating system than the configured profile."
+win11_detected = "Windows 11 installation image detected; requirements were adjusted automatically."
+
+[compat.accel]
+pinned_unavailable = "The manually selected hardware accelerator is not available on this system."
+none_available = "No compatible accelerator was found for this architecture."
+availability_unverified = "Hardware acceleration status could not be verified; launch will still be attempted."
+cross_arch_tcg = "Software emulation (TCG) will be used because the architecture differs from this computer."
+
+[compat.machine]
+none_available = "This QEMU installation does not support any compatible machine type."
+
+[compat.cpu]
+pinned_rejected = "The configured processor model is not compatible with this accelerator."
+none_available = "No compatible processor model was found to start this virtual machine."
+
+[compat.devices]
+gpu_fallback = "An alternative graphics adapter compatible with this QEMU version was selected."
+gpu_missing = "No compatible graphics device was found in this QEMU installation."
+nic_fallback = "An alternative network adapter compatible with this QEMU version was selected."
+nic_missing = "No compatible network adapter was found in this QEMU installation."
+display_fallback = "An alternative display backend compatible with this QEMU version was selected."
+display_missing = "No compatible display backend was found in this QEMU installation."
+usb_missing_for_assist = "QEMU lacks USB support required to attach the Windows 11 installation assist media."
+
+[compat.preflight]
+memory_exceeds_total = "Assigned RAM exceeds this computer's total memory."
+memory_pressure = "Assigned RAM uses almost all currently available memory on this computer."
+memory_below_guest_min = "Assigned RAM is below the recommended minimum for this operating system."
+vcpu_below_guest_min = "Assigned CPU cores are below the recommended minimum for this operating system."
+vcpu_overcommit = "More virtual CPU cores are assigned than physically available on this computer."
+kvm_permission_denied = "Your user does not have permission to access KVM acceleration (/dev/kvm)."
+whpx_disabled = "Windows Hypervisor Platform (WHPX) is disabled; the virtual machine will run slower."
+
+[compat.diag.kb001]
+whpx_smm_pflash = "Secure Boot firmware failed under WHPX. Try switching to standard UEFI."
+
+[compat.diag.kb002]
+tpm_unsupported = "This QEMU build does not support TPM 2.0 devices. Use installation assist instead."
+
+[compat.diag.kb003]
+whpx_cpu_boot_stall = "The guest stalled during boot with this CPU model. Try a more compatible processor model."
+
+[compat.diag.kb006]
+whpx_init_failed = "Windows Hypervisor Platform (WHPX) failed to initialize. Check that it is enabled or use TCG."
+
+[compat.diag.kb007]
+kvm_permission_denied = "Could not open /dev/kvm due to missing permissions. Add your user to the kvm group."
+
+[compat.diag.kb008]
+whpx_irqchip_failure = "Failed to initialize the WHPX interrupt controller. Try changing the irqchip mode."
+
+[compat.diag.kb009]
+cpu_or_hyperv_unsupported = "The selected CPU model or Hyper-V enlightenments are not supported on this host."

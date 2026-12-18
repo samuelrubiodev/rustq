@@ -1,0 +1,272 @@
+---
+import Icon from './Icon.astro';
+import { FALLBACK_RELEASE } from '../data/releases';
+
+const { tag, releaseUrl, assets, releasesApiUrl } = FALLBACK_RELEASE;
+const win = assets.windows;
+const ordered = [assets.windows, assets.linux, assets.macos];
+const initialHashShort = `${win.sha256.slice(0, 14)}…${win.sha256.slice(-10)}`;
+---
+
+<div
+  class="manifold-wrap"
+  id="descargas"
+  data-release-root
+  data-api-url={releasesApiUrl}
+  data-release-tag={tag}
+>
+  <div class="manifold">
+    <div
+      class="os-tabs"
+      role="tablist"
+      aria-label="Sistema operativo"
+      data-aria-es="Sistema operativo"
+      data-aria-en="Operating system"
+    >
+      {ordered.map((asset, idx) => (
+        <button
+          class="os-tab"
+          type="button"
+          role="tab"
+          id={`tab-${asset.key}`}
+          aria-selected={idx === 0 ? 'true' : 'false'}
+          data-os-tab={asset.key}
+        >
+          <Icon
+            name={asset.key === 'windows' ? 'windows' : asset.key === 'linux' ? 'linux' : 'apple'}
+            size={15}
+          />
+          <span>{asset.label}</span>
+        </button>
+      ))}
+    </div>
+
+    <div class="manifold-actions">
+      <span class="version-chip" data-version-chip>
+        <span>{tag}</span>
+        <span class="sep" aria-hidden="true">·</span>
+        <span data-asset-size>{win.sizeLabel}</span>
+      </span>
+
+      <a
+        class="download-cta"
+        data-download-link
+        href={win.url}
+        rel="noopener noreferrer"
+      >
+        <Icon name="download" size={16} />
+        <span data-l="es">
+          Descargar <span data-cta-os>Windows x64</span>
+        </span>
+        <span data-l="en">
+          Download <span data-cta-os>Windows x64</span>
+        </span>
+      </a>
+    </div>
+  </div>
+
+  <!-- Quiet single-line strip switching cleanly between Simple trust notes & Advanced SHA-256 -->
+  <div class="checksum-strip">
+    <div data-m="simple" style="display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;">
+      <span data-simple-hint>
+        <span data-l="es">{win.accelNote.simple.es}</span>
+        <span data-l="en">{win.accelNote.simple.en}</span>
+      </span>
+      <span class="sep" aria-hidden="true">·</span>
+      <span>
+        <span data-l="es">Gratis y código abierto (MIT)</span>
+        <span data-l="en">Free &amp; open source (MIT)</span>
+      </span>
+      <span class="sep" aria-hidden="true">·</span>
+      <a href={releaseUrl} target="_blank" rel="noopener noreferrer" data-release-notes-link>
+        <span data-l="es">Notas de {tag}</span>
+        <span data-l="en">{tag} release notes</span>
+      </a>
+    </div>
+
+    <div data-m="advanced" style="display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;">
+      <span class="hash-inline">
+        <span>SHA-256:</span>
+        <span data-hash-preview title={win.sha256}>{initialHashShort}</span>
+        <button
+          type="button"
+          class="inline-copy-btn"
+          data-copy={win.sha256}
+          data-copy-sha-btn
+        >
+          <Icon name="copy" size={12} />
+          <span data-copy-label>
+            <span data-l="es">Copiar</span>
+            <span data-l="en">Copy</span>
+          </span>
+        </button>
+      </span>
+      <span class="sep" aria-hidden="true">|</span>
+      <a href={win.shaUrl} target="_blank" rel="noopener noreferrer" data-sha-file-link>.sha256</a>
+      <span class="sep" aria-hidden="true">|</span>
+      <a href={releaseUrl} target="_blank" rel="noopener noreferrer" data-release-notes-link>
+        <span data-l="es">Notas {tag}</span>
+        <span data-l="en">{tag} notes</span>
+      </a>
+      <span class="sep" aria-hidden="true">|</span>
+      <span data-adv-accel>
+        <span data-l="es">{win.accelNote.advanced.es}</span>
+        <span data-l="en">{win.accelNote.advanced.en}</span>
+      </span>
+    </div>
+  </div>
+</div>
+
+<script define:vars={{ fallbackAssets: assets, fallbackTag: tag, fallbackReleaseUrl: releaseUrl }}>
+  (function () {
+    const root = document.querySelector('[data-release-root]');
+    if (!root) return;
+
+    let currentTag = fallbackTag;
+    let currentReleaseUrl = fallbackReleaseUrl;
+    const state = JSON.parse(JSON.stringify(fallbackAssets));
+
+    function detectOs() {
+      const ua = (navigator.userAgent || '').toLowerCase();
+      if (ua.includes('mac os') || ua.includes('macintosh')) return 'macos';
+      if (ua.includes('linux') && !ua.includes('android')) return 'linux';
+      return 'windows';
+    }
+
+    let selectedKey = detectOs();
+
+    function formatSize(bytes) {
+      if (!bytes || typeof bytes !== 'number') return '';
+      return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+    }
+
+    function shortHash(h) {
+      if (!h || h.length < 24) return h || '';
+      return h.slice(0, 14) + '…' + h.slice(-10);
+    }
+
+    function render() {
+      const asset = state[selectedKey] || state.windows;
+      root.querySelectorAll('[data-os-tab]').forEach((btn) => {
+        btn.setAttribute('aria-selected', btn.getAttribute('data-os-tab') === selectedKey ? 'true' : 'false');
+      });
+
+      const chip = root.querySelector('[data-version-chip]');
+      if (chip) {
+        const sizeEl = chip.querySelector('[data-asset-size]');
+        if (sizeEl) sizeEl.textContent = asset.sizeLabel;
+        const firstSpan = chip.querySelector('span');
+        if (firstSpan) firstSpan.textContent = currentTag;
+      }
+
+      const dl = root.querySelector('[data-download-link]');
+      if (dl) dl.setAttribute('href', asset.url);
+
+      root.querySelectorAll('[data-cta-os]').forEach((el) => {
+        el.textContent = asset.shortLabel;
+      });
+
+      const hashPreview = root.querySelector('[data-hash-preview]');
+      if (hashPreview) {
+        hashPreview.textContent = asset.sha256 ? shortHash(asset.sha256) : 'GitHub .sha256';
+        hashPreview.setAttribute('title', asset.sha256 || '');
+      }
+
+      const copySha = root.querySelector('[data-copy-sha-btn]');
+      if (copySha) copySha.setAttribute('data-copy', asset.sha256 || asset.shaUrl);
+
+      const shaLink = root.querySelector('[data-sha-file-link]');
+      if (shaLink) shaLink.setAttribute('href', asset.shaUrl);
+
+      root.querySelectorAll('[data-release-notes-link]').forEach((a) => {
+        a.setAttribute('href', currentReleaseUrl);
+      });
+
+      const simpleHint = root.querySelector('[data-simple-hint]');
+      if (simpleHint) {
+        const esEl = simpleHint.querySelector('[data-l="es"]');
+        const enEl = simpleHint.querySelector('[data-l="en"]');
+        if (esEl) esEl.textContent = asset.accelNote.simple.es;
+        if (enEl) enEl.textContent = asset.accelNote.simple.en;
+      }
+
+      const advAccel = root.querySelector('[data-adv-accel]');
+      if (advAccel) {
+        const esEl = advAccel.querySelector('[data-l="es"]');
+        const enEl = advAccel.querySelector('[data-l="en"]');
+        if (esEl) esEl.textContent = asset.accelNote.advanced.es;
+        if (enEl) enEl.textContent = asset.accelNote.advanced.en;
+      }
+
+      // Also sync verify command in getting started section if present
+      const verifyCmdEl = document.querySelector('[data-verify-cmd]');
+      const verifyCopyBtn = document.querySelector('[data-verify-copy]');
+      if (verifyCmdEl) verifyCmdEl.textContent = asset.verifyCmd;
+      if (verifyCopyBtn) verifyCopyBtn.setAttribute('data-copy', asset.verifyCmd);
+    }
+
+    root.querySelectorAll('[data-os-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.getAttribute('data-os-tab');
+        if (key && state[key]) {
+          selectedKey = key;
+          render();
+        }
+      });
+    });
+
+    render();
+
+    // Progressive enhancement: query latest app release tag (^v\d+) so rolling compat-kb/runtime-qemu never hijack downloads
+    const apiUrl = root.getAttribute('data-api-url');
+    if (apiUrl && typeof fetch === 'function') {
+      fetch(apiUrl, { headers: { Accept: 'application/vnd.github+json' } })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((releases) => {
+          if (!Array.isArray(releases)) return;
+          const appRelease = releases.find(
+            (r) => !r.draft && !r.prerelease && /^v\d+\.\d+\.\d+$/.test(r.tag_name || '')
+          );
+          if (!appRelease || !Array.isArray(appRelease.assets)) return;
+
+          const mapPlatform = {
+            windows: (n) => /windows-x64-portable\.zip$/i.test(n),
+            linux: (n) => /linux-x64-portable\.tar\.gz$/i.test(n),
+            macos: (n) => /macos-arm64-portable\.tar\.gz$/i.test(n),
+          };
+
+          let updated = false;
+          ['windows', 'linux', 'macos'].forEach((k) => {
+            const match = appRelease.assets.find((a) => mapPlatform[k](a.name || ''));
+            const shaMatch = appRelease.assets.find((a) => (a.name || '') === (match?.name || '') + '.sha256');
+            if (match) {
+              state[k].filename = match.name;
+              state[k].url = match.browser_download_url;
+              state[k].sizeLabel = formatSize(match.size) || state[k].sizeLabel;
+              if (match.digest && String(match.digest).startsWith('sha256:')) {
+                state[k].sha256 = String(match.digest).slice(7);
+              }
+              if (shaMatch) state[k].shaUrl = shaMatch.browser_download_url;
+              if (k === 'windows') {
+                state[k].verifyCmd = `Get-FileHash .\\${match.name} -Algorithm SHA256`;
+              } else if (k === 'linux') {
+                state[k].verifyCmd = `sha256sum ${match.name}`;
+              } else {
+                state[k].verifyCmd = `shasum -a 256 ${match.name}`;
+              }
+              updated = true;
+            }
+          });
+
+          if (updated) {
+            currentTag = appRelease.tag_name;
+            currentReleaseUrl = appRelease.html_url || currentReleaseUrl;
+            render();
+          }
+        })
+        .catch(() => {
+          /* keep baked v0.4.0 fallback silently */
+        });
+    }
+  })();
+</script>

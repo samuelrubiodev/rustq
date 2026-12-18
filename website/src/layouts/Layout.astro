@@ -1,0 +1,166 @@
+---
+import '../styles/global.css';
+
+interface Props {
+  title?: string;
+  description?: string;
+}
+
+const {
+  title = 'RustQ — Máquinas virtuales, sin complicaciones',
+  description = 'Gestor moderno y portable de máquinas virtuales QEMU para Windows, Linux y macOS. Empieza en Modo Simple o activa el Modo Avanzado para ver los detalles técnicos.',
+} = Astro.props;
+
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const canonicalUrl = new URL(Astro.url.pathname, Astro.site ?? 'https://samuelrubiodev.github.io/rustq/').href;
+const fontCss = `
+@font-face { font-family: "TASA Explorer"; font-style: normal; font-weight: 400 700; font-display: swap; src: url("${base}/fonts/tasa-explorer-latin-ext.woff2") format("woff2"); unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+@font-face { font-family: "TASA Explorer"; font-style: normal; font-weight: 400 700; font-display: swap; src: url("${base}/fonts/tasa-explorer-latin.woff2") format("woff2"); unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: "TASA Orbiter"; font-style: normal; font-weight: 400 700; font-display: swap; src: url("${base}/fonts/tasa-orbiter-latin-ext.woff2") format("woff2"); unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+@font-face { font-family: "TASA Orbiter"; font-style: normal; font-weight: 400 700; font-display: swap; src: url("${base}/fonts/tasa-orbiter-latin.woff2") format("woff2"); unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 400 500; font-display: swap; src: url("${base}/fonts/jetbrains-mono-latin-ext.woff2") format("woff2"); unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+@font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 400 500; font-display: swap; src: url("${base}/fonts/jetbrains-mono-latin.woff2") format("woff2"); unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+`;
+---
+
+<!doctype html>
+<html lang="es" data-lang="es" data-mode="simple">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0E0E0E" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={canonicalUrl} />
+    <link rel="icon" type="image/svg+xml" href={`${base}/favicon.svg`} />
+    <link rel="preload" href={`${base}/fonts/tasa-explorer-latin.woff2`} as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href={`${base}/fonts/tasa-orbiter-latin.woff2`} as="font" type="font/woff2" crossorigin />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonicalUrl} />
+    <meta name="twitter:card" content="summary_large_image" />
+    <style is:inline set:html={fontCss}></style>
+    <script is:inline>
+      (function () {
+        try {
+          var params = new URLSearchParams(window.location.search);
+          var qLang = params.get('lang');
+          var storedLang = localStorage.getItem('rustq-lang');
+          var navLang = (navigator.language || 'es').toLowerCase().startsWith('en') ? 'en' : 'es';
+          var lang = qLang === 'en' || qLang === 'es' ? qLang : storedLang === 'en' || storedLang === 'es' ? storedLang : navLang;
+          var qMode = params.get('mode');
+          var storedMode = localStorage.getItem('rustq-mode');
+          var mode = qMode === 'advanced' || qMode === 'simple' ? qMode : storedMode === 'advanced' ? 'advanced' : 'simple';
+          var root = document.documentElement;
+          root.setAttribute('data-lang', lang);
+          root.setAttribute('lang', lang);
+          root.setAttribute('data-mode', mode);
+        } catch (_err) {
+          /* defaults remain es + simple */
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">
+      <span data-l="es">Saltar al contenido</span>
+      <span data-l="en">Skip to content</span>
+    </a>
+    <div id="live-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+    <slot />
+    <script>
+      const announcer = document.getElementById('live-announcer');
+
+      function applyState() {
+        const root = document.documentElement;
+        const lang = root.getAttribute('data-lang') || 'es';
+        const mode = root.getAttribute('data-mode') || 'simple';
+        root.setAttribute('lang', lang);
+
+        document.querySelectorAll<HTMLButtonElement>('[data-set-lang]').forEach((btn) => {
+          btn.setAttribute('aria-pressed', String(btn.dataset.setLang === lang));
+        });
+
+        document.querySelectorAll<HTMLButtonElement>('[data-set-mode]').forEach((btn) => {
+          btn.setAttribute('aria-pressed', String(btn.dataset.setMode === mode));
+        });
+
+        document.querySelectorAll<HTMLElement>('[data-l]').forEach((el) => {
+          if (el.dataset.l === lang) el.removeAttribute('aria-hidden');
+          else el.setAttribute('aria-hidden', 'true');
+        });
+
+        document.querySelectorAll<HTMLElement>('[data-m]').forEach((el) => {
+          if (el.dataset.m === mode) el.removeAttribute('aria-hidden');
+          else el.setAttribute('aria-hidden', 'true');
+        });
+
+        document.querySelectorAll<HTMLElement>('[data-aria-es][data-aria-en]').forEach((el) => {
+          const next = lang === 'en' ? el.dataset.ariaEn : el.dataset.ariaEs;
+          if (next) el.setAttribute('aria-label', next);
+        });
+      }
+
+      function setLang(lang: 'es' | 'en') {
+        document.documentElement.setAttribute('data-lang', lang);
+        try { localStorage.setItem('rustq-lang', lang); } catch {}
+        applyState();
+        document.dispatchEvent(new CustomEvent('rustq:statechange', { detail: { lang } }));
+        if (announcer) {
+          announcer.textContent = lang === 'es' ? 'Idioma cambiado a español.' : 'Language switched to English.';
+        }
+      }
+
+      function setMode(mode: 'simple' | 'advanced') {
+        const root = document.documentElement;
+        root.setAttribute('data-mode', mode);
+        root.setAttribute('data-switched', '1');
+        window.setTimeout(() => root.removeAttribute('data-switched'), 260);
+        try { localStorage.setItem('rustq-mode', mode); } catch {}
+        applyState();
+        document.dispatchEvent(new CustomEvent('rustq:statechange', { detail: { mode } }));
+        if (announcer) {
+          const lang = root.getAttribute('data-lang') || 'es';
+          announcer.textContent =
+            mode === 'advanced'
+              ? lang === 'es' ? 'Modo avanzado activado: mostrando detalles técnicos.' : 'Advanced mode enabled: showing technical details.'
+              : lang === 'es' ? 'Modo simple activado: lenguaje claro.' : 'Simple mode enabled: plain language.';
+        }
+      }
+
+      document.addEventListener('click', (event) => {
+        const target = event.target as HTMLElement | null;
+        if (!target) return;
+
+        const langBtn = target.closest<HTMLButtonElement>('[data-set-lang]');
+        if (langBtn?.dataset.setLang === 'es' || langBtn?.dataset.setLang === 'en') {
+          setLang(langBtn.dataset.setLang);
+          return;
+        }
+
+        const modeBtn = target.closest<HTMLButtonElement>('[data-set-mode]');
+        if (modeBtn?.dataset.setMode === 'simple' || modeBtn?.dataset.setMode === 'advanced') {
+          setMode(modeBtn.dataset.setMode);
+          return;
+        }
+
+        const copyBtn = target.closest<HTMLButtonElement>('[data-copy]');
+        if (copyBtn) {
+          const text = copyBtn.dataset.copy || '';
+          const labelSpan = copyBtn.querySelector<HTMLElement>('[data-copy-label]');
+          const prev = labelSpan?.textContent || '';
+          navigator.clipboard?.writeText(text).then(() => {
+            const lang = document.documentElement.getAttribute('data-lang') || 'es';
+            if (labelSpan) {
+              labelSpan.textContent = lang === 'es' ? 'Copiado' : 'Copied';
+              window.setTimeout(() => { labelSpan.textContent = prev; }, 1600);
+            }
+          }).catch(() => {});
+        }
+      });
+
+      applyState();
+    </script>
+  </body>
+</html>

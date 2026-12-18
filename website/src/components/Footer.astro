@@ -1,0 +1,52 @@
+---
+import Icon from './Icon.astro';
+import { FALLBACK_RELEASE } from '../data/releases';
+
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const docsHref = `${base}/docs/`;
+---
+
+<footer class="site-footer">
+  <div class="container footer-inner">
+    <div class="footer-brand">
+      <span class="footer-logo">
+        <Icon name="logo" size={18} />
+        RustQ
+      </span>
+      <span class="sep" aria-hidden="true">·</span>
+      <span>MIT License · Samuel Rubio</span>
+    </div>
+
+    <div class="footer-links">
+      <div
+        class="mode-toggle"
+        role="group"
+        aria-label="Nivel de detalle"
+        data-aria-es="Nivel de detalle"
+        data-aria-en="Detail level"
+      >
+        <button class="mode-btn" type="button" data-set-mode="simple" aria-pressed="true">Simple</button>
+        <button class="mode-btn" type="button" data-set-mode="advanced" aria-pressed="false">
+          <span data-l="es">Avanzado</span>
+          <span data-l="en">Advanced</span>
+        </button>
+      </div>
+      <nav
+        class="footer-nav"
+        aria-label="Enlaces del pie"
+        data-aria-es="Enlaces del pie"
+        data-aria-en="Footer links"
+      >
+        <a href={docsHref}>Docs</a>
+        <a href={FALLBACK_RELEASE.releaseUrl} target="_blank" rel="noopener noreferrer">
+          <span data-l="es">Versiones</span>
+          <span data-l="en">Releases</span>
+        </a>
+        <a href={FALLBACK_RELEASE.compatKbUrl} target="_blank" rel="noopener noreferrer" data-m="advanced">compat-kb</a>
+        <a href={FALLBACK_RELEASE.runtimeChannelUrl} target="_blank" rel="noopener noreferrer" data-m="advanced">runtime-qemu</a>
+        <a href={FALLBACK_RELEASE.issuesUrl} target="_blank" rel="noopener noreferrer">Issues</a>
+        <a href={FALLBACK_RELEASE.repoUrl} target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+    </div>
+  </div>
+</footer>

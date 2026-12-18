@@ -232,7 +232,10 @@ mod tests {
                 .union(DeviceBits::E1000)
                 .union(DeviceBits::TPM_CRB)
                 .union(DeviceBits::TPM_TIS)
-                .union(DeviceBits::TPM_TIS_DEVICE),
+                .union(DeviceBits::TPM_TIS_DEVICE)
+                .union(DeviceBits::QEMU_XHCI)
+                .union(DeviceBits::USB_TABLET)
+                .union(DeviceBits::USB_KBD),
             tpm_backends: if with_tpm {
                 TpmBackendBits::EMULATOR
             } else {

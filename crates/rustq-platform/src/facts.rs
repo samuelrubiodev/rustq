@@ -99,6 +99,9 @@ fn detect_runtime_isa_and_features() -> (IsaLevel, CpuFeatureBits) {
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     {
         let mut bits = CpuFeatureBits::EMPTY;
+        let sse3 = std::arch::is_x86_feature_detected!("sse3");
+        let ssse3 = std::arch::is_x86_feature_detected!("ssse3");
+        let sse41 = std::arch::is_x86_feature_detected!("sse4.1");
         let sse42 = std::arch::is_x86_feature_detected!("sse4.2");
         let popcnt = std::arch::is_x86_feature_detected!("popcnt");
         let cmpxchg16b = std::arch::is_x86_feature_detected!("cmpxchg16b");
@@ -107,14 +110,34 @@ fn detect_runtime_isa_and_features() -> (IsaLevel, CpuFeatureBits) {
         let avx2 = std::arch::is_x86_feature_detected!("avx2");
         let bmi1 = std::arch::is_x86_feature_detected!("bmi1");
         let bmi2 = std::arch::is_x86_feature_detected!("bmi2");
+        let f16c = std::arch::is_x86_feature_detected!("f16c");
         let fma = std::arch::is_x86_feature_detected!("fma");
+        let lzcnt = std::arch::is_x86_feature_detected!("lzcnt");
+        let movbe = std::arch::is_x86_feature_detected!("movbe");
+        let xsave = std::arch::is_x86_feature_detected!("xsave");
         let avx512f = std::arch::is_x86_feature_detected!("avx512f");
+        let avx512bw = std::arch::is_x86_feature_detected!("avx512bw");
+        let avx512cd = std::arch::is_x86_feature_detected!("avx512cd");
+        let avx512dq = std::arch::is_x86_feature_detected!("avx512dq");
+        let avx512vl = std::arch::is_x86_feature_detected!("avx512vl");
 
+        if sse3 {
+            bits.insert(CpuFeatureBits::SSE3);
+        }
+        if ssse3 {
+            bits.insert(CpuFeatureBits::SSSE3);
+        }
+        if sse41 {
+            bits.insert(CpuFeatureBits::SSE4_1);
+        }
         if sse42 {
             bits.insert(CpuFeatureBits::SSE4_2);
         }
         if popcnt {
             bits.insert(CpuFeatureBits::POPCNT);
+        }
+        if cmpxchg16b {
+            bits.insert(CpuFeatureBits::CMPXCHG16B);
         }
         if aes {
             bits.insert(CpuFeatureBits::AES);
@@ -125,13 +148,46 @@ fn detect_runtime_isa_and_features() -> (IsaLevel, CpuFeatureBits) {
         if avx2 {
             bits.insert(CpuFeatureBits::AVX2);
         }
+        if bmi1 {
+            bits.insert(CpuFeatureBits::BMI1);
+        }
+        if bmi2 {
+            bits.insert(CpuFeatureBits::BMI2);
+        }
+        if f16c {
+            bits.insert(CpuFeatureBits::F16C);
+        }
+        if fma {
+            bits.insert(CpuFeatureBits::FMA);
+        }
+        if lzcnt {
+            bits.insert(CpuFeatureBits::LZCNT);
+        }
+        if movbe {
+            bits.insert(CpuFeatureBits::MOVBE);
+        }
+        if xsave {
+            bits.insert(CpuFeatureBits::XSAVE);
+        }
         if avx512f {
             bits.insert(CpuFeatureBits::AVX512F);
         }
+        if avx512bw {
+            bits.insert(CpuFeatureBits::AVX512BW);
+        }
+        if avx512cd {
+            bits.insert(CpuFeatureBits::AVX512CD);
+        }
+        if avx512dq {
+            bits.insert(CpuFeatureBits::AVX512DQ);
+        }
+        if avx512vl {
+            bits.insert(CpuFeatureBits::AVX512VL);
+        }
 
-        let v2 = sse42 && popcnt && cmpxchg16b;
-        let v3 = v2 && avx && avx2 && bmi1 && bmi2 && fma;
-        let v4 = v3 && avx512f;
+        let v2 = cmpxchg16b && sse3 && ssse3 && sse41 && sse42 && popcnt;
+        let v3 = v2 && avx && avx2 && bmi1 && bmi2 && f16c && fma && lzcnt && movbe && xsave;
+        let v4 = v3 && avx512f && avx512bw && avx512cd && avx512dq && avx512vl;
 
         let isa = if v4 {
             IsaLevel::X86V4
@@ -236,7 +292,7 @@ fn probe_linux_facts(
         },
         KvmAccessState::Unknown => AcceleratorProbe {
             kind: AcceleratorKind::Kvm,
-            availability: AcceleratorAvailability::Unavailable {
+            availability: AcceleratorAvailability::Unknown {
                 reason: "unable to verify /dev/kvm access".to_string(),
             },
         },
@@ -355,18 +411,23 @@ fn probe_macos_facts(
         available_mib: None,
     };
 
-    let hvf_probe = if hvf_supported == TriState::No {
-        AcceleratorProbe {
+    let hvf_probe = match hvf_supported {
+        TriState::Yes => AcceleratorProbe {
+            kind: AcceleratorKind::Hvf,
+            availability: AcceleratorAvailability::Available,
+        },
+        TriState::No => AcceleratorProbe {
             kind: AcceleratorKind::Hvf,
             availability: AcceleratorAvailability::Unavailable {
                 reason: "kern.hv_support=0".to_string(),
             },
-        }
-    } else {
-        AcceleratorProbe {
+        },
+        TriState::Unknown => AcceleratorProbe {
             kind: AcceleratorKind::Hvf,
-            availability: AcceleratorAvailability::Available,
-        }
+            availability: AcceleratorAvailability::Unknown {
+                reason: "unable to verify kern.hv_support via sysctl".to_string(),
+            },
+        },
     };
 
     (
@@ -502,15 +563,21 @@ fn probe_windows_facts(
     };
 
     let whpx_probe = match whpx_enabled {
+        TriState::Yes => AcceleratorProbe {
+            kind: AcceleratorKind::Whpx,
+            availability: AcceleratorAvailability::Available,
+        },
         TriState::No => AcceleratorProbe {
             kind: AcceleratorKind::Whpx,
             availability: AcceleratorAvailability::Unavailable {
                 reason: "Windows Hypervisor Platform feature is disabled".to_string(),
             },
         },
-        TriState::Yes | TriState::Unknown => AcceleratorProbe {
+        TriState::Unknown => AcceleratorProbe {
             kind: AcceleratorKind::Whpx,
-            availability: AcceleratorAvailability::Available,
+            availability: AcceleratorAvailability::Unknown {
+                reason: "unable to verify Windows Hypervisor Platform feature state".to_string(),
+            },
         },
     };
 

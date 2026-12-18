@@ -1,5 +1,7 @@
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rustq_core::{CoreError, CoreResult};
 
@@ -11,7 +13,10 @@ pub const REMOTE_COMPAT_KB_SHA256_URL: &str =
     "https://github.com/samuelrubiodev/rustq/releases/download/compat-kb/compat-kb.toml.sha256";
 pub const REMOTE_COMPAT_KB_FILENAME: &str = "compat-kb-remote.toml";
 pub const MAX_COMPAT_KB_BYTES: usize = 512 * 1024;
+const MAX_CHECKSUM_BYTES: usize = 4 * 1024;
 const REMOTE_KB_TIMEOUT_SECS: u64 = 15;
+
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Extracts the first valid 64-character SHA-256 hex digest from a checksum file
 /// (supports standard `sha256sum` output such as `<hash>  compat-kb.toml` or `<hash>` alone).
@@ -81,28 +86,12 @@ where
     })?;
 
     let target_path = config_dir.join(REMOTE_COMPAT_KB_FILENAME);
-    let tmp_path = config_dir.join(format!(
-        "{REMOTE_COMPAT_KB_FILENAME}.tmp.{}",
-        std::process::id()
-    ));
-
-    std::fs::write(&tmp_path, kb_bytes).map_err(|err| {
+    safe_replace_file(&target_path, kb_bytes).map_err(|err| {
         CoreError::Runtime(format!(
-            "failed to write temporary compat-kb '{}': {err}",
-            tmp_path.display()
+            "failed to install compat-kb '{}': {err}",
+            target_path.display()
         ))
     })?;
-
-    if let Err(err) = std::fs::rename(&tmp_path, &target_path) {
-        let _ = std::fs::remove_file(&target_path);
-        if let Err(retry_err) = std::fs::rename(&tmp_path, &target_path) {
-            let _ = std::fs::remove_file(&tmp_path);
-            return Err(CoreError::Runtime(format!(
-                "failed to install compat-kb '{}': {err} (retry: {retry_err})",
-                target_path.display()
-            )));
-        }
-    }
 
     Ok(target_path)
 }
@@ -153,8 +142,11 @@ where
                 "compat-kb checksum endpoint '{sha256_url}' returned error: {err}"
             ))
         })?;
-    let checksum_text = checksum_resp.text().map_err(|err| {
-        CoreError::Runtime(format!("failed to read compat-kb checksum response: {err}"))
+    let checksum_bytes = read_bounded(checksum_resp, MAX_CHECKSUM_BYTES, "compat-kb checksum")?;
+    let checksum_text = String::from_utf8(checksum_bytes).map_err(|err| {
+        CoreError::Runtime(format!(
+            "compat-kb checksum response is not valid UTF-8: {err}"
+        ))
     })?;
 
     let kb_resp = client
@@ -180,11 +172,80 @@ where
         )));
     }
 
-    let kb_bytes = kb_resp.bytes().map_err(|err| {
-        CoreError::Runtime(format!("failed to read compat-kb payload response: {err}"))
-    })?;
+    let kb_bytes = read_bounded(kb_resp, MAX_COMPAT_KB_BYTES, "remote compat-kb payload")?;
 
     verify_and_install_remote_kb_bytes(config_dir, &kb_bytes, &checksum_text, validate_toml)
+}
+
+/// Reads at most `max_bytes` from `reader`, aborting immediately if the stream yields more bytes
+/// (protects against oversized responses lacking a `Content-Length` header).
+pub fn read_bounded<R: Read>(reader: R, max_bytes: usize, label: &str) -> CoreResult<Vec<u8>> {
+    let mut buf = Vec::new();
+    reader
+        .take((max_bytes + 1) as u64)
+        .read_to_end(&mut buf)
+        .map_err(|err| CoreError::Runtime(format!("failed to read {label}: {err}")))?;
+    if buf.len() > max_bytes {
+        return Err(CoreError::Runtime(format!(
+            "{label} exceeds maximum allowed size (> {max_bytes} bytes)"
+        )));
+    }
+    Ok(buf)
+}
+
+fn unique_temp_suffix() -> String {
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("{}.{seq}.{nanos}", std::process::id())
+}
+
+/// Safely replaces `target_path` with `payload` using a unique temporary file, best-effort
+/// `sync_all()`, and backup/rollback so an existing valid file is never lost if replacement fails.
+pub(crate) fn safe_replace_file(target_path: &Path, payload: &[u8]) -> std::io::Result<()> {
+    let parent = target_path.parent().unwrap_or_else(|| Path::new("."));
+    let base_name = target_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(REMOTE_COMPAT_KB_FILENAME);
+    let suffix = unique_temp_suffix();
+    let tmp_path = parent.join(format!("{base_name}.tmp.{suffix}"));
+
+    {
+        let mut file = std::fs::File::create(&tmp_path)?;
+        file.write_all(payload)?;
+        let _ = file.sync_all();
+    }
+
+    if let Err(first_err) = std::fs::rename(&tmp_path, target_path) {
+        if target_path.exists() {
+            let backup_path = parent.join(format!("{base_name}.bak.{suffix}"));
+            if let Err(backup_err) = std::fs::rename(target_path, &backup_path) {
+                let _ = std::fs::remove_file(&tmp_path);
+                return Err(std::io::Error::new(
+                    backup_err.kind(),
+                    format!("replace failed ({first_err}); backup move failed ({backup_err})"),
+                ));
+            }
+            match std::fs::rename(&tmp_path, target_path) {
+                Ok(()) => {
+                    let _ = std::fs::remove_file(&backup_path);
+                    return Ok(());
+                }
+                Err(second_err) => {
+                    let _ = std::fs::rename(&backup_path, target_path);
+                    let _ = std::fs::remove_file(&tmp_path);
+                    return Err(second_err);
+                }
+            }
+        }
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(first_err);
+    }
+
+    Ok(())
 }
 
 #[cfg(test)]
@@ -249,6 +310,46 @@ mod tests {
         .expect_err("invalid toml must fail");
         assert!(err.to_string().contains("unsupported schema_version 99"));
         assert_eq!(std::fs::read(&installed).unwrap(), good_payload);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_bounded_aborts_immediately_on_oversized_stream_without_content_length() {
+        use std::io::Cursor;
+
+        let oversized = vec![b'x'; MAX_COMPAT_KB_BYTES + 128 * 1024];
+        let mut cursor = Cursor::new(oversized);
+        let err = read_bounded(&mut cursor, MAX_COMPAT_KB_BYTES, "remote compat-kb payload")
+            .expect_err("oversized stream must fail immediately");
+        assert!(err.to_string().contains("exceeds maximum allowed size"));
+        assert_eq!(cursor.position() as usize, MAX_COMPAT_KB_BYTES + 1);
+    }
+
+    #[test]
+    fn safe_replace_preserves_existing_file_and_leaves_no_temp_debris() {
+        let dir = temp_test_dir("safe_replace");
+        let target = dir.join(REMOTE_COMPAT_KB_FILENAME);
+        let v1 = b"schema_version = 1
+rules = []
+";
+        let v2 = b"schema_version = 1
+min_rustq_version = \"0.1.0\"
+rules = []
+";
+
+        safe_replace_file(&target, v1).expect("initial write");
+        assert_eq!(std::fs::read(&target).unwrap(), v1);
+
+        safe_replace_file(&target, v2).expect("safe replace overwrite");
+        assert_eq!(std::fs::read(&target).unwrap(), v2);
+
+        let entries: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(entries, vec![REMOTE_COMPAT_KB_FILENAME.to_string()]);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

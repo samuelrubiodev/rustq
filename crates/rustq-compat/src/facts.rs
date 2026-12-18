@@ -139,6 +139,7 @@ impl CpuFeatureBits {
     pub const AVX512CD: Self = Self(1 << 24);
     pub const AVX512DQ: Self = Self(1 << 25);
     pub const AVX512VL: Self = Self(1 << 26);
+    pub const LAHF_SAHF: Self = Self(1 << 27);
 
     pub const fn contains(self, other: Self) -> bool {
         (self.0 & other.0) == other.0

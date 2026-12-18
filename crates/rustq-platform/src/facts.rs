@@ -94,6 +94,29 @@ fn detect_cpu_vendor(brand: Option<&str>, arch: Architecture) -> CpuVendor {
     }
 }
 
+/// Safe detection of LAHF/SAHF in 64-bit mode (`lahf_lm` in CPUID leaf 0x80000001).
+///
+/// Rust's `std::arch::is_x86_feature_detected!` does not expose `"lahfsahf"` and
+/// `#![forbid(unsafe_code)]` forbids raw `cpuid`. On Linux we inspect `/proc/cpuinfo`
+/// directly for the `lahf_lm` flag; on Windows/macOS x86_64 hosts (where 64-bit OSes
+/// require LAHF/SAHF alongside `cmpxchg16b`), we fall back to `cmpxchg16b && sse42`.
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+fn detect_lahf_sahf_safe(cmpxchg16b: bool, sse42: bool) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(cpuinfo) = std::fs::read_to_string("/proc/cpuinfo") {
+            for line in cpuinfo.lines() {
+                if let Some(rest) = line.strip_prefix("flags")
+                    && let Some((_, flags)) = rest.split_once(':')
+                {
+                    return flags.split_whitespace().any(|f| f == "lahf_lm");
+                }
+            }
+        }
+    }
+    cmpxchg16b && sse42
+}
+
 /// Safe runtime ISA level and feature detection using standard library macros (100% safe Rust).
 fn detect_runtime_isa_and_features() -> (IsaLevel, CpuFeatureBits) {
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
@@ -105,6 +128,7 @@ fn detect_runtime_isa_and_features() -> (IsaLevel, CpuFeatureBits) {
         let sse42 = std::arch::is_x86_feature_detected!("sse4.2");
         let popcnt = std::arch::is_x86_feature_detected!("popcnt");
         let cmpxchg16b = std::arch::is_x86_feature_detected!("cmpxchg16b");
+        let lahfsahf = detect_lahf_sahf_safe(cmpxchg16b, sse42);
         let aes = std::arch::is_x86_feature_detected!("aes");
         let avx = std::arch::is_x86_feature_detected!("avx");
         let avx2 = std::arch::is_x86_feature_detected!("avx2");
@@ -138,6 +162,9 @@ fn detect_runtime_isa_and_features() -> (IsaLevel, CpuFeatureBits) {
         }
         if cmpxchg16b {
             bits.insert(CpuFeatureBits::CMPXCHG16B);
+        }
+        if lahfsahf {
+            bits.insert(CpuFeatureBits::LAHF_SAHF);
         }
         if aes {
             bits.insert(CpuFeatureBits::AES);
@@ -185,7 +212,7 @@ fn detect_runtime_isa_and_features() -> (IsaLevel, CpuFeatureBits) {
             bits.insert(CpuFeatureBits::AVX512VL);
         }
 
-        let v2 = cmpxchg16b && sse3 && ssse3 && sse41 && sse42 && popcnt;
+        let v2 = cmpxchg16b && lahfsahf && sse3 && ssse3 && sse41 && sse42 && popcnt;
         let v3 = v2 && avx && avx2 && bmi1 && bmi2 && f16c && fma && lzcnt && movbe && xsave;
         let v4 = v3 && avx512f && avx512bw && avx512cd && avx512dq && avx512vl;
 

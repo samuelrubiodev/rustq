@@ -638,3 +638,35 @@ fn h12_launch_readiness_distinguishes_all_four_states() {
     });
     assert_eq!(res_blocked.readiness, LaunchReadiness::Blocked);
 }
+
+/// 13. ARM64 Windows 11 with assist ISO and missing qemu-xhci blocks even in Automatic policy.
+#[test]
+fn h13_arm64_win11_assist_without_usb_controller_blocks() {
+    let engine = DefaultCompatEngine::new();
+    let mut host = host_linux_kvm();
+    host.arch = Architecture::Aarch64;
+
+    let mut qemu = full_qemu_x86();
+    qemu.target_arch = Architecture::Aarch64;
+    qemu.machines = ["virt".to_string()].into_iter().collect();
+    qemu.devices = DeviceBits::VIRTIO_GPU_PCI.union(DeviceBits::VIRTIO_NET_PCI);
+    qemu.tpm_backends = TpmBackendBits::EMPTY;
+    qemu.swtpm = None;
+
+    let mut spec = win11_spec();
+    spec.architecture = Architecture::Aarch64;
+    spec.security.win11_assist = AssistMediaPolicy::ForceEnable;
+
+    let res = engine.resolve(&CompatRequest {
+        host: &host,
+        qemu: &qemu,
+        spec: &spec,
+        iso_facts: None,
+        policy: PolicyMode::Automatic,
+    });
+
+    assert_eq!(res.readiness, LaunchReadiness::Blocked);
+    assert!(res.diagnostics.iter().any(|d| {
+        d.code == "COMPAT-DEV-USB-MISSING-FOR-ASSIST" && d.severity == DiagnosticSeverity::Blocker
+    }));
+}

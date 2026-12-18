@@ -138,11 +138,10 @@ pub fn short_os_label(
         }
     }
     match guest_os {
-        GuestOsProfile::Windows11 => "Windows 11".to_string(),
-        GuestOsProfile::Windows10 => "Windows 10".to_string(),
+        GuestOsProfile::Windows11 | GuestOsProfile::Windows10 => "Windows".to_string(),
         GuestOsProfile::LinuxModern | GuestOsProfile::LinuxLegacy => "Linux".to_string(),
         GuestOsProfile::Bsd => "BSD".to_string(),
-        GuestOsProfile::Generic => t.t("create.custom_profile").to_string(),
+        GuestOsProfile::Generic => t.t("create_vm.custom_profile").to_string(),
     }
 }
 
@@ -1485,5 +1484,46 @@ mod tests {
 
         trial.state = RecoveryTrialState::Failed;
         assert!(!trial.can_commit(), "Failed trial must not be committable");
+    }
+
+    #[test]
+    fn short_os_label_translates_generic_and_avoids_assuming_win11_without_iso() {
+        use rustq_compat::{DetectedIsoOs, IsoFacts, IsoInspectionConfidence};
+        use rustq_core::GuestOsProfile;
+
+        use super::short_os_label;
+
+        let t_es = Translator::new(AppLanguage::Es);
+        let t_en = Translator::new(AppLanguage::En);
+
+        assert_eq!(
+            short_os_label(GuestOsProfile::Generic, None, &t_es),
+            "Personalizado"
+        );
+        assert_eq!(
+            short_os_label(GuestOsProfile::Generic, None, &t_en),
+            "Custom"
+        );
+        assert_eq!(
+            short_os_label(GuestOsProfile::Windows11, None, &t_es),
+            "Windows"
+        );
+        assert_eq!(
+            short_os_label(GuestOsProfile::Windows10, None, &t_es),
+            "Windows"
+        );
+
+        let win11_iso = IsoFacts {
+            detected_os: DetectedIsoOs::Windows11 {
+                build: Some(26200),
+                image_name: Some("Windows 11 Home".to_string()),
+            },
+            confidence: IsoInspectionConfidence::Verified,
+            ..IsoFacts::default()
+        };
+        assert_eq!(
+            short_os_label(GuestOsProfile::Windows11, Some(&win11_iso), &t_es),
+            "Windows 11"
+        );
     }
 }

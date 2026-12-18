@@ -304,6 +304,7 @@ preset_linux_desktop = "Linux Desktop"
 preset_linux_server = "Linux Server"
 preset_windows = "Windows"
 preset_light_lab = "Laboratorio ligero"
+custom_profile = "Personalizado"
 field_firmware = "Firmware"
 
 [downloads]

@@ -6,7 +6,7 @@ use rustq_core::{
 };
 
 use crate::app::{RustQApp, slugify_preview};
-use crate::compat_ui::{render_iso_detection_badge, render_preflight_banner, tpm_probe_badge};
+use crate::compat_ui::{render_os_summary_row, render_preflight_banner, tpm_probe_badge};
 use crate::components::{
     Tone, banner, command_preview_row, icon, inspector_row, numeric_stepper, on_app,
     segmented_option, step_slider,
@@ -265,7 +265,8 @@ pub fn render_create_vm(
                                                 .flex()
                                                 .items_center()
                                                 .gap(px(12.0))
-                                                .child(
+                                                .when(advanced_mode, |el| {
+                                                    el.child(
                                                     // Architecture segmented toggle
                                                     div()
                                                         .p(px(3.0))
@@ -309,7 +310,8 @@ pub fn render_create_vm(
                                                                 );
                                                             }),
                                                         )),
-                                                )
+                                                    )
+                                                })
                                                 .child(
                                                     // ISO bar matching 2.jpg
                                                     div()
@@ -648,7 +650,8 @@ pub fn render_create_vm(
                                                         this.set_vm_draft_disk_gib(next, cx);
                                                     }),
                                                 ))
-                                                .child(
+                                                .when(advanced_mode, |el| {
+                                                    el.child(
                                                     // Format segmented toggle (qcow2 | raw)
                                                     div()
                                                         .p(px(3.0))
@@ -704,7 +707,8 @@ pub fn render_create_vm(
                                                             t.t("create_vm.disk_hint_line2")
                                                                 .to_string(),
                                                         ),
-                                                ),
+                                                    )
+                                                })
                                         )
                                         .child(
                                             div()
@@ -729,7 +733,8 @@ pub fn render_create_vm(
                                                 )),
                                         ),
                                 )
-                                .child(
+                                .when(advanced_mode, |outer_adv| {
+                                    outer_adv.child(
                                     // Collapsible advanced options matching 2.jpg
                                     div()
                                         .flex()
@@ -1120,7 +1125,8 @@ pub fn render_create_vm(
                                                     ),
                                             )
                                         }),
-                                ),
+                                    )
+                                }),
                         )
                         .child(
                             // Right Column: Summary Panel matching 2.jpg
@@ -1146,15 +1152,27 @@ pub fn render_create_vm(
                                     div()
                                         .flex()
                                         .flex_col()
-                                        .child(inspector_row(
-                                            t.t("create_vm.step_system").to_string(),
-                                            format!(
-                                                "{display_name} · {}",
-                                                arch_label(draft.architecture)
-                                            ),
+                                        .child(render_os_summary_row(
+                                            "create-iso",
+                                            draft.guest_os,
+                                            iso_facts,
+                                            app.expanded_iso_details.contains("create-iso"),
                                             None,
                                             theme,
+                                            t,
+                                            cx,
                                         ))
+                                        .when(advanced_mode, |el| {
+                                            el.child(inspector_row(
+                                                t.t("create_vm.step_system").to_string(),
+                                                format!(
+                                                    "{display_name} · {}",
+                                                    arch_label(draft.architecture)
+                                                ),
+                                                None,
+                                                theme,
+                                            ))
+                                        })
                                         .child(inspector_row(
                                             t.t("create_vm.step_resources").to_string(),
                                             format!("{} vCPU · {} GiB", draft.cpu_cores, ram_gib),
@@ -1163,86 +1181,85 @@ pub fn render_create_vm(
                                         ))
                                         .child(inspector_row(
                                             t.t("create_vm.step_disk").to_string(),
-                                            format!(
-                                                "{} GiB {}",
-                                                draft.disk_size_gib,
-                                                draft.disk_format.as_str()
-                                            ),
-                                            None,
-                                            theme,
-                                        ))
-                                        .child(inspector_row(
-                                            t.t("dashboard.field_accel").to_string(),
-                                            accel_text,
-                                            Some(theme.success),
-                                            theme,
-                                        ))
-                                        .child(inspector_row(
-                                            t.t("dashboard.field_security").to_string(),
-                                            {
-                                                let mut tags = vec![draft.firmware.label().to_string()];
-                                                if draft.security.secure_boot {
-                                                    tags.push("Secure Boot".into());
-                                                }
-                                                if draft.security.tpm_enabled {
-                                                    tags.push(format!(
-                                                        "TPM 2.0 ({})",
-                                                        draft.security.tpm_model.label()
-                                                    ));
-                                                }
-                                                tags.join(" · ")
+                                            if advanced_mode {
+                                                format!(
+                                                    "{} GiB {}",
+                                                    draft.disk_size_gib,
+                                                    draft.disk_format.as_str()
+                                                )
+                                            } else {
+                                                format!("{} GiB", draft.disk_size_gib)
                                             },
                                             None,
                                             theme,
                                         ))
-                                        .child(inspector_row(
-                                            t.t("create_vm.summary_display_net").to_string(),
-                                            format!(
-                                                "{}×{} · user/e1000",
-                                                draft.guest_resolution.width,
-                                                draft.guest_resolution.height
-                                            ),
-                                            None,
-                                            theme,
-                                        )),
+                                        .when(advanced_mode, |el| {
+                                            el.child(inspector_row(
+                                                t.t("dashboard.field_accel").to_string(),
+                                                accel_text,
+                                                Some(theme.success),
+                                                theme,
+                                            ))
+                                            .child(inspector_row(
+                                                t.t("dashboard.field_security").to_string(),
+                                                {
+                                                    let mut tags =
+                                                        vec![draft.firmware.label().to_string()];
+                                                    if draft.security.secure_boot {
+                                                        tags.push("Secure Boot".into());
+                                                    }
+                                                    if draft.security.tpm_enabled {
+                                                        tags.push(format!(
+                                                            "TPM 2.0 ({})",
+                                                            draft.security.tpm_model.label()
+                                                        ));
+                                                    }
+                                                    tags.join(" · ")
+                                                },
+                                                None,
+                                                theme,
+                                            ))
+                                            .child(inspector_row(
+                                                t.t("create_vm.summary_display_net").to_string(),
+                                                format!(
+                                                    "{}×{} · user/e1000",
+                                                    draft.guest_resolution.width,
+                                                    draft.guest_resolution.height
+                                                ),
+                                                None,
+                                                theme,
+                                            ))
+                                        }),
                                 )
-                                .when_some(iso_facts, |el, facts| {
-                                    el.child(render_iso_detection_badge(
-                                        "create-iso",
-                                        facts,
-                                        draft.active_preset.is_none(),
-                                        None,
-                                        theme,
-                                        t,
-                                        cx,
-                                    ))
-                                })
                                 .child(render_preflight_banner(
                                     "create-preflight",
                                     &resolution,
                                     iso_facts,
                                     None,
                                     is_probing,
+                                    app.expanded_preflight_details.contains("create-preflight"),
                                     theme,
                                     t,
                                     cx,
                                 ))
-                                .child(command_preview_row(
-                                    "create-copy-qemu-cmd",
-                                    t.t("dashboard.view_command").to_string(),
-                                    t.t("dashboard.action_copy").to_string(),
-                                    theme,
-                                    on_app(cx, move |this, cx| {
-                                        this.toggle_create_vm_command(cx);
-                                        this.copy_to_clipboard(
-                                            cmd_for_copy.clone(),
-                                            copied_notice.clone(),
-                                            true,
-                                            cx,
-                                        );
-                                    }),
-                                ))
-                                .when(app.create_vm_show_command, |el| {
+                                .when(advanced_mode, |el| {
+                                    el.child(command_preview_row(
+                                        "create-copy-qemu-cmd",
+                                        t.t("dashboard.view_command").to_string(),
+                                        t.t("dashboard.action_copy").to_string(),
+                                        theme,
+                                        on_app(cx, move |this, cx| {
+                                            this.toggle_create_vm_command(cx);
+                                            this.copy_to_clipboard(
+                                                cmd_for_copy.clone(),
+                                                copied_notice.clone(),
+                                                true,
+                                                cx,
+                                            );
+                                        }),
+                                    ))
+                                })
+                                .when(advanced_mode && app.create_vm_show_command, |el| {
                                     el.child(
                                         div()
                                             .p(px(10.0))

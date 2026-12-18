@@ -2,10 +2,10 @@
 
 This document summarizes **RustQ**'s completed milestones and the planned work leading up to `v1.0.0`.
 
-## Completed Releases
+## Completed Releases & Milestones
 
 ### `v0.1.0` — Architectural Foundation, VM Lifecycle & Portable Runtime
-- Modular 6-crate Cargo workspace (`rustq-core`, `rustq-platform`, `rustq-qemu`, `rustq-runtime`, `rustq-ui`, `rustq-desktop`) built with `gpui 0.3.0` + `gpui_platform 0.3.0` and `#![forbid(unsafe_code)]`.
+- Modular Cargo workspace (`rustq-core`, `rustq-platform`, `rustq-qemu`, `rustq-runtime`, `rustq-ui`, `rustq-desktop`) built with `gpui 0.3.0` + `gpui_platform 0.3.0` and `#![forbid(unsafe_code)]`.
 - 4-tier QEMU detection, virtual disk creation via `qemu-img`, persistent `vm.toml` catalog, inline VM editing, portable QEMU ZIP import with SHA-256 verification, Light/Dark/Auto themes, `es`/`en` localization, and GitHub Actions CI/Release workflows.
 
 ### `v0.2.0` — Visual Redesign, QMP Control, Snapshots & Disk Management
@@ -19,23 +19,28 @@ This document summarizes **RustQ**'s completed milestones and the planned work l
 - Configurable boot order (`Disk -> ISO`, `ISO -> Disk`, `Boot Menu`) and 4 quick VM creation profiles (**Linux Desktop**, **Linux Server**, **Windows**, **Light Lab**).
 - User-mode NAT networking with a visual **port forwarding (`hostfwd`)** table, selectable NIC models (`virtio-net-pci`, `e1000`, `rtl8139`), and an **Isolated** no-network mode (`-nic none`).
 - Live **Logs** console (500-line circular buffer with copy, `.log` export, and clear), Dashboard status filters, and global keyboard shortcuts.
-- Automatic host CPU detection (including Intel 12th–14th Gen / Core Ultra hybrid P+E CPUs and AMD Ryzen) with safe WHPX defaults (`Westmere` and in-kernel `irqchip` optimized for Windows 11 / QEMU 11+), plus a visual **Advanced QEMU Parameters** studio.
+
+### `v0.4.0` — Secure Boot, POSIX `swtpm` Packaging & Runtime Channel
+- Per-VM UEFI Secure Boot and TPM 2.0 (`swtpm`) integration, with relocatable `swtpm` bundling in Linux and macOS portable QEMU packages.
+- Rolling `runtime-qemu` release channel with SHA-256 verified manifests and improved release note generation.
+
+### `rustq-compat` Engine — Phases 0–3 (Completed & Merged into `main`)
+See [docs/COMPATIBILITY_ENGINE.md](COMPATIBILITY_ENGINE.md) for architectural details:
+- **Phase 0 (Pure Solver & Live Probing)**: Pure `#![forbid(unsafe_code)]` `rustq-compat` crate with 6-axis lexicographic solver, `default-kb.toml`, `HostFactsProvider`, fingerprint-cached `ProcessQemuFactsProber`, portable JSON firmware relocation, and `compat_probe` CLI.
+- **Phase 1 (Unified `LaunchPlan` IR)**: Retired legacy `HostCpuProfile`, wired `CompatServices` and `PlannedVmLauncher`, and unified VM start, restart, and UI command previews through a single `LaunchPlan`.
+- **Phase 2 (Level 2 Diagnostics & Level 3 Safe Recovery)**: Declarative `[rules.symptom]` matching (`KB-001`..`KB-009`), strict `ConfidenceTier` guardrails, log sanitization, and single-variable non-cumulative `RecoverySession`.
+- **Phase 3 (Win11 Assist ISO, Pure-Rust ISO Inspector & Remote KB Channel)**: 3-level pure-Rust ISO inspector (`iso_inspect.rs`), deterministic pure-Rust `autounattend.xml` assist ISO generator (`win11_assist.rs`) solving upstream Windows QEMU `CONFIG_TPM=n` (`KB-002`) and WHPX SMM limits (`KB-001`), 3-layer KB merge (`embedded < remote < local`) with `min_rustq_version` guard, and rolling `compat-kb` GitHub Actions publishing workflow.
 
 ## Upcoming Milestones
 
-### Security & Seamless Auxiliary Tooling (In Progress on `dev`)
-- **UEFI Secure Boot & TPM 2.0 (`swtpm`)**: per-VM Secure Boot OVMF/SMM support and `swtpm` process management (`tpm-crb` / `tpm-tis` / `tpm-tis-device`).
-- **Zero-friction Windows `swtpm` delivery**: build/bundle `swtpm.exe` via CI in the Windows portable package or support verified on-demand download from within RustQ (while keeping QEMU downloaded externally).
-
-### Compatibility Engine (`rustq-compat`), Simple / Advanced Modes & Proactive Recovery
-See the detailed design in [docs/FUTURE_VISION.md](FUTURE_VISION.md):
-- **Simple Mode by default** without technical jargon, paired with an optional **Advanced Mode** for granular QEMU parameter control.
-- **Dedicated `rustq-compat` engine**: analyzes host hardware, OS/hypervisor state, and live probed QEMU capabilities (`-machine help`, `-cpu help`, `-device help`)—never conflating KVM rules with WHPX.
-- **Three-level error handling**: pre-flight prevention checks, evidence-based diagnostics (distinguishing confirmed vs. possible causes), and safe single-variable automatic recovery.
-- **Compatibility Knowledge Base**: structured, UI-independent issue/workaround catalog with explicit confidence tiers (*Confirmed via testing*, *Reproduced by users*, *Hypothesis pending validation*).
+### Phase 4 — Simple vs. Advanced UX & Legacy UI Cleanup (Next on `dev`)
+See the long-term UX principles in [docs/FUTURE_VISION.md](FUTURE_VISION.md):
+- **Simple Mode by default**: hide low-level technical controls (such as legacy `swtpm` / `tpm-crb` / `tpm-tis` toggles and raw firmware `.fd` hints) from VM creation and the main dashboard while `rustq-compat` handles them automatically.
+- **Advanced Mode overrides**: surface granular QEMU parameters, `DecisionTrace` inspection, and compatibility overrides cleanly for power users.
+- **In-app Diagnostics & Recovery UX**: surface Level 2 diagnostic cards, actionable 1-click fixes, and Level 3 safe recovery prompts directly inside the GPUI interface.
 
 ### Cross-Platform Support, Official Runtime & `v1.0.0`
 - **Full Linux support**: `/dev/kvm` and permission checks, standard XDG paths, and automated packaging (`.tar.gz` / AppImage + `.sha256`).
 - **Full macOS support**: Hypervisor.framework (`hvf`) detection, native Apple Silicon (`aarch64`) / Intel (`x86_64`) support, and `.dmg` / `.tar.gz` packaging.
-- **Official portable QEMU runtime**: SHA-256 verified portable runtime artifacts for one-click download and installation.
+- **Official portable QEMU runtime**: SHA-256 verified portable runtime artifacts for one-click download and installation across Windows, Linux, and macOS.
 - **`v1.0.0` stabilization**: end-to-end testing, accessibility and performance audits, and complete user documentation.

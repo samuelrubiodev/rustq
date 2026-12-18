@@ -29,7 +29,28 @@ cargo build --release --locked --bin RustQ
 
 ## Testing Portable Mode Locally
 
-Create an empty `portable.flag` file beside the compiled `RustQ.exe` (or `RustQ` binary on Linux). On launch, RustQ will automatically create and use `./data/settings.toml`, `./data/machines/`, and `./data/runtime/qemu/`.
+Create an empty `portable.flag` file beside the compiled `RustQ.exe` (or `RustQ` binary on Linux). On launch, RustQ will automatically create and use `./data/settings.toml`, `./data/machines/`, `./data/cache/`, and `./data/runtime/qemu/`.
+
+To test local compatibility KB overrides without recompiling, place a valid KB file at `./data/compat-kb-local.toml` (or in your OS config directory when not in portable mode).
+
+## Debugging Host, QEMU & ISO Compatibility (`compat_probe`)
+
+`rustq-qemu` ships a CLI probe utility that prints `HostFacts`, `QemuFacts`, `IsoFacts`, the resolved `LaunchPlan`, every axis decision (`DecisionTrace`), and the emitted QEMU command line:
+
+```bash
+# Inspect host + portable QEMU + Windows 11 Secure Boot/TPM resolution
+cargo run -p rustq-qemu --example compat_probe -- \
+  --guest win11 --secure-boot --tpm \
+  --qemu "C:\path\to\qemu"
+
+# Also inspect an installer ISO
+cargo run -p rustq-qemu --example compat_probe -- \
+  --guest win11 --secure-boot --tpm \
+  --qemu "C:\path\to\qemu" \
+  --iso "C:\path\to\Win11.iso"
+```
+
+See [docs/COMPATIBILITY_ENGINE.md](COMPATIBILITY_ENGINE.md) for the KB schema and rule authoring workflow.
 
 ## Running Tests & Quality Checks
 
@@ -37,10 +58,16 @@ Create an empty `portable.flag` file beside the compiled `RustQ.exe` (or `RustQ`
 # Formatting
 cargo fmt --all -- --check
 
-# Clippy lints
+# Clippy lints across all 7 crates
 cargo clippy --workspace --all-targets --locked -- -D warnings
 
-# Unit tests (no real QEMU required)
+# Fast pure compatibility engine & KB validation suite
+cargo test -p rustq-compat --locked
+
+# Full non-UI crate test suite (no real QEMU required)
+cargo test -p rustq-core -p rustq-compat -p rustq-platform -p rustq-qemu -p rustq-runtime --locked
+
+# Full workspace test suite
 cargo test --workspace --locked
 
 # Optional integration smoke test requiring a real QEMU installation on PATH

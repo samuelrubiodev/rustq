@@ -1,0 +1,367 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-18T22:53:14.513Z",
+  "title": "Design System: RustQ Web (Anodized Chassis)",
+  "extensions": {
+    "colorMeta": {
+      "rust-signal": {
+        "role": "primary",
+        "displayName": "Rust Signal",
+        "canonical": "#c94b04",
+        "tonalRamp": ["#3a1602", "#592203", "#7a2f04", "#9e3c03", "#c94b04", "#e66f2b", "#f3a06b", "#fde6d5"]
+      },
+      "rust-signal-hover": {
+        "role": "primary",
+        "displayName": "Rust Signal Hover",
+        "canonical": "#b24103",
+        "tonalRamp": ["#361401", "#531f02", "#742c03", "#943703", "#b24103", "#d96421", "#ee9762", "#fce3d2"]
+      },
+      "rust-ember": {
+        "role": "primary",
+        "displayName": "Rust Ember",
+        "canonical": "#f97316",
+        "tonalRamp": ["#431b04", "#682906", "#913a08", "#be4d0a", "#f97316", "#fa9447", "#fcc08f", "#feeadd"]
+      },
+      "rust-amber-ink": {
+        "role": "primary",
+        "displayName": "Rust Amber Ink",
+        "canonical": "#fb923c",
+        "tonalRamp": ["#442107", "#67320a", "#8e460e", "#b85c14", "#df7422", "#fb923c", "#fdc18d", "#feecdb"]
+      },
+      "rust-wash": {
+        "role": "primary",
+        "displayName": "Rust Wash",
+        "canonical": "rgba(232, 93, 4, 0.14)",
+        "tonalRamp": ["#1d130d", "#2c180c", "#42210e", "#5d2d11", "#823d13", "#ab521a", "#d67a3e", "#f7dfc9"]
+      },
+      "rust-seam": {
+        "role": "primary",
+        "displayName": "Rust Seam",
+        "canonical": "rgba(232, 93, 4, 0.48)",
+        "tonalRamp": ["#301607", "#4a210a", "#682e0d", "#883b10", "#aa4912", "#cd6323", "#e8945e", "#fae1cf"]
+      },
+      "chassis-void": {
+        "role": "neutral",
+        "displayName": "Chassis Void",
+        "canonical": "#0e0e0e",
+        "tonalRamp": ["#0e0e0e", "#222222", "#3a3a3a", "#585858", "#787878", "#9e9e9e", "#c9c9c9", "#f0f0f0"]
+      },
+      "header-carbon": {
+        "role": "neutral",
+        "displayName": "Header Carbon",
+        "canonical": "#0b0b0b",
+        "tonalRamp": ["#0b0b0b", "#1e1e1e", "#363636", "#535353", "#737373", "#9a9a9a", "#c6c6c6", "#eeeeee"]
+      },
+      "bay-carbon": {
+        "role": "neutral",
+        "displayName": "Bay Carbon",
+        "canonical": "#131313",
+        "tonalRamp": ["#131313", "#262626", "#3e3e3e", "#5b5b5b", "#7a7a7a", "#a1a1a1", "#cccccc", "#f1f1f1"]
+      },
+      "bay-raised": {
+        "role": "neutral",
+        "displayName": "Bay Raised",
+        "canonical": "#181818",
+        "tonalRamp": ["#181818", "#2b2b2b", "#434343", "#606060", "#7f7f7f", "#a5a5a5", "#cfcfcf", "#f2f2f2"]
+      },
+      "bay-hover": {
+        "role": "neutral",
+        "displayName": "Bay Hover",
+        "canonical": "#1f1f1f",
+        "tonalRamp": ["#1f1f1f", "#323232", "#494949", "#656565", "#848484", "#a9a9a9", "#d2d2d2", "#f3f3f3"]
+      },
+      "control-recess": {
+        "role": "neutral",
+        "displayName": "Control Recess",
+        "canonical": "#101010",
+        "tonalRamp": ["#101010", "#232323", "#3b3b3b", "#595959", "#797979", "#9f9f9f", "#cacaca", "#f0f0f0"]
+      },
+      "terminal-pit": {
+        "role": "neutral",
+        "displayName": "Terminal Pit",
+        "canonical": "#080808",
+        "tonalRamp": ["#080808", "#1b1b1b", "#333333", "#515151", "#717171", "#989898", "#c4c4c4", "#ededed"]
+      },
+      "seam-hairline": {
+        "role": "neutral",
+        "displayName": "Seam Hairline",
+        "canonical": "#242424",
+        "tonalRamp": ["#191919", "#242424", "#3d3d3d", "#5a5a5a", "#7a7a7a", "#a0a0a0", "#cbcbcb", "#f1f1f1"]
+      },
+      "seam-subtle": {
+        "role": "neutral",
+        "displayName": "Seam Subtle",
+        "canonical": "#1c1c1c",
+        "tonalRamp": ["#151515", "#1c1c1c", "#353535", "#535353", "#747474", "#9b9b9b", "#c7c7c7", "#efefef"]
+      },
+      "seam-strong": {
+        "role": "neutral",
+        "displayName": "Seam Strong",
+        "canonical": "#363636",
+        "tonalRamp": ["#1e1e1e", "#363636", "#505050", "#6c6c6c", "#8a8a8a", "#aeaeae", "#d4d4d4", "#f3f3f3"]
+      },
+      "ink-primary": {
+        "role": "neutral",
+        "displayName": "Ink Primary",
+        "canonical": "#f4f4f5",
+        "tonalRamp": ["#202022", "#38383c", "#54545a", "#73737a", "#95959c", "#b8b8be", "#d8d8dc", "#f4f4f5"]
+      },
+      "ink-secondary": {
+        "role": "neutral",
+        "displayName": "Ink Secondary",
+        "canonical": "#b0b0b8",
+        "tonalRamp": ["#1f1f24", "#36363d", "#51515b", "#6e6e79", "#8e8e98", "#b0b0b8", "#d2d2d8", "#f1f1f4"]
+      },
+      "ink-muted": {
+        "role": "neutral",
+        "displayName": "Ink Muted",
+        "canonical": "#92929c",
+        "tonalRamp": ["#1e1e23", "#34343c", "#4f4f58", "#6f6f79", "#92929c", "#b1b1b9", "#d2d2d8", "#f1f1f3"]
+      },
+      "ink-on-accent": {
+        "role": "neutral",
+        "displayName": "Ink On Accent",
+        "canonical": "#ffffff",
+        "tonalRamp": ["#222222", "#3c3c3c", "#5b5b5b", "#7c7c7c", "#a0a0a0", "#c4c4c4", "#e3e3e3", "#ffffff"]
+      },
+      "status-success": {
+        "role": "semantic",
+        "displayName": "Status Success",
+        "canonical": "#4ade80",
+        "tonalRamp": ["#0d2b18", "#144726", "#1c6637", "#238849", "#28ae5d", "#4ade80", "#8ef0b2", "#dcfce7"]
+      },
+      "status-success-wash": {
+        "role": "semantic",
+        "displayName": "Success Wash",
+        "canonical": "rgba(34, 197, 94, 0.12)",
+        "tonalRamp": ["#111c15", "#162d1e", "#1d452c", "#26623d", "#318352", "#4aa970", "#86cfa2", "#d8f3e2"]
+      },
+      "status-warning": {
+        "role": "semantic",
+        "displayName": "Status Warning",
+        "canonical": "#fbbf24",
+        "tonalRamp": ["#342304", "#543906", "#7a5308", "#a4700a", "#d0910d", "#fbbf24", "#fdd874", "#fef3c7"]
+      },
+      "status-warning-wash": {
+        "role": "semantic",
+        "displayName": "Warning Wash",
+        "canonical": "rgba(245, 158, 11, 0.12)",
+        "tonalRamp": ["#1c170f", "#2f2412", "#493718", "#684d20", "#8c6828", "#b78b3a", "#dcba74", "#f6e9c8"]
+      },
+      "status-info": {
+        "role": "semantic",
+        "displayName": "Status Info",
+        "canonical": "#7dd3fc",
+        "tonalRamp": ["#0b2636", "#103d56", "#165779", "#1c74a1", "#2394cc", "#4fb8ea", "#7dd3fc", "#dff3fe"]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Hero h1 headline on landing page."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Major band section h2 titles."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Step headings, feature ledger titles, KB card titles, and documentation link titles."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Hero subtitle and section lead paragraphs (60ch-68ch measure)."
+      },
+      "body-sm": {
+        "displayName": "Body Small",
+        "purpose": "Ruled bay rows, descriptions, buttons, notice bar, and footer copy."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "ES/EN language switch labels and uppercase specification table headers."
+      },
+      "mono": {
+        "displayName": "Mono",
+        "purpose": "Version chip, crate names, KB identifiers, tabular numerals, and Advanced Mode values."
+      },
+      "mono-code": {
+        "displayName": "Mono Code",
+        "purpose": "Inline shell verification commands, Cargo check lines, and bay footer commands."
+      }
+    },
+    "shadows": [
+      {
+        "name": "mode-active-inset",
+        "value": "inset 0 0 0 1px #363636",
+        "purpose": "Crisp 1px inner border for active Simple Mode segmented button without layout shift."
+      },
+      {
+        "name": "mode-advanced-inset",
+        "value": "inset 0 0 0 1px rgba(232, 93, 4, 0.48)",
+        "purpose": "Crisp 1px Rust-seam inner border for active Advanced Mode segmented button."
+      },
+      {
+        "name": "compare-focus-halo",
+        "value": "0 0 0 3px rgba(249, 115, 22, 0.55)",
+        "purpose": "Keyboard focus indicator on the Dark/Light screenshot comparison slider handle only."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-out",
+        "value": "cubic-bezier(0.22, 1, 0.36, 1)",
+        "purpose": "Universal UI transition and entrance easing curve."
+      },
+      {
+        "name": "duration-micro",
+        "value": "120ms-150ms",
+        "purpose": "Hover color/border shifts, tab switches, and button active press (translateY 1px)."
+      },
+      {
+        "name": "duration-pulse",
+        "value": "220ms",
+        "purpose": "Brief bay-pulse opacity feedback (0.72 to 1) when toggling Simple / Advanced Mode."
+      },
+      {
+        "name": "duration-enter",
+        "value": "420ms-540ms",
+        "purpose": "Staggered hero entrance (chassis-enter, translateY 10px to 0) guarded by prefers-reduced-motion: no-preference."
+      }
+    ],
+    "breakpoints": [
+      { "name": "tablet", "value": "1040px" },
+      { "name": "mobile", "value": "780px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Download CTA",
+      "kind": "button",
+      "refersTo": "download-cta",
+      "description": "Primary Rust Signal action button inside the Download Manifold targeting explicit v* release archives.",
+      "html": "<a class=\"ds-download-cta\" href=\"#descargas\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\"/><polyline points=\"7 10 12 15 17 10\"/><line x1=\"12\" x2=\"12\" y1=\"15\" y2=\"3\"/></svg><span>Descargar Windows x64</span></a>",
+      "css": ".ds-download-cta { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 40px; padding: 0 18px; border-radius: 5px; background: #c94b04; color: #ffffff; font-family: 'TASA Orbiter', system-ui, sans-serif; font-size: 0.875rem; font-weight: 600; text-decoration: none; white-space: nowrap; transition: background-color 150ms cubic-bezier(0.22, 1, 0.36, 1), transform 120ms cubic-bezier(0.22, 1, 0.36, 1); } .ds-download-cta:hover { background: #b24103; } .ds-download-cta:active { transform: translateY(1px); } .ds-download-cta:focus-visible { outline: 2px solid #f97316; outline-offset: 2px; }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "secondary-button",
+      "description": "Quiet bordered button for docs navigation, back links, and GitHub Issue actions.",
+      "html": "<a class=\"ds-secondary-btn\" href=\"#documentacion\"><span>Leer documentación</span><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5 12h14M13 5l7 7-7 7\"/></svg></a>",
+      "css": ".ds-secondary-btn { display: inline-flex; align-items: center; gap: 7px; height: 36px; padding: 0 14px; border: 1px solid #363636; border-radius: 5px; background: #0e0e0e; color: #f4f4f5; font-family: 'TASA Orbiter', system-ui, sans-serif; font-size: 0.82rem; font-weight: 500; text-decoration: none; white-space: nowrap; transition: border-color 140ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms cubic-bezier(0.22, 1, 0.36, 1); } .ds-secondary-btn:hover { border-color: #f97316; background: #131313; } .ds-secondary-btn:active { background: #181818; } .ds-secondary-btn:focus-visible { outline: 2px solid #f97316; outline-offset: 2px; }"
+    },
+    {
+      "name": "OS Manifold Tab",
+      "kind": "button",
+      "refersTo": "os-tab",
+      "description": "Platform selector tabs inside the Download Manifold with Rust Wash active state.",
+      "html": "<div class=\"ds-os-tabs\" role=\"tablist\"><button class=\"ds-os-tab\" type=\"button\" role=\"tab\" aria-selected=\"true\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M3 4.5 11.2 3.4v8H3v-6.9Zm9.3-1.2L21 2v9.4h-8.7V3.3ZM3 12.6h8.2v8L3 19.5v-6.9Zm9.3 0H21V22l-8.7-1.3v-8.1Z\"/></svg><span>Windows x64 (.zip)</span></button><button class=\"ds-os-tab\" type=\"button\" role=\"tab\" aria-selected=\"false\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"2.5\"/><path d=\"m7.5 10 2.5 2-2.5 2\"/><path d=\"M12.5 14h4\"/></svg><span>Linux x64 (.tar.gz)</span></button></div>",
+      "css": ".ds-os-tabs { display: inline-flex; gap: 4px; padding: 5px; background: #131313; border: 1px solid #242424; border-radius: 7px; } .ds-os-tab { appearance: none; display: inline-flex; align-items: center; gap: 8px; border: 1px solid transparent; background: transparent; color: #b0b0b8; font-family: 'TASA Orbiter', system-ui, sans-serif; font-size: 0.875rem; font-weight: 500; padding: 9px 14px; border-radius: 5px; cursor: pointer; white-space: nowrap; transition: color 150ms cubic-bezier(0.22, 1, 0.36, 1), background-color 150ms cubic-bezier(0.22, 1, 0.36, 1), border-color 150ms cubic-bezier(0.22, 1, 0.36, 1); } .ds-os-tab:hover { color: #f4f4f5; background: #181818; } .ds-os-tab[aria-selected='true'] { color: #fb923c; background: rgba(232, 93, 4, 0.14); border-color: rgba(232, 93, 4, 0.48); } .ds-os-tab:active { opacity: 0.88; } .ds-os-tab:focus-visible { outline: 2px solid #f97316; outline-offset: 2px; }"
+    },
+    {
+      "name": "Simple / Advanced Mode Toggle",
+      "kind": "custom",
+      "refersTo": "mode-btn",
+      "description": "Global progressive-disclosure segmented control with neutral Simple and orange-tinted Advanced active rings.",
+      "html": "<div class=\"ds-mode-toggle\" role=\"group\" aria-label=\"Detail level\"><button class=\"ds-mode-btn\" type=\"button\" aria-pressed=\"true\">Simple</button><button class=\"ds-mode-btn ds-mode-btn-adv\" type=\"button\" aria-pressed=\"false\">Avanzado</button></div>",
+      "css": ".ds-mode-toggle { display: inline-flex; align-items: center; background: #101010; border: 1px solid #242424; border-radius: 5px; padding: 3px; gap: 2px; } .ds-mode-btn { appearance: none; border: 0; background: transparent; color: #92929c; font-family: 'TASA Orbiter', system-ui, sans-serif; font-size: 0.8rem; font-weight: 600; padding: 5px 12px; border-radius: 4px; cursor: pointer; transition: color 150ms cubic-bezier(0.22, 1, 0.36, 1), background-color 150ms cubic-bezier(0.22, 1, 0.36, 1); } .ds-mode-btn:hover { color: #f4f4f5; } .ds-mode-btn[aria-pressed='true'] { background: #181818; color: #f4f4f5; box-shadow: inset 0 0 0 1px #363636; } .ds-mode-btn-adv[aria-pressed='true'] { background: rgba(232, 93, 4, 0.14); color: #fb923c; box-shadow: inset 0 0 0 1px rgba(232, 93, 4, 0.48); } .ds-mode-btn:active { opacity: 0.88; } .ds-mode-btn:focus-visible { outline: 2px solid #f97316; outline-offset: 2px; }"
+    },
+    {
+      "name": "Topbar Navigation & Language Switch",
+      "kind": "nav",
+      "refersTo": "topbar",
+      "description": "Slim 58px sticky header uniting the inline RustQ logo mark, primary links, and ES/EN segmented toggle.",
+      "html": "<header class=\"ds-topbar\"><a class=\"ds-brand\" href=\"#\"><svg width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" aria-hidden=\"true\"><rect width=\"24\" height=\"24\" rx=\"5\" fill=\"#F4F4F5\"/><path d=\"M8.5 16.5V7.5h4.2a2.6 2.6 0 0 1 0 5.2H8.5\" stroke=\"#0E0E0E\" stroke-width=\"2.1\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><path d=\"M13 12.7l3 3.8\" stroke=\"#E85D04\" stroke-width=\"2.1\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><span>RustQ</span></a><div class=\"ds-lang-switch\" role=\"group\" aria-label=\"Language\"><button class=\"ds-lang-btn\" type=\"button\" aria-pressed=\"true\">ES</button><button class=\"ds-lang-btn\" type=\"button\" aria-pressed=\"false\">EN</button></div></header>",
+      "css": ".ds-topbar { height: 58px; padding: 0 20px; display: flex; align-items: center; justify-content: space-between; background: rgba(11, 11, 11, 0.94); border-bottom: 1px solid #242424; color: #f4f4f5; } .ds-brand { display: inline-flex; align-items: center; gap: 10px; font-family: 'TASA Explorer', system-ui, sans-serif; font-size: 1.05rem; font-weight: 700; letter-spacing: -0.02em; color: #f4f4f5; text-decoration: none; } .ds-brand:hover { color: #fb923c; } .ds-brand:active { opacity: 0.85; } .ds-brand:focus-visible { outline: 2px solid #f97316; outline-offset: 2px; border-radius: 4px; } .ds-lang-switch { display: inline-flex; border: 1px solid #242424; border-radius: 5px; background: #101010; padding: 2px; gap: 2px; } .ds-lang-btn { appearance: none; border: 0; background: transparent; color: #92929c; font-family: 'TASA Orbiter', system-ui, sans-serif; font-size: 0.75rem; font-weight: 600; letter-spacing: 0.04em; padding: 4px 8px; border-radius: 3px; cursor: pointer; } .ds-lang-btn:hover { color: #f4f4f5; } .ds-lang-btn[aria-pressed='true'] { background: #181818; color: #f4f4f5; } .ds-lang-btn:active { opacity: 0.85; } .ds-lang-btn:focus-visible { outline: 2px solid #f97316; outline-offset: 2px; }"
+    },
+    {
+      "name": "Version & Size Chip",
+      "kind": "chip",
+      "refersTo": "version-chip",
+      "description": "Tabular-numeral release tag and archive size readout adjacent to the Download CTA.",
+      "html": "<span class=\"ds-version-chip\"><span>v0.4.0</span><span class=\"ds-sep\" aria-hidden=\"true\">·</span><span>7.1 MB</span></span>",
+      "css": ".ds-version-chip { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 11px; border: 1px solid #242424; border-radius: 5px; background: #101010; color: #b0b0b8; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 0.78rem; font-variant-numeric: tabular-nums; white-space: nowrap; } .ds-version-chip:hover { border-color: #363636; color: #f4f4f5; } .ds-version-chip:focus-visible { outline: 2px solid #f97316; outline-offset: 2px; } .ds-version-chip:active { background: #131313; } .ds-sep { color: #363636; }"
+    },
+    {
+      "name": "Inline Copy Button",
+      "kind": "button",
+      "refersTo": "inline-copy-btn",
+      "description": "Compact utility action inside checksum strips, Cargo blocks, and CLI footers.",
+      "html": "<button type=\"button\" class=\"ds-inline-copy\"><svg width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect width=\"14\" height=\"14\" x=\"8\" y=\"8\" rx=\"2\" ry=\"2\"/><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"/></svg><span>Copiar</span></button>",
+      "css": ".ds-inline-copy { appearance: none; display: inline-flex; align-items: center; gap: 5px; border: 1px solid #242424; background: #131313; color: #b0b0b8; font-family: 'TASA Orbiter', system-ui, sans-serif; font-size: 0.72rem; font-weight: 500; padding: 3px 8px; border-radius: 4px; cursor: pointer; transition: color 140ms cubic-bezier(0.22, 1, 0.36, 1), border-color 140ms cubic-bezier(0.22, 1, 0.36, 1); } .ds-inline-copy:hover { color: #f4f4f5; border-color: #363636; } .ds-inline-copy:active { background: #181818; } .ds-inline-copy:focus-visible { outline: 2px solid #f97316; outline-offset: 2px; }"
+    },
+    {
+      "name": "KB Incident Card",
+      "kind": "card",
+      "refersTo": "kb-card",
+      "description": "Advanced Mode diagnostic evidence card pairing KB ID chip, green confidence tier, and root cause/mitigation.",
+      "html": "<article class=\"ds-kb-card\"><div class=\"ds-kb-head\"><span class=\"ds-kb-id\">KB-001</span><span class=\"ds-kb-conf\">Confirmado</span></div><h3 class=\"ds-kb-title\">Windows 11 bajo WHPX (SMM no disponible)</h3><p class=\"ds-kb-detail\">Mitigación reversible mediante firmware combinado y asistente Win11.</p></article>",
+      "css": ".ds-kb-card { border: 1px solid #242424; border-radius: 7px; background: #131313; padding: 20px; display: flex; flex-direction: column; gap: 12px; color: #f4f4f5; font-family: 'TASA Orbiter', system-ui, sans-serif; } .ds-kb-card:hover { border-color: #363636; } .ds-kb-card:focus-visible { outline: 2px solid #f97316; outline-offset: 2px; } .ds-kb-card:active { border-color: rgba(232, 93, 4, 0.48); } .ds-kb-head { display: flex; align-items: center; gap: 8px; } .ds-kb-id { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 0.8rem; font-weight: 500; color: #fb923c; background: rgba(232, 93, 4, 0.14); border: 1px solid rgba(232, 93, 4, 0.48); border-radius: 4px; padding: 2px 8px; } .ds-kb-conf { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 0.72rem; color: #4ade80; background: rgba(34, 197, 94, 0.12); border-radius: 4px; padding: 3px 8px; } .ds-kb-title { margin: 0; font-size: 0.96rem; font-weight: 600; color: #f4f4f5; } .ds-kb-detail { margin: 0; font-size: 0.85rem; color: #b0b0b8; line-height: 1.5; }"
+    },
+    {
+      "name": "Dark / Light Comparison Slider Handle",
+      "kind": "input",
+      "refersTo": "compare-shell",
+      "description": "Keyboard-accessible range divider separating real Dark (#0E0E0E) and Light (#FAFAFA) RustQ captures.",
+      "html": "<div class=\"ds-compare-bar\"><input class=\"ds-compare-range\" type=\"range\" min=\"5\" max=\"95\" value=\"50\" aria-label=\"Compare dark and light RustQ screenshots\" /><div class=\"ds-compare-handle\" aria-hidden=\"true\"><div class=\"ds-compare-knob\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"8 8 4 12 8 16\"/><polyline points=\"16 8 20 12 16 16\"/><line x1=\"4\" x2=\"20\" y1=\"12\" y2=\"12\"/></svg></div></div></div>",
+      "css": ".ds-compare-bar { position: relative; height: 96px; border: 1px solid #242424; border-radius: 7px; background: linear-gradient(90deg, #0e0e0e 50%, #fafafa 50%); overflow: hidden; } .ds-compare-range { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: ew-resize; margin: 0; } .ds-compare-handle { position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; background: #f97316; transform: translateX(-1px); pointer-events: none; } .ds-compare-bar:hover .ds-compare-knob { background: #181818; } .ds-compare-bar:active .ds-compare-knob { transform: translate(-50%, -50%) scale(0.94); } .ds-compare-range:focus-visible + .ds-compare-handle { box-shadow: 0 0 0 3px rgba(249, 115, 22, 0.55); } .ds-compare-knob { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 32px; height: 32px; border-radius: 999px; background: #0e0e0e; border: 2px solid #f97316; color: #f4f4f5; display: grid; place-items: center; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Anodized Chassis",
+    "overview": "This document records a **new web surface** (`/website`, Astro static site for GitHub Pages) that extends RustQ's existing desktop carbon-black and Rust-orange visual identity defined in `crates/rustq-ui/src/theme.rs`. No prior `DESIGN.md` existed at the repository root. The desktop application remains an independently compiled GPUI 0.3.0 interface with both Carbon Dark (`#0E0E0E`) and Porcelain Light (`#FAFAFA`) themes; the web surface renders in Dark only while honoring both desktop themes visually through real Dark/Light screenshots and an interactive comparison slider.\n\nEvery bay, hairline seam, and control borrows the restraint of a precision hardware enclosure. Surfaces step strictly through matte carbon grays (`#080808`, `#0B0B0B`, `#0E0E0E`, `#101010`, `#131313`, `#181818`) separated by crisp 1px hairlines (`#1C1C1C`, `#242424`, `#363636`). Decorative glow halos, ambient drop shadows, and purple gradients are explicitly absent. Rust orange is rationed as a functional signal—reserved for the primary download call-to-action, active OS/mode selections, keyboard focus rings, status dots in Advanced Mode, and the interactive theme-comparison divider.\n\nJust as the desktop app stays calm and approachable by default, the web surface opens in a plain-language **Simple Mode** for everyday users and Spanish (`es`) as the static HTML default (respecting `?lang=`, `localStorage`, and `navigator.language`). Toggling **Advanced Mode** or **EN/ES** transforms the page instantaneously in place via root `data-mode` and `data-lang` attributes—shifting copy, badges, technical ledgers, SHA-256 verification commands, `KB-001` / `KB-002` diagnostic cards, and the 7-crate workspace map without reloading or leaving the viewport.",
+    "keyCharacteristics": [
+      "Dark matte carbon surface hierarchy stepped across six tonal levels with zero ambient card shadows",
+      "1px hairline architecture (`#242424` structural seams, `#1C1C1C` row rules, `#363636` emphasis borders)",
+      "Disciplined Rust orange tuned per role for WCAG contrast (`#C94B04` button fill, `#FB923C` dark-surface ink, `#F97316` focus/divider signal)",
+      "Self-hosted Latin and Latin-Extended WOFF2 typography (`TASA Explorer`, `TASA Orbiter`, `JetBrains Mono`) with zero external font CDNs",
+      "Instantaneous progressive disclosure (`data-mode=\"simple\" | \"advanced\"`) and bilingual switching (`data-lang=\"es\" | \"en\"`) with screen-reader announcements",
+      "Evidence-first imagery using real RustQ desktop captures in Dark and Light themes inside a zoomable lightbox and draggable hairline comparator"
+    ],
+    "rules": [
+      {
+        "name": "The Two-Register Orange Rule",
+        "body": "Never put `#c94b04` as text on dark carbon, and never put `#fb923c` behind white text; use `#c94b04` / `#b24103` solely for filled controls with `#ffffff` ink, and `#fb923c` solely for text, tags, and active icons on dark bays.",
+        "section": "colors"
+      },
+      {
+        "name": "The Single-Accent Ration Rule",
+        "body": "Keep Rust orange strictly on interactive signals, active selections, focus outlines, KB IDs, and Advanced Mode indicators—never paint full section backgrounds or decorative gradients in orange.",
+        "section": "colors"
+      },
+      {
+        "name": "The Register-Aware Mono Rule",
+        "body": "Keep feature tags and bay values in `TASA Orbiter` during Simple Mode so everyday readers never hit terminal jargon styling; flip `.feature-tag`, bay pills, and row values to `JetBrains Mono` only when `html[data-mode='advanced']` is active.",
+        "section": "typography"
+      },
+      {
+        "name": "The Hairline Ledger Rule",
+        "body": "Present peer lists of features, steps, docs, and crates inside continuous hairline-ruled ledgers rather than separated shadow-card grids. Reserve boxed individual cards strictly for distinct diagnostic artifacts (`KB-001`, `KB-002`) and primary hero workbench bays.",
+        "section": "layout"
+      },
+      {
+        "name": "The Zero-Shadow Chassis Rule",
+        "body": "Differentiate surfaces by stepping hex values (`#080808` → `#0e0e0e` → `#101010` → `#131313` → `#181818`) and applying `1px` borders (`#1c1c1c`, `#242424`, `#363636`), reserving `box-shadow` solely for crisp 1px inset rings and keyboard focus indicators.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do use `#c94b04` (hover `#b24103`) for filled orange CTA buttons with `#ffffff` text (`4.68:1` / `5.75:1`), and `#fb923c` for orange text or active icons on `#0e0e0e` / `#131313` dark bays (`8.53:1` / `8.21:1`).",
+      "Do structure surfaces using matte carbon stepping (`#080808`, `#0e0e0e`, `#101010`, `#131313`, `#181818`) and `1px` hairlines (`#1c1c1c`, `#242424`, `#363636`).",
+      "Do default new pages to `data-lang=\"es\"` and `data-mode=\"simple\"`, wrapping every user-facing string in `[data-l=\"es\"]` / `[data-l=\"en\"]` parity and surfacing deep technical copy exclusively inside `[data-m=\"advanced\"]`.",
+      "Do target explicit `^v\\d+\\.\\d+\\.\\d+$` GitHub release tags in download links and surface `.sha256` verification commands dynamically per selected OS.",
+      "Do wrap all entrance animations inside `@media (prefers-reduced-motion: no-preference)` and keep interactive focus rings visible (`2px solid #f97316`, `2px` offset).",
+      "Do use real RustQ desktop captures (`website/src/assets/screenshots/`) and inline vector SVGs from `Icon.astro`.",
+      "Do verify every Spanish/English label uses self-hosted `TASA Explorer` / `TASA Orbiter` / `JetBrains Mono` subsets including `latin-ext`."
+    ],
+    "donts": [
+      "Don't place `#e85d04` (desktop accent) behind small white button text (`3.50:1` fails WCAG AA) or revert muted ink to desktop `#71717a` (`3.99:1` on `#0e0e0e`).",
+      "Don't add ambient card drop shadows, glow halos, purple/indigo gradients, or new frosted-blur glass surfaces.",
+      "Don't link downloads blindly to `/releases/latest` (it currently resolves to the rolling `compat-kb` channel rather than the desktop application).",
+      "Don't mix unlabelled emoji, icon font CDNs, or third-party Google Fonts `<link>` tags into the static build.",
+      "Don't fabricate mock screenshots, unverified benchmark claims, fake CLI commands, or third-party testimonials; label Dark/Light captures truthfully as real captures of the desktop app.",
+      "Don't turn open hairline feature/documentation ledgers into nested floating card grids, or add unrequested pill eyebrows/kickers above headings.",
+      "Don't hide content behind `opacity: 0` defaults when JavaScript or animations are disabled."
+    ]
+  }
+}

@@ -1,0 +1,189 @@
+---
+import Layout from '../layouts/Layout.astro';
+import Topbar from '../components/Topbar.astro';
+import Footer from '../components/Footer.astro';
+import Icon from '../components/Icon.astro';
+import { DOC_LINKS, WORKSPACE_CRATES } from '../data/releases';
+
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const homeHref = `${base}/`;
+---
+
+<Layout
+  title="Docs — RustQ"
+  description="Documentación bilingüe de RustQ en Modo Simple y Modo Avanzado: instalación portable, QEMU runtime, motor rustq-compat y guía de contribución."
+>
+  <Topbar active="docs" />
+
+  <main id="main-content" class="band-section" style="padding-top:44px;border-bottom:1px solid var(--border-subtle);">
+    <div class="container">
+      <div class="section-head" style="align-items:flex-start;">
+        <div>
+          <h1 class="section-title" style="font-size:clamp(2rem,3.4vw,2.75rem);">
+            <span data-m="simple">
+              <span data-l="es">Guías rápidas de RustQ</span>
+              <span data-l="en">RustQ Quick Guides</span>
+            </span>
+            <span data-m="advanced">
+              <span data-l="es">Documentación técnica y contribución</span>
+              <span data-l="en">Technical Documentation &amp; Contributing</span>
+            </span>
+          </h1>
+          <p class="section-lead">
+            <span data-m="simple">
+              <span data-l="es">Todo lo necesario para abrir RustQ, preparar tu ordenador y resolver dudas frecuentes en lenguaje claro.</span>
+              <span data-l="en">Everything you need to open RustQ, set up your computer, and solve common questions in plain language.</span>
+            </span>
+            <span data-m="advanced">
+              <span data-l="es">Referencia directa de rustq-compat, canal runtime-qemu, compat-kb en 3 capas y flujo de desarrollo.</span>
+              <span data-l="en">Direct reference for rustq-compat, runtime-qemu channel, 3-layer compat-kb, and contributor workflow.</span>
+            </span>
+          </p>
+        </div>
+
+        <div
+          class="mode-toggle"
+          role="group"
+          aria-label="Nivel de detalle"
+          data-aria-es="Nivel de detalle"
+          data-aria-en="Detail level"
+        >
+          <button class="mode-btn" type="button" data-set-mode="simple" aria-pressed="true">Simple</button>
+          <button class="mode-btn" type="button" data-set-mode="advanced" aria-pressed="false">
+            <span data-l="es">Avanzado</span>
+            <span data-l="en">Advanced</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- QEMU Setup Options: Plain Simple Mode vs Technical Advanced Mode -->
+      <div class="steps-ledger" style="margin-bottom:44px;" data-m="simple">
+        <div class="step-cell">
+          <h2 class="step-heading">
+            <span data-l="es">Si ya tienes QEMU instalado</span>
+            <span data-l="en">If QEMU is already installed</span>
+          </h2>
+          <p class="step-body">
+            <span data-l="es">RustQ lo encuentra automáticamente al abrirse. No necesitas mover archivos ni configurar rutas manualmente.</span>
+            <span data-l="en">RustQ detects it automatically on launch. No moving files or manual setup required.</span>
+          </p>
+        </div>
+        <div class="step-cell">
+          <h2 class="step-heading">
+            <span data-l="es">Importar un paquete portable</span>
+            <span data-l="en">Import a portable bundle</span>
+          </h2>
+          <p class="step-body">
+            <span data-l="es">Dentro de RustQ abre Descargas y Motor, selecciona un archivo ZIP descargado y la app lo deja listo sin tocar tu sistema.</span>
+            <span data-l="en">Inside RustQ open Downloads &amp; Engine, choose a downloaded ZIP file, and the app unpacks it cleanly without changing system settings.</span>
+          </p>
+        </div>
+        <div class="step-cell">
+          <h2 class="step-heading">
+            <span data-l="es">Descargar desde el canal oficial</span>
+            <span data-l="en">Download from the official channel</span>
+          </h2>
+          <p class="step-body">
+            <span data-l="es">Cuando haya un paquete disponible para tu sistema, RustQ comprueba automáticamente que sea auténtico antes de usarlo.</span>
+            <span data-l="en">Whenever a bundle is available for your platform, RustQ automatically verifies it is intact before extracting it.</span>
+          </p>
+        </div>
+      </div>
+
+      <div class="steps-ledger" style="margin-bottom:44px;" data-m="advanced">
+        <div class="step-cell">
+          <h2 class="step-heading">
+            <span data-l="es">Gestor de paquetes nativo</span>
+            <span data-l="en">Native OS package manager</span>
+          </h2>
+          <p class="step-body">
+            <span data-l="es">Windows: winget install SoftwareFreedomConservancy.QEMU · macOS: brew install qemu · Debian/Ubuntu: sudo apt install qemu-system-x86 qemu-utils ovmf swtpm.</span>
+            <span data-l="en">Windows: winget install SoftwareFreedomConservancy.QEMU · macOS: brew install qemu · Debian/Ubuntu: sudo apt install qemu-system-x86 qemu-utils ovmf swtpm.</span>
+          </p>
+        </div>
+        <div class="step-cell">
+          <h2 class="step-heading">
+            <span data-l="es">Importar ZIP offline</span>
+            <span data-l="en">Import local portable ZIP</span>
+          </h2>
+          <p class="step-body">
+            <span data-l="es">En Descargas y Motor, importa un ZIP con qemu-system-x86_64 (o aarch64) y qemu-img. Se extrae en runtime/qemu/ con protección zip-slip sin tocar PATH.</span>
+            <span data-l="en">In Downloads &amp; Engine, import a ZIP containing qemu-system-x86_64 (or aarch64) and qemu-img. Extracted into runtime/qemu/ with zip-slip protection without editing PATH.</span>
+          </p>
+        </div>
+        <div class="step-cell">
+          <h2 class="step-heading">
+            <span data-l="es">Canal runtime-qemu verificado</span>
+            <span data-l="en">Verified runtime-qemu channel</span>
+          </h2>
+          <p class="step-body">
+            <span data-l="es">Los paquetes de runtime-qemu se validan contra runtime-manifest.toml (schema_version = 1) y SHA-256 antes de extraerse.</span>
+            <span data-l="en">runtime-qemu bundles are validated against runtime-manifest.toml (schema_version = 1) and SHA-256 before extraction.</span>
+          </p>
+        </div>
+      </div>
+
+      <!-- Full Doc Links -->
+      <div class="docs-grid" style="margin-bottom:44px;">
+        {DOC_LINKS.map((doc) => (
+          <a class="doc-item" href={doc.path} target="_blank" rel="noopener noreferrer">
+            <div>
+              <h2 class="doc-title">
+                <span data-m="simple">
+                  <span data-l="es">{doc.simpleTitle.es}</span>
+                  <span data-l="en">{doc.simpleTitle.en}</span>
+                </span>
+                <span data-m="advanced">
+                  <span data-l="es">{doc.advTitle.es}</span>
+                  <span data-l="en">{doc.advTitle.en}</span>
+                </span>
+              </h2>
+              <p class="doc-desc">
+                <span data-m="simple">
+                  <span data-l="es">{doc.simpleDesc.es}</span>
+                  <span data-l="en">{doc.simpleDesc.en}</span>
+                </span>
+                <span data-m="advanced">
+                  <span data-l="es">{doc.advDesc.es}</span>
+                  <span data-l="en">{doc.advDesc.en}</span>
+                </span>
+              </p>
+              <span class="doc-file" data-m="advanced">{doc.file}</span>
+            </div>
+            <Icon name="arrow-up-right" size={16} />
+          </a>
+        ))}
+      </div>
+
+      <!-- Advanced Crates Reference -->
+      <div data-m="advanced" style="margin-bottom:44px;">
+        <h2 class="section-title" style="font-size:1.35rem;margin-bottom:16px;">
+          <span data-l="es">Mapa del workspace (7 crates)</span>
+          <span data-l="en">Workspace map (7 crates)</span>
+        </h2>
+        <div class="crates-list">
+          {WORKSPACE_CRATES.map((crate) => (
+            <div class="crate-row">
+              <div class="crate-head">
+                <span class="crate-name">{crate.name}</span>
+                <span class="crate-deps">→ {crate.deps}</span>
+              </div>
+              <p class="crate-desc">
+                <span data-l="es">{crate.summary.es}</span>
+                <span data-l="en">{crate.summary.en}</span>
+              </p>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <a class="secondary-btn" href={homeHref}>
+        <Icon name="arrow-left" size={14} />
+        <span data-l="es">Volver al inicio</span>
+        <span data-l="en">Back to home</span>
+      </a>
+    </div>
+  </main>
+
+  <Footer />
+</Layout>

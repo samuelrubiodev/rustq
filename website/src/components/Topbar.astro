@@ -1,0 +1,73 @@
+---
+import Icon from './Icon.astro';
+
+interface Props {
+  active?: 'home' | 'docs';
+}
+
+const { active = 'home' } = Astro.props;
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const homeHref = `${base}/`;
+const docsHref = `${base}/docs/`;
+---
+
+<header class="topbar">
+  <div class="container topbar-inner">
+    <div class="topbar-left">
+      <a class="brand-link" href={homeHref}>
+        <Icon name="logo" size={24} />
+        <span>RustQ</span>
+      </a>
+      <nav
+        class="nav-links"
+        aria-label="Navegación principal"
+        data-aria-es="Navegación principal"
+        data-aria-en="Primary navigation"
+      >
+        <a href={active === 'home' ? '#descargas' : `${homeHref}#descargas`}>
+          <span data-l="es">Descargas</span>
+          <span data-l="en">Downloads</span>
+        </a>
+        <a href={active === 'home' ? '#motor' : `${homeHref}#motor`}>
+          <span data-m="simple">
+            <span data-l="es">Cómo funciona</span>
+            <span data-l="en">How it works</span>
+          </span>
+          <span data-m="advanced">
+            <span data-l="es">Motor</span>
+            <span data-l="en">Engine</span>
+          </span>
+        </a>
+        <a href={active === 'home' ? '#arquitectura' : `${homeHref}#arquitectura`}>
+          <span data-m="simple">
+            <span data-l="es">Funciones</span>
+            <span data-l="en">Features</span>
+          </span>
+          <span data-m="advanced">
+            <span data-l="es">Arquitectura</span>
+            <span data-l="en">Architecture</span>
+          </span>
+        </a>
+        <a href={docsHref} aria-current={active === 'docs' ? 'page' : undefined}>
+          <span>Docs</span>
+        </a>
+      </nav>
+    </div>
+
+    <div class="topbar-right">
+      <div class="lang-switch" role="group" aria-label="Idioma / Language">
+        <button class="lang-btn" type="button" data-set-lang="es" aria-pressed="true">ES</button>
+        <button class="lang-btn" type="button" data-set-lang="en" aria-pressed="false">EN</button>
+      </div>
+      <a
+        class="gh-link"
+        href="https://github.com/samuelrubiodev/rustq"
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        <Icon name="github" size={16} />
+        <span>GitHub</span>
+      </a>
+    </div>
+  </div>
+</header>

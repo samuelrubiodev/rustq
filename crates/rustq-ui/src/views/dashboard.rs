@@ -604,6 +604,7 @@ fn render_general_tab(
     let resolution = app.resolve_compat(vm);
     let iso_facts = vm.iso_path.as_deref().and_then(|p| app.cached_iso_facts(p));
     let is_probing = app.is_probing_qemu(vm.architecture);
+    let preview_provisional = app.is_preview_provisional(vm.architecture);
     let cmd_preview = build_qemu_preview(app, vm);
     let cmd_for_copy = cmd_preview.clone();
     let cmd_for_overview_copy = cmd_preview.clone();
@@ -1379,6 +1380,17 @@ fn render_general_tab(
                                         .flex_col()
                                         .gap(px(6.0))
                                         .child(cmd_preview)
+                                        .when(preview_provisional, |el| {
+                                            el.child(
+                                                div()
+                                                    .text_size(px(10.0))
+                                                    .text_color(theme.warning)
+                                                    .child(
+                                                        t.t("compat.provisional_preview_note")
+                                                            .to_string(),
+                                                    ),
+                                            )
+                                        })
                                         .child(
                                             div()
                                                 .text_size(px(10.0))

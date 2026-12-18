@@ -12,7 +12,7 @@ use rustq_core::{
 };
 
 use crate::app::{
-    ActiveRecoveryTrial, ActiveVmLaunch, FeedbackNotice, RecoveryTrialState, RustQApp,
+    ActiveRecoveryTrial, ActiveVmLaunch, FeedbackNotice, RecoveryTrialState, RustQApp, VmDetailTab,
 };
 use crate::compat_ui::{describe_recovery_mutation, policy_mode_for_settings};
 use crate::components::Tone;
@@ -23,12 +23,44 @@ impl RustQApp {
         policy_mode_for_settings(&self.saved_settings)
     }
 
+    /// Ensures the active VM detail tab is visible in Simple Mode.
+    pub fn ensure_simple_mode_tab(&mut self) {
+        if matches!(
+            self.active_vm_tab,
+            VmDetailTab::Snapshots
+                | VmDetailTab::Network
+                | VmDetailTab::Logs
+                | VmDetailTab::Advanced
+        ) {
+            self.active_vm_tab = VmDetailTab::General;
+        }
+    }
+
     /// Toggles Simple Mode / Advanced Mode and persists it immediately to `settings.toml`.
     pub fn toggle_advanced_mode(&mut self, cx: &mut Context<Self>) {
         let next = !self.saved_settings.advanced_mode;
         self.saved_settings.advanced_mode = next;
         self.draft_settings.advanced_mode = next;
+        if !next {
+            self.ensure_simple_mode_tab();
+        }
         let _ = self.services.settings_repo.save(&self.saved_settings);
+        cx.notify();
+    }
+
+    /// Toggles expanded details for a compact pre-flight banner identified by `key`.
+    pub fn toggle_preflight_details(&mut self, key: &str, cx: &mut Context<Self>) {
+        if !self.expanded_preflight_details.remove(key) {
+            self.expanded_preflight_details.insert(key.to_string());
+        }
+        cx.notify();
+    }
+
+    /// Toggles the discreet `(i)` ISO details card identified by `key`.
+    pub fn toggle_iso_details(&mut self, key: &str, cx: &mut Context<Self>) {
+        if !self.expanded_iso_details.remove(key) {
+            self.expanded_iso_details.insert(key.to_string());
+        }
         cx.notify();
     }
 

@@ -3,7 +3,8 @@ use std::time::{Duration, Instant};
 
 use gpui::Context;
 use rustq_compat::{
-    AttemptOutcome, CompatActionKind, ExecutionSnapshot, IsoFacts, PolicyMode, split_tagged_logs,
+    AttemptOutcome, CompatActionKind, DiagnosticSeverity, ExecutionSnapshot, IsoFacts,
+    LaunchReadiness, PolicyMode, ProbeCompleteness, split_tagged_logs,
 };
 use rustq_core::{
     AcceleratorKind, Architecture, AssistMediaPolicy, CpuModelPreset, FirmwareMode, GuestOsProfile,
@@ -11,7 +12,7 @@ use rustq_core::{
 };
 
 use crate::app::{ActiveRecoveryTrial, ActiveVmLaunch, FeedbackNotice, RustQApp};
-use crate::compat_ui::policy_mode_for_settings;
+use crate::compat_ui::{describe_recovery_mutation, policy_mode_for_settings};
 use crate::components::Tone;
 
 impl RustQApp {
@@ -40,6 +41,13 @@ impl RustQApp {
     /// Returns true if a background `QemuFacts` probe is currently running for `arch`.
     pub fn is_probing_qemu(&self, arch: Architecture) -> bool {
         self.probing_qemu_archs.contains(&arch)
+    }
+
+    /// Returns true when the command preview is provisional (QEMU probe in flight or fallback-only with QEMU detected).
+    pub fn is_preview_provisional(&self, arch: Architecture) -> bool {
+        self.is_probing_qemu(arch)
+            || (self.detected_qemu().is_some()
+                && self.qemu_facts_for(arch).completeness == ProbeCompleteness::FallbackOnly)
     }
 
     /// Proactively probes `QemuFacts` in the background for `arch` if not yet cached.
@@ -392,10 +400,30 @@ impl RustQApp {
         };
 
         let resolution = self.resolve_compat(&candidate_spec);
+        if resolution.readiness == LaunchReadiness::Blocked {
+            let reason = resolution
+                .diagnostics
+                .iter()
+                .find(|d| d.severity == DiagnosticSeverity::Blocker)
+                .map(|d| d.detail.clone())
+                .unwrap_or_else(|| self.translator.t("compat.readiness_blocked").to_string());
+            if let Some(session) = self.vm_recovery_sessions.get_mut(vm_id) {
+                session.record_outcome(AttemptOutcome::Failed {
+                    reason: reason.clone(),
+                });
+            }
+            self.dashboard_notice = Some(FeedbackNotice {
+                message: reason,
+                tone: Tone::Warning,
+            });
+            cx.notify();
+            return;
+        }
+
         let plan = resolution.plan.clone();
         let launcher = self.compat.planned_launcher.clone();
         let vm_id_owned = vm_id.to_string();
-        let candidate_label = format!("{} ({:?})", candidate.summary_key, candidate.mutation);
+        let candidate_label = describe_recovery_mutation(&candidate.mutation, &self.translator);
 
         self.active_recovery_trial = Some(ActiveRecoveryTrial {
             vm_id: vm_id_owned.clone(),
@@ -426,8 +454,21 @@ impl RustQApp {
                         app.paused_vm_ids.remove(&vm_id_owned);
                     }
                     Err(err) => {
+                        let reason = err.to_string();
+                        if app
+                            .active_recovery_trial
+                            .as_ref()
+                            .is_some_and(|t| t.vm_id == vm_id_owned)
+                        {
+                            app.active_recovery_trial = None;
+                        }
+                        if let Some(session) = app.vm_recovery_sessions.get_mut(&vm_id_owned) {
+                            session.record_outcome(AttemptOutcome::Failed {
+                                reason: reason.clone(),
+                            });
+                        }
                         app.dashboard_notice = Some(FeedbackNotice {
-                            message: err.to_string(),
+                            message: reason,
                             tone: Tone::Danger,
                         });
                         app.diagnose_vm(&vm_id_owned, cx);

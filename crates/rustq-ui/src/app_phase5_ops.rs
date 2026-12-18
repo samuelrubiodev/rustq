@@ -17,6 +17,7 @@ impl RustQApp {
             self.capabilities.total_memory_gib(),
         );
         self.vm_draft.active_preset = Some(preset);
+        self.vm_draft.guest_os = preset.guest_os_profile();
         self.vm_draft.cpu_cores = values.cpu_cores;
         self.vm_draft.memory_mib = values.memory_mib;
         self.vm_draft.disk_size_gib = values.disk_size_gib;

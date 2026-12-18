@@ -2,9 +2,9 @@ use gpui::{Context, IntoElement, SharedString, div, prelude::*, px};
 use rustq_compat::{
     CauseCertainty, CompatActionKind, CompatResolution, DetectedIsoOs, DiagnosisReport,
     DiagnosticSeverity, IsoFacts, IsoInspectionConfidence, LaunchReadiness, PolicyMode, QemuFacts,
-    RecoverySession, TpmBackendBits, sanitize_logs_for_issue,
+    RecoveryMutation, RecoverySession, TpmBackendBits, sanitize_logs_for_issue,
 };
-use rustq_core::{AppSettings, GuestOsProfile};
+use rustq_core::{AppSettings, GuestOsProfile, WhpxIrqchipMode};
 
 use crate::app::{ActiveRecoveryTrial, RustQApp};
 use crate::components::{ButtonVariant, Tone, button, icon, on_app};
@@ -74,6 +74,40 @@ pub fn tpm_probe_badge(qemu: &QemuFacts, t: &Translator) -> (String, Tone) {
         }
     } else {
         (t.t("compat.tpm_unavailable").to_string(), Tone::Warning)
+    }
+}
+
+/// Formats a [`RecoveryMutation`] into a concise, human-readable label (never raw `Debug`).
+pub fn describe_recovery_mutation(mutation: &RecoveryMutation, t: &Translator) -> String {
+    match mutation {
+        RecoveryMutation::SetCpuModel(model) => {
+            format!("{}: {}", t.t("compat.mut_cpu_model"), model.label())
+        }
+        RecoveryMutation::SetWhpxIrqchip(mode) => {
+            let mode_str = match mode {
+                WhpxIrqchipMode::Auto => t.t("dashboard.adv_whpx_auto"),
+                WhpxIrqchipMode::Off => t.t("dashboard.adv_whpx_off"),
+                WhpxIrqchipMode::On => t.t("dashboard.adv_whpx_on"),
+            };
+            format!("{}: {}", t.t("compat.mut_whpx_irqchip"), mode_str)
+        }
+        RecoveryMutation::DisableHyperVEnlightenments => {
+            t.t("compat.mut_disable_hyperv").to_string()
+        }
+        RecoveryMutation::FallbackStandardUefi => t.t("compat.mut_fallback_uefi").to_string(),
+        RecoveryMutation::SwitchAccelerator(accel) => format!(
+            "{}: {}",
+            t.t("compat.mut_switch_accel"),
+            accel.qemu_flag().unwrap_or("tcg").to_uppercase()
+        ),
+        RecoveryMutation::AttachWin11AssistMedia => {
+            t.t("compat.mut_attach_win11_assist").to_string()
+        }
+        RecoveryMutation::ToggleSafeFlag(flag) => format!(
+            "{}: {}",
+            t.t("compat.mut_safe_flag"),
+            flag.qemu_args().join(" ")
+        ),
     }
 }
 
@@ -658,7 +692,7 @@ pub fn render_diagnosis_and_recovery_card(
                                 div()
                                     .text_xs()
                                     .text_color(theme.text_secondary)
-                                    .child(format!("{} ({:?})", cand.summary_key, cand.mutation)),
+                                    .child(describe_recovery_mutation(&cand.mutation, t)),
                             )
                             .child(
                                 div()

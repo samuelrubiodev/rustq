@@ -618,7 +618,14 @@ impl RustQApp {
         self.machines.first()
     }
 
+    pub fn is_editing_vm_dirty(&self, vm: &VmSpec) -> bool {
+        self.editing_vm
+            .as_ref()
+            .is_some_and(|draft| draft.id == vm.id && draft != vm)
+    }
+
     pub fn select_vm(&mut self, vm_id: String, cx: &mut Context<Self>) {
+        self.route = NavRoute::Dashboard;
         if self.selected_vm_id.as_deref() != Some(vm_id.as_str()) {
             self.selected_vm_id = Some(vm_id);
             self.editing_vm = None;
@@ -1262,6 +1269,16 @@ impl RustQApp {
                     reason: "VM exited unexpectedly during recovery trial".to_string(),
                 });
             }
+        }
+    }
+
+    pub fn vm_status(&self, vm_id: &str) -> rustq_core::VmStatus {
+        if self.paused_vm_ids.contains(vm_id) {
+            rustq_core::VmStatus::Paused
+        } else if self.running_vm_ids.contains(vm_id) {
+            rustq_core::VmStatus::Running
+        } else {
+            rustq_core::VmStatus::Stopped
         }
     }
 
@@ -2003,16 +2020,22 @@ impl Render for RustQApp {
                     .flex_1()
                     .min_h_0()
                     .child(views::sidebar::render_sidebar(self, &theme, cx))
-                    .child(if self.route == NavRoute::Dashboard {
-                        div()
+                    .child(match self.route {
+                        NavRoute::Dashboard => div()
                             .flex_1()
                             .min_w_0()
                             .h_full()
                             .bg(theme.app_bg)
                             .child(views::dashboard::render_dashboard(self, &theme, cx))
-                            .into_any_element()
-                    } else {
-                        div()
+                            .into_any_element(),
+                        NavRoute::CreateVm => div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .bg(theme.app_bg)
+                            .child(views::create_vm::render_create_vm(self, &theme, cx))
+                            .into_any_element(),
+                        NavRoute::Downloads | NavRoute::Settings => div()
                             .id("main-content-scroll")
                             .flex_1()
                             .min_w_0()
@@ -2020,10 +2043,6 @@ impl Render for RustQApp {
                             .overflow_y_scroll()
                             .bg(theme.app_bg)
                             .child(match self.route {
-                                NavRoute::CreateVm => {
-                                    views::create_vm::render_create_vm(self, &theme, cx)
-                                        .into_any_element()
-                                }
                                 NavRoute::Downloads => {
                                     views::downloads::render_downloads(self, &theme, cx)
                                         .into_any_element()
@@ -2032,11 +2051,10 @@ impl Render for RustQApp {
                                     views::settings::render_settings(self, &theme, cx)
                                         .into_any_element()
                                 }
-                                NavRoute::Dashboard => div().into_any_element(),
+                                _ => div().into_any_element(),
                             })
-                            .into_any_element()
+                            .into_any_element(),
                     }),
             )
-            .child(views::sidebar::render_statusbar(self, &theme))
     }
 }

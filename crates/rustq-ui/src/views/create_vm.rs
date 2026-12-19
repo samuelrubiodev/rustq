@@ -8,10 +8,10 @@ use rustq_core::{
 use crate::app::{RustQApp, slugify_preview};
 use crate::compat_ui::{render_os_summary_row, render_preflight_banner, tpm_probe_badge};
 use crate::components::{
-    Tone, banner, command_preview_row, icon, inspector_row, numeric_stepper, on_app,
-    segmented_option, step_slider,
+    ButtonVariant, Tone, banner, button, command_preview_row, icon, numeric_stepper, on_app,
+    section_header, segmented_option, step_slider,
 };
-use crate::theme::{ThemePalette, Tokens};
+use crate::theme::{ThemePalette, Tokens, mono_font_family};
 
 const DISK_SIZES_GIB: &[u32] = &[20, 40, 64, 128, 256];
 
@@ -23,28 +23,15 @@ fn arch_label(arch: Architecture) -> &'static str {
 }
 
 fn section_step_header(
-    number: &'static str,
+    _number: &'static str,
     title: SharedString,
     theme: &ThemePalette,
 ) -> impl IntoElement {
     div()
-        .flex()
-        .items_center()
-        .gap(px(8.0))
-        .child(
-            div()
-                .text_xs()
-                .font_weight(gpui::FontWeight::BOLD)
-                .text_color(theme.accent)
-                .child(number),
-        )
-        .child(
-            div()
-                .text_xs()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(theme.text_primary)
-                .child(title),
-        )
+        .pt(px(14.0))
+        .border_t_1()
+        .border_color(theme.border_subtle)
+        .child(section_header(title, None, theme))
 }
 
 fn build_draft_spec(app: &RustQApp, display_name: &str, slug: &str) -> VmSpec {
@@ -148,21 +135,52 @@ pub fn render_create_vm(
     let accent = theme.accent;
     let accent_hover = theme.accent_hover;
     let text_on_accent = theme.text_on_accent;
-    let hover_bg = theme.surface_hover;
     let hover_fg = theme.text_primary;
 
+    let dest_path = app
+        .saved_settings
+        .vm_storage_dir
+        .join(&slug)
+        .display()
+        .to_string();
+    let dock_spec = if advanced_mode {
+        format!(
+            "{} vCPU · {} GiB · {} GiB {} · {}",
+            draft.cpu_cores,
+            ram_gib,
+            draft.disk_size_gib,
+            draft.disk_format.as_str(),
+            arch_label(draft.architecture)
+        )
+    } else {
+        format!(
+            "{} vCPU · {} GiB · {} GiB",
+            draft.cpu_cores, ram_gib, draft.disk_size_gib
+        )
+    };
+    let _ = (accent, accent_hover, text_on_accent, accel_text);
+
     div()
-        .w_full()
-        .px(px(40.0))
-        .py(px(30.0))
+        .size_full()
+        .flex()
+        .flex_col()
+        .bg(theme.app_bg)
         .child(
             div()
-                .max_w(px(1080.0))
-                .w_full()
-                .mx_auto()
-                .flex()
-                .flex_col()
-                .gap(px(24.0))
+                .id("create-vm-scroll")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .px(px(32.0))
+                .py(px(24.0))
+                .child(
+                    div()
+                        .max_w(Tokens::CONFIG_CANVAS_MAX_W)
+                        .w_full()
+                        .mx_auto()
+                        .flex()
+                        .flex_col()
+                        .gap(px(20.0))
                 .child(
                     // Header: "Nueva máquina" + concise subtitle matching 2.jpg
                     div()
@@ -200,11 +218,12 @@ pub fn render_create_vm(
                     ))
                 })
                 .child(
-                    // Two-column main body matching 2.jpg
+                    // Single-column structured configurator
                     div()
+                        .w_full()
                         .flex()
-                        .items_start()
-                        .gap(px(36.0))
+                        .flex_col()
+                        .gap(px(20.0))
                         .child(
                             // Left Column: Quick presets + 3 numbered steps
                             div()
@@ -226,7 +245,7 @@ pub fn render_create_vm(
                                                 .child(t.t("create_vm.presets_label").to_string()),
                                         )
                                         .child(
-                                            div().flex().flex_wrap().gap(px(6.0)).children(
+                                            div().w_full().flex().gap(px(8.0)).children(
                                                 [
                                                     (VmPreset::LinuxDesktop, "create_vm.preset_linux_desktop"),
                                                     (VmPreset::LinuxServer, "create_vm.preset_linux_server"),
@@ -235,15 +254,70 @@ pub fn render_create_vm(
                                                 ]
                                                 .into_iter()
                                                 .map(|(preset, key)| {
-                                                    segmented_option(
-                                                        SharedString::from(format!("create-preset-{key}")),
-                                                        t.t(key).to_string(),
-                                                        draft.active_preset == Some(preset),
-                                                        theme,
-                                                        on_app(cx, move |this, cx| {
-                                                            this.apply_vm_preset(preset, cx);
-                                                        }),
-                                                    )
+                                                    let is_active = draft.active_preset == Some(preset);
+                                                    let defaults = preset.defaults_for_host(host_cpus, host_ram_gib);
+                                                    let spec_line = format!(
+                                                        "{}c · {}G · {}G",
+                                                        defaults.cpu_cores,
+                                                        (defaults.memory_mib / 1024).max(1),
+                                                        defaults.disk_size_gib
+                                                    );
+                                                    let tile_bg = if is_active {
+                                                        theme.surface_selected
+                                                    } else {
+                                                        theme.surface
+                                                    };
+                                                    let tile_border = if is_active {
+                                                        theme.accent_border
+                                                    } else {
+                                                        theme.border
+                                                    };
+                                                    let tile_hover = if is_active {
+                                                        theme.surface_selected
+                                                    } else {
+                                                        theme.surface_hover
+                                                    };
+                                                    div()
+                                                        .id(SharedString::from(format!("create-preset-{key}")))
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .px(px(12.0))
+                                                        .py(px(9.0))
+                                                        .rounded(Tokens::RADIUS_MD)
+                                                        .bg(tile_bg)
+                                                        .border_1()
+                                                        .border_color(tile_border)
+                                                        .cursor_pointer()
+                                                        .hover(move |s| s.bg(tile_hover))
+                                                        .flex()
+                                                        .flex_col()
+                                                        .gap(px(3.0))
+                                                        .child(
+                                                            div()
+                                                                .text_xs()
+                                                                .font_weight(if is_active {
+                                                                    gpui::FontWeight::SEMIBOLD
+                                                                } else {
+                                                                    gpui::FontWeight::MEDIUM
+                                                                })
+                                                                .text_color(theme.text_primary)
+                                                                .truncate()
+                                                                .child(t.t(key).to_string()),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .font_family(mono_font_family())
+                                                                .text_size(px(10.5))
+                                                                .text_color(theme.text_muted)
+                                                                .truncate()
+                                                                .child(spec_line),
+                                                        )
+                                                        .on_click({
+                                let ent = cx.entity().clone();
+                                move |_, _, cx| {
+                                    ent.update(cx, |this, cx| this.apply_vm_preset(preset, cx));
+                                }
+                            })
                                                 }),
                                             ),
                                         ),
@@ -1129,108 +1203,23 @@ pub fn render_create_vm(
                                 }),
                         )
                         .child(
-                            // Right Column: Summary Panel matching 2.jpg
                             div()
-                                .w(px(330.0))
-                                .flex_shrink_0()
-                                .p(px(20.0))
-                                .rounded(Tokens::RADIUS_LG)
-                                .bg(theme.surface)
-                                .border_1()
-                                .border_color(theme.border)
+                                .pt(px(14.0))
+                                .border_t_1()
+                                .border_color(theme.border_subtle)
                                 .flex()
                                 .flex_col()
-                                .gap(px(14.0))
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(theme.text_primary)
-                                        .child(t.t("create_vm.summary_title").to_string()),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .child(render_os_summary_row(
-                                            "create-iso",
-                                            draft.guest_os,
-                                            iso_facts,
-                                            app.expanded_iso_details.contains("create-iso"),
-                                            None,
-                                            theme,
-                                            t,
-                                            cx,
-                                        ))
-                                        .when(advanced_mode, |el| {
-                                            el.child(inspector_row(
-                                                t.t("create_vm.step_system").to_string(),
-                                                format!(
-                                                    "{display_name} · {}",
-                                                    arch_label(draft.architecture)
-                                                ),
-                                                None,
-                                                theme,
-                                            ))
-                                        })
-                                        .child(inspector_row(
-                                            t.t("create_vm.step_resources").to_string(),
-                                            format!("{} vCPU · {} GiB", draft.cpu_cores, ram_gib),
-                                            None,
-                                            theme,
-                                        ))
-                                        .child(inspector_row(
-                                            t.t("create_vm.step_disk").to_string(),
-                                            if advanced_mode {
-                                                format!(
-                                                    "{} GiB {}",
-                                                    draft.disk_size_gib,
-                                                    draft.disk_format.as_str()
-                                                )
-                                            } else {
-                                                format!("{} GiB", draft.disk_size_gib)
-                                            },
-                                            None,
-                                            theme,
-                                        ))
-                                        .when(advanced_mode, |el| {
-                                            el.child(inspector_row(
-                                                t.t("dashboard.field_accel").to_string(),
-                                                accel_text,
-                                                Some(theme.success),
-                                                theme,
-                                            ))
-                                            .child(inspector_row(
-                                                t.t("dashboard.field_security").to_string(),
-                                                {
-                                                    let mut tags =
-                                                        vec![draft.firmware.label().to_string()];
-                                                    if draft.security.secure_boot {
-                                                        tags.push("Secure Boot".into());
-                                                    }
-                                                    if draft.security.tpm_enabled {
-                                                        tags.push(format!(
-                                                            "TPM 2.0 ({})",
-                                                            draft.security.tpm_model.label()
-                                                        ));
-                                                    }
-                                                    tags.join(" · ")
-                                                },
-                                                None,
-                                                theme,
-                                            ))
-                                            .child(inspector_row(
-                                                t.t("create_vm.summary_display_net").to_string(),
-                                                format!(
-                                                    "{}×{} · user/e1000",
-                                                    draft.guest_resolution.width,
-                                                    draft.guest_resolution.height
-                                                ),
-                                                None,
-                                                theme,
-                                            ))
-                                        }),
-                                )
+                                .gap(px(10.0))
+                                .child(render_os_summary_row(
+                                    "create-iso",
+                                    draft.guest_os,
+                                    iso_facts,
+                                    app.expanded_iso_details.contains("create-iso"),
+                                    None,
+                                    theme,
+                                    t,
+                                    cx,
+                                ))
                                 .child(render_preflight_banner(
                                     "create-preflight",
                                     &resolution,
@@ -1262,12 +1251,13 @@ pub fn render_create_vm(
                                 .when(advanced_mode && app.create_vm_show_command, |el| {
                                     el.child(
                                         div()
-                                            .p(px(10.0))
-                                            .rounded(Tokens::RADIUS_SM)
+                                            .p(px(12.0))
+                                            .rounded(Tokens::RADIUS_MD)
                                             .bg(theme.terminal_bg)
                                             .border_1()
-                                            .border_color(theme.border_subtle)
-                                            .text_size(px(10.5))
+                                            .border_color(theme.border)
+                                            .font_family(mono_font_family())
+                                            .text_size(px(11.0))
                                             .text_color(theme.text_secondary)
                                             .flex()
                                             .flex_col()
@@ -1291,54 +1281,69 @@ pub fn render_create_vm(
                                                     .child(t.t("compat.qmp_dynamic_note").to_string()),
                                             ),
                                     )
-                                })
+                                }),
+                        ),
+                ),
+        ),
+        )
+        .child(
+            // Persistent Sticky Bottom Action Dock
+            div()
+                .h(Tokens::ACTION_DOCK_HEIGHT)
+                .w_full()
+                .flex_shrink_0()
+                .px(px(32.0))
+                .bg(theme.surface)
+                .border_t_1()
+                .border_color(theme.border)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .max_w(Tokens::CONFIG_CANVAS_MAX_W)
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(16.0))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .flex_1()
+                                .min_w_0()
                                 .child(
                                     div()
-                                        .id("create-vm-submit")
-                                        .w_full()
-                                        .h(px(40.0))
-                                        .rounded(Tokens::RADIUS_MD)
-                                        .bg(if app.create_vm_busy {
-                                            theme.surface_active
-                                        } else {
-                                            accent
-                                        })
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
+                                        .font_family(mono_font_family())
                                         .text_xs()
-                                        .font_weight(gpui::FontWeight::BOLD)
-                                        .text_color(text_on_accent)
-                                        .cursor_pointer()
-                                        .hover(move |s| {
-                                            if app.create_vm_busy {
-                                                s.bg(hover_bg)
-                                            } else {
-                                                s.bg(accent_hover)
-                                            }
-                                        })
-                                        .child(if app.create_vm_busy {
-                                            t.t("create_vm.creating_button").to_string()
-                                        } else {
-                                            t.t("create_vm.submit_button").to_string()
-                                        })
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.create_virtual_machine(cx);
-                                        })),
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(theme.text_primary)
+                                        .truncate()
+                                        .child(dock_spec),
                                 )
                                 .child(
                                     div()
-                                        .w_full()
-                                        .flex()
-                                        .justify_center()
-                                        .text_size(px(11.0))
+                                        .font_family(mono_font_family())
+                                        .text_size(px(10.5))
                                         .text_color(theme.text_muted)
-                                        .child(format!(
-                                            "{} data/machines/{slug}",
-                                            t.t("create_vm.saved_in_prefix")
-                                        )),
+                                        .truncate()
+                                        .child(dest_path),
                                 ),
-                        ),
+                        )
+                        .child(div().flex_shrink_0().child(button(
+                            "create-vm-submit",
+                            if app.create_vm_busy {
+                                t.t("create_vm.creating_button").to_string()
+                            } else {
+                                t.t("create_vm.submit_button").to_string()
+                            },
+                            Some("icons/plus.svg"),
+                            ButtonVariant::Primary,
+                            theme,
+                            on_app(cx, |this, cx| this.create_virtual_machine(cx)),
+                        ))),
                 ),
         )
 }

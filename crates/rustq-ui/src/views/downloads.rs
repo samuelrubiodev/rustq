@@ -3,9 +3,10 @@ use rustq_core::{QemuDetectionReport, QemuSource, RuntimeInstallStage};
 
 use crate::app::{EngineScanState, RuntimeActionState, RustQApp};
 use crate::components::{
-    ButtonVariant, Tone, badge, banner, button, card, key_value_row, page_header, progress_bar,
+    ButtonVariant, Tone, badge, banner, button, card, honest_bar, page_header, property_row,
+    property_row_mono,
 };
-use crate::theme::{ThemePalette, Tokens};
+use crate::theme::{ThemePalette, Tokens, mono_font_family};
 use crate::views::NavRoute;
 
 struct NativeInstallOption {
@@ -117,9 +118,9 @@ pub fn render_downloads(
     div()
         .flex()
         .flex_col()
-        .gap(px(22.0))
-        .p(px(28.0))
-        .max_w(px(1100.0))
+        .gap(px(18.0))
+        .p(px(24.0))
+        .max_w(Tokens::PREFS_CANVAS_MAX_W)
         .child(
             div()
                 .flex()
@@ -170,7 +171,7 @@ pub fn render_downloads(
         .child(
             // Current QEMU engine status card
             card(theme)
-                .p(px(22.0))
+                .p(px(18.0))
                 .flex()
                 .flex_col()
                 .gap(px(12.0))
@@ -204,29 +205,34 @@ pub fn render_downloads(
                         div()
                             .flex()
                             .flex_col()
-                            .child(key_value_row(
+                            .child(property_row_mono(
                                 t.t("downloads.field_version").to_string(),
                                 inst.version.clone(),
+                                None,
                                 theme,
                             ))
-                            .child(key_value_row(
+                            .child(property_row(
                                 t.t("downloads.field_source").to_string(),
                                 source_text.to_string(),
+                                None,
                                 theme,
                             ))
-                            .child(key_value_row(
+                            .child(property_row_mono(
                                 t.t("downloads.field_root").to_string(),
                                 inst.root_dir.display().to_string(),
+                                None,
                                 theme,
                             ))
-                            .child(key_value_row(
+                            .child(property_row_mono(
                                 t.t("downloads.field_system_bin").to_string(),
                                 inst.system_x86_64.display().to_string(),
+                                None,
                                 theme,
                             ))
-                            .child(key_value_row(
+                            .child(property_row_mono(
                                 t.t("downloads.field_img_bin").to_string(),
                                 inst.qemu_img.display().to_string(),
+                                None,
                                 theme,
                             ))
                             .into_any_element()
@@ -262,6 +268,7 @@ pub fn render_downloads(
                                 .border_color(theme.border_subtle)
                                 .children(searched_locations.iter().take(8).map(|path| {
                                     div()
+                                        .font_family(mono_font_family())
                                         .text_xs()
                                         .text_color(theme.text_secondary)
                                         .child(path.display().to_string())
@@ -274,7 +281,7 @@ pub fn render_downloads(
         .child(
             // Transparent Runtime Manifest Card
             card(theme)
-                .p(px(22.0))
+                .p(px(18.0))
                 .flex()
                 .flex_col()
                 .gap(px(14.0))
@@ -314,34 +321,40 @@ pub fn render_downloads(
                         div()
                             .flex()
                             .flex_col()
-                            .child(key_value_row(
+                            .child(property_row_mono(
                                 t.t("downloads.manifest_version").to_string(),
                                 format!("{} ({})", plan.version, plan.platform_id),
+                                None,
                                 theme,
                             ))
-                            .child(key_value_row(
+                            .child(property_row(
                                 t.t("downloads.manifest_source").to_string(),
                                 plan.source_name.clone(),
+                                None,
                                 theme,
                             ))
-                            .child(key_value_row(
+                            .child(property_row_mono(
                                 t.t("downloads.manifest_destination").to_string(),
                                 plan.destination_dir.display().to_string(),
+                                None,
                                 theme,
                             ))
-                            .child(key_value_row(
+                            .child(property_row_mono(
                                 t.t("downloads.manifest_binaries").to_string(),
                                 plan.expected_binaries.join(", "),
+                                None,
                                 theme,
                             ))
-                            .child(key_value_row(
+                            .child(property_row_mono(
                                 t.t("downloads.manifest_hash").to_string(),
                                 plan.sha256.clone(),
+                                None,
                                 theme,
                             ))
-                            .child(key_value_row(
+                            .child(property_row_mono(
                                 t.t("downloads.manifest_override").to_string(),
                                 override_manifest_path.display().to_string(),
+                                None,
                                 theme,
                             )),
                     )
@@ -374,7 +387,7 @@ pub fn render_downloads(
                                     .text_color(theme.text_primary)
                                     .child(label),
                             )
-                            .child(progress_bar(fraction, theme))
+                            .child(honest_bar(fraction, Tone::Accent, theme))
                             .into_any_element()
                     }
                     RuntimeActionState::Succeeded(path) => banner(
@@ -435,7 +448,7 @@ pub fn render_downloads(
         .when(!native_options.is_empty(), |this| {
             this.child(
                 card(theme)
-                    .p(px(22.0))
+                    .p(px(18.0))
                     .flex()
                     .flex_col()
                     .gap(px(12.0))
@@ -485,6 +498,7 @@ pub fn render_downloads(
                                     )
                                     .child(
                                         div()
+                                            .font_family(mono_font_family())
                                             .text_xs()
                                             .text_color(theme.text_primary)
                                             .child(opt.command),

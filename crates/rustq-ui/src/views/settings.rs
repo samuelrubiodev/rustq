@@ -9,7 +9,7 @@ use crate::components::{
     ButtonVariant, Tone, banner, button, card, numeric_stepper, on_app, page_header,
     segmented_option, setting_row,
 };
-use crate::theme::{ThemePalette, Tokens};
+use crate::theme::{ThemePalette, Tokens, mono_font_family};
 
 pub fn render_settings(
     app: &RustQApp,
@@ -30,9 +30,9 @@ pub fn render_settings(
     div()
         .flex()
         .flex_col()
-        .gap(px(22.0))
-        .p(px(28.0))
-        .max_w(px(1040.0))
+        .gap(px(18.0))
+        .p(px(24.0))
+        .max_w(Tokens::PREFS_CANVAS_MAX_W)
         .child(
             div()
                 .flex()
@@ -95,7 +95,7 @@ pub fn render_settings(
         .child(
             // 1. Appearance & Language
             card(theme)
-                .p(px(22.0))
+                .p(px(18.0))
                 .flex()
                 .flex_col()
                 .child(section_title(t.t("settings.section_appearance"), theme))
@@ -153,7 +153,7 @@ pub fn render_settings(
             el.child(
                 // 2. Resolutions (Window vs Guest kept explicitly separate)
                 card(theme)
-                    .p(px(22.0))
+                    .p(px(18.0))
                     .flex()
                     .flex_col()
                     .child(section_title(t.t("settings.section_display"), theme))
@@ -204,7 +204,7 @@ pub fn render_settings(
         .child(
             // 3. Engine & Storage
             card(theme)
-                .p(px(22.0))
+                .p(px(18.0))
                 .flex()
                 .flex_col()
                 .child(section_title(t.t("settings.section_engine"), theme))
@@ -323,7 +323,7 @@ pub fn render_settings(
         .child(
             // 3b. Experience Mode, Strict Policy & compat-kb Sync
             card(theme)
-                .p(px(22.0))
+                .p(px(18.0))
                 .flex()
                 .flex_col()
                 .child(section_title(t.t("settings.section_experience"), theme))
@@ -404,7 +404,7 @@ pub fn render_settings(
                             } else {
                                 t.t("settings.kb_sync_action").to_string()
                             },
-                            Some("icons/refresh.svg"),
+                            Some("icons/refresh-cw.svg"),
                             ButtonVariant::Secondary,
                             theme,
                             on_app(cx, |this, cx| {
@@ -419,7 +419,7 @@ pub fn render_settings(
             el.child(
                 // 4. Default Hardware & Acceleration Resources
                 card(theme)
-                    .p(px(22.0))
+                    .p(px(18.0))
                     .flex()
                     .flex_col()
                     .child(section_title(t.t("settings.section_defaults"), theme))
@@ -614,6 +614,7 @@ fn path_chip(value: String, theme: &ThemePalette) -> impl IntoElement {
         .bg(theme.control_bg)
         .border_1()
         .border_color(theme.border)
+        .font_family(mono_font_family())
         .text_xs()
         .text_color(theme.text_secondary)
         .child(value)

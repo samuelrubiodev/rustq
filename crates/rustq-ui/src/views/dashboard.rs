@@ -2,19 +2,20 @@ use gpui::{Context, IntoElement, SharedString, div, prelude::*, px};
 use rustq_compat::{AuxMediaPlan, DetectedIsoOs};
 use rustq_core::{
     AcceleratorKind, Architecture, AssistMediaPolicy, BootOrder, FirmwareMode, GuestOsProfile,
-    Resolution, TpmModel, VmSpec, format_bytes_human,
+    QemuDetectionReport, Resolution, TpmModel, VmSpec, format_bytes_human,
 };
 
-use crate::app::{InventoryStatusFilter, RustQApp, VmDetailTab};
+use crate::app::{EngineScanState, RustQApp, VmDetailTab};
 use crate::compat_ui::{
-    render_diagnosis_and_recovery_card, render_os_summary_row, render_preflight_banner,
-    tpm_probe_badge,
+    render_decision_trace_panel, render_diagnosis_and_recovery_card, render_os_summary_row,
+    render_preflight_banner, short_os_label, tpm_probe_badge,
 };
 use crate::components::{
-    ButtonVariant, Tone, banner, button, command_preview_row, icon, inspector_row,
-    inspector_section_header, numeric_stepper, on_app, segmented_option, step_slider,
+    ButtonVariant, Tone, badge, banner, button, command_preview_row, honest_bar, icon,
+    numeric_stepper, on_app, preference_group, property_row, property_row_mono, section_header,
+    segmented_control, segmented_option, status_dot, step_slider,
 };
-use crate::theme::{ThemePalette, Tokens};
+use crate::theme::{ThemePalette, Tokens, mono_font_family};
 use crate::views::NavRoute;
 use crate::views::advanced::render_advanced_tab;
 use crate::views::network_logs::{render_logs_tab, render_network_tab};
@@ -40,1670 +41,643 @@ fn accelerator_display(accel: AcceleratorKind, host_accels: &[AcceleratorKind]) 
     }
 }
 
-fn short_tag(vm: &VmSpec, host_accels: &[AcceleratorKind]) -> String {
-    match vm.architecture {
-        Architecture::Aarch64 => "virt".to_string(),
-        Architecture::X86_64 => {
-            let resolved = vm.accelerator.resolve(host_accels);
-            match resolved {
-                AcceleratorKind::Whpx => "WHPX".to_string(),
-                AcceleratorKind::Kvm => "KVM".to_string(),
-                AcceleratorKind::Hvf => "HVF".to_string(),
-                _ => "q35".to_string(),
-            }
-        }
+fn boot_order_label(order: BootOrder, t: &crate::i18n::Translator) -> String {
+    match order {
+        BootOrder::DiskThenIso => t.t("dashboard.boot_disk_iso").to_string(),
+        BootOrder::IsoThenDisk => t.t("dashboard.boot_iso_disk").to_string(),
+        BootOrder::BootMenu => t.t("dashboard.boot_menu").to_string(),
     }
 }
 
-fn build_qemu_preview(app: &RustQApp, vm: &VmSpec) -> String {
-    app.preview_command(vm)
+fn notice_icon(tone: Tone) -> &'static str {
+    match tone {
+        Tone::Danger => "icons/alert-circle.svg",
+        Tone::Warning => "icons/alert-triangle.svg",
+        Tone::Info | Tone::Neutral | Tone::Accent => "icons/info.svg",
+        Tone::Success => "icons/check-circle.svg",
+    }
 }
 
-fn render_inventory_pane(
-    app: &RustQApp,
-    theme: &ThemePalette,
-    cx: &mut Context<RustQApp>,
-) -> impl IntoElement {
-    let t = &app.translator;
-    let filter_query = app
-        .inventory_filter_input
-        .read(cx)
-        .value()
-        .trim()
-        .to_lowercase();
-    let selected_id = app.selected_vm().map(|m| m.id.clone());
-
-    let status_filter = app.inventory_status_filter;
-    let filtered: Vec<&VmSpec> = app
-        .machines
-        .iter()
-        .filter(|vm| {
-            let is_running = app.running_vm_ids.contains(&vm.id);
-            let status_ok = match status_filter {
-                InventoryStatusFilter::All => true,
-                InventoryStatusFilter::Running => is_running,
-                InventoryStatusFilter::Stopped => !is_running,
-            };
-            if !status_ok {
-                return false;
-            }
-            if filter_query.is_empty() {
-                return true;
-            }
-            vm.name.to_lowercase().contains(&filter_query)
-                || vm.id.to_lowercase().contains(&filter_query)
-                || arch_label(vm.architecture)
-                    .to_lowercase()
-                    .contains(&filter_query)
-        })
-        .collect();
-
-    let accent = theme.accent;
-    let accent_hover = theme.accent_hover;
-    let text_on_accent = theme.text_on_accent;
-    let hover_bg = theme.surface_hover;
-
-    div()
-        .w(Tokens::INVENTORY_WIDTH)
-        .h_full()
-        .flex_shrink_0()
-        .flex()
-        .flex_col()
-        .bg(theme.app_bg)
-        .border_r_1()
-        .border_color(theme.border)
-        .child(
-            // Inventory Header: "MÁQUINAS 3" + "+ Nueva"
-            div()
-                .px(px(14.0))
-                .py(px(12.0))
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(8.0))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .child(
-                            div()
-                                .text_size(px(11.0))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(theme.text_muted)
-                                .child(t.t("dashboard.inventory_title").to_string()),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(11.0))
-                                .text_color(theme.text_muted)
-                                .child(app.machines.len().to_string()),
-                        ),
-                )
-                .child(
-                    div()
-                        .id("inventory-new-vm")
-                        .px(px(10.0))
-                        .py(px(5.0))
-                        .rounded(Tokens::RADIUS_SM)
-                        .bg(accent)
-                        .text_xs()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(text_on_accent)
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(accent_hover))
-                        .child(format!("+ {}", t.t("dashboard.action_new_short")))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.navigate(NavRoute::CreateVm, cx);
-                        })),
-                ),
-        )
-        .child(
-            // Search filter input
-            div()
-                .px(px(12.0))
-                .pb(px(10.0))
-                .border_b_1()
-                .border_color(theme.border_subtle)
-                .child(
-                    div()
-                        .w_full()
-                        .px(px(8.0))
-                        .rounded(Tokens::RADIUS_SM)
-                        .bg(theme.control_bg)
-                        .border_1()
-                        .border_color(theme.border)
-                        .flex()
-                        .items_center()
-                        .gap(px(4.0))
-                        .child(icon("icons/search.svg", px(13.0), theme.text_muted))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(app.inventory_filter_input.clone()),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(10.0))
-                                .text_color(theme.text_muted)
-                                .px(px(4.0))
-                                .child("/"),
-                        ),
-                )
-                .child(
-                    div()
-                        .pt(px(8.0))
-                        .flex()
-                        .items_center()
-                        .gap(px(4.0))
-                        .children(
-                            [
-                                (InventoryStatusFilter::All, "dashboard.filter_all"),
-                                (InventoryStatusFilter::Running, "dashboard.filter_running"),
-                                (InventoryStatusFilter::Stopped, "dashboard.filter_stopped"),
-                            ]
-                            .into_iter()
-                            .map(|(f, key)| {
-                                let active = app.inventory_status_filter == f;
-                                div()
-                                    .id(SharedString::from(format!("inv-filter-{key}")))
-                                    .flex_1()
-                                    .py(px(4.0))
-                                    .rounded(Tokens::RADIUS_SM)
-                                    .bg(if active {
-                                        theme.surface_elevated
-                                    } else {
-                                        theme.control_bg
-                                    })
-                                    .border_1()
-                                    .border_color(if active {
-                                        theme.border_strong
-                                    } else {
-                                        theme.border_subtle
-                                    })
-                                    .text_size(px(10.5))
-                                    .font_weight(if active {
-                                        gpui::FontWeight::SEMIBOLD
-                                    } else {
-                                        gpui::FontWeight::NORMAL
-                                    })
-                                    .text_color(if active {
-                                        theme.text_primary
-                                    } else {
-                                        theme.text_muted
-                                    })
-                                    .flex()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .child(t.t(key).to_string())
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.set_inventory_status_filter(f, cx);
-                                    }))
-                            }),
-                        ),
-                ),
-        )
-        .child(
-            // Scrollable VM list
-            div()
-                .id("vm-inventory-scroll")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .py(px(4.0))
-                .children(filtered.into_iter().map(|vm| {
-                    let is_selected = selected_id.as_deref() == Some(vm.id.as_str());
-                    let is_running = app.running_vm_ids.contains(&vm.id);
-                    let is_paused = is_running && app.paused_vm_ids.contains(&vm.id);
-                    let vm_id = vm.id.clone();
-                    let tag = short_tag(vm, &app.capabilities.available_accelerators);
-                    let ram_gib = vm.memory_mib / 1024;
-                    let specs = format!(
-                        "{} vCPU · {} GiB · {}",
-                        vm.cpu_cores,
-                        ram_gib.max(1),
-                        arch_label(vm.architecture)
-                    );
-
-                    div()
-                        .id(SharedString::from(format!("inv-vm-{}", vm.id)))
-                        .relative()
-                        .px(px(14.0))
-                        .py(px(10.0))
-                        .cursor_pointer()
-                        .bg(if is_selected {
-                            theme.surface_elevated
-                        } else {
-                            gpui::transparent_black()
-                        })
-                        .hover(move |s| if is_selected { s } else { s.bg(hover_bg) })
-                        .when(is_selected, |el| {
-                            el.child(
-                                div()
-                                    .absolute()
-                                    .left_0()
-                                    .top_0()
-                                    .bottom_0()
-                                    .w(px(2.0))
-                                    .bg(accent),
-                            )
-                        })
-                        .flex()
-                        .flex_col()
-                        .gap(px(4.0))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .gap(px(8.0))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(8.0))
-                                        .min_w_0()
-                                        .child(if is_running {
-                                            div()
-                                                .size(px(6.0))
-                                                .rounded(px(1.5))
-                                                .bg(if is_paused {
-                                                    theme.warning
-                                                } else {
-                                                    theme.success
-                                                })
-                                                .flex_shrink_0()
-                                        } else {
-                                            div()
-                                                .size(px(6.0))
-                                                .rounded(px(1.5))
-                                                .border_1()
-                                                .border_color(theme.text_muted)
-                                                .flex_shrink_0()
-                                        })
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .font_weight(if is_selected {
-                                                    gpui::FontWeight::SEMIBOLD
-                                                } else {
-                                                    gpui::FontWeight::MEDIUM
-                                                })
-                                                .text_color(if is_selected {
-                                                    theme.text_primary
-                                                } else {
-                                                    theme.text_secondary
-                                                })
-                                                .min_w_0()
-                                                .overflow_hidden()
-                                                .child(vm.name.clone()),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(10.0))
-                                        .text_color(theme.text_muted)
-                                        .flex_shrink_0()
-                                        .child(tag),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .pl(px(14.0))
-                                .text_size(px(11.0))
-                                .text_color(theme.text_muted)
-                                .child(specs),
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.select_vm(vm_id.clone(), cx);
-                        }))
-                })),
-        )
-}
-
+/// Minimalist native empty state when no virtual machines exist or none is selected.
 fn render_empty_workspace(
     app: &RustQApp,
     theme: &ThemePalette,
     cx: &mut Context<RustQApp>,
 ) -> impl IntoElement {
     let t = &app.translator;
+    let (qemu_tone, qemu_text, qemu_missing) = match &app.engine_state {
+        EngineScanState::Scanning => (Tone::Info, t.t("app.engine_scanning").to_string(), false),
+        EngineScanState::Completed(QemuDetectionReport::Found(inst)) => (
+            Tone::Success,
+            format!("QEMU {}", inst.version.trim_start_matches("QEMU ")),
+            false,
+        ),
+        EngineScanState::Completed(QemuDetectionReport::Missing { .. }) => {
+            (Tone::Warning, t.t("app.engine_missing").to_string(), true)
+        }
+    };
 
     div()
-        .flex_1()
-        .min_w_0()
-        .h_full()
+        .size_full()
         .flex()
         .items_center()
         .justify_center()
         .p(px(32.0))
         .child(
             div()
-                .max_w(px(560.0))
+                .max_w(px(420.0))
                 .w_full()
                 .flex()
                 .flex_col()
-                .gap(px(20.0))
+                .items_center()
+                .gap(px(14.0))
                 .child(
                     div()
+                        .size(px(40.0))
+                        .rounded(Tokens::RADIUS_LG)
+                        .bg(theme.surface)
+                        .border_1()
+                        .border_color(theme.border)
                         .flex()
-                        .flex_col()
-                        .gap(px(6.0))
-                        .child(
-                            div()
-                                .text_size(px(11.0))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(theme.accent)
-                                .child(t.t("dashboard.empty_badge").to_string()),
-                        )
-                        .child(
-                            div()
-                                .text_xl()
-                                .font_weight(gpui::FontWeight::BOLD)
-                                .text_color(theme.text_primary)
-                                .child(t.t("dashboard.empty_title").to_string()),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(theme.text_muted)
-                                .child(t.t("dashboard.empty_body").to_string()),
-                        ),
+                        .items_center()
+                        .justify_center()
+                        .child(icon("icons/monitor.svg", px(18.0), theme.text_muted)),
                 )
                 .child(
                     div()
-                        .flex()
-                        .flex_col()
-                        .border_t_1()
-                        .border_color(theme.border)
-                        .child(
-                            div()
-                                .py(px(12.0))
-                                .border_b_1()
-                                .border_color(theme.border_subtle)
-                                .flex()
-                                .items_start()
-                                .gap(px(12.0))
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .font_weight(gpui::FontWeight::BOLD)
-                                        .text_color(theme.accent)
-                                        .child("1"),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .gap(px(2.0))
-                                        .flex_1()
-                                        .min_w_0()
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                .text_color(theme.text_primary)
-                                                .child(
-                                                    t.t("dashboard.empty_step1_title").to_string(),
-                                                ),
-                                        )
-                                        .child(
-                                            div().text_xs().text_color(theme.text_muted).child(
-                                                t.t("dashboard.empty_step1_body").to_string(),
-                                            ),
-                                        ),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .py(px(12.0))
-                                .border_b_1()
-                                .border_color(theme.border_subtle)
-                                .flex()
-                                .items_start()
-                                .gap(px(12.0))
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .font_weight(gpui::FontWeight::BOLD)
-                                        .text_color(theme.accent)
-                                        .child("2"),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .gap(px(2.0))
-                                        .flex_1()
-                                        .min_w_0()
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                .text_color(theme.text_primary)
-                                                .child(
-                                                    t.t("dashboard.empty_step2_title").to_string(),
-                                                ),
-                                        )
-                                        .child(
-                                            div().text_xs().text_color(theme.text_muted).child(
-                                                t.t("dashboard.empty_step2_body").to_string(),
-                                            ),
-                                        ),
-                                ),
-                        ),
+                        .text_base()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme.text_primary)
+                        .child(t.t("dashboard.empty_title").to_string()),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.text_muted)
+                        .text_center()
+                        .child(t.t("dashboard.empty_body").to_string()),
                 )
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(10.0))
-                        .child(button(
-                            "empty-create-vm",
-                            t.t("dashboard.action_create_vm").to_string(),
-                            Some("icons/plus-square.svg"),
-                            ButtonVariant::Primary,
-                            theme,
-                            on_app(cx, |this, cx| {
-                                this.navigate(NavRoute::CreateVm, cx);
-                            }),
-                        ))
-                        .child(button(
-                            "empty-setup-qemu",
-                            t.t("dashboard.action_setup_qemu").to_string(),
-                            Some("icons/download.svg"),
-                            ButtonVariant::Secondary,
-                            theme,
-                            on_app(cx, |this, cx| {
-                                this.navigate(NavRoute::Downloads, cx);
-                            }),
-                        )),
-                ),
+                        .gap(px(8.0))
+                        .px(px(10.0))
+                        .py(px(5.0))
+                        .rounded(Tokens::RADIUS_MD)
+                        .bg(theme.surface)
+                        .border_1()
+                        .border_color(theme.border_subtle)
+                        .child(status_dot(qemu_tone, px(6.0), theme))
+                        .child(
+                            div()
+                                .font_family(mono_font_family())
+                                .text_size(px(11.0))
+                                .text_color(theme.text_secondary)
+                                .child(qemu_text),
+                        )
+                        .when(qemu_missing, |el| {
+                            el.child(button(
+                                "empty-open-downloads",
+                                t.t("nav.downloads").to_string(),
+                                None,
+                                ButtonVariant::Ghost,
+                                theme,
+                                on_app(cx, |this, cx| this.navigate(NavRoute::Downloads, cx)),
+                            ))
+                        }),
+                )
+                .child(div().pt(px(4.0)).child(button(
+                    "empty-create-vm",
+                    t.t("dashboard.action_new_vm").to_string(),
+                    Some("icons/plus.svg"),
+                    ButtonVariant::Primary,
+                    theme,
+                    on_app(cx, |this, cx| this.navigate(NavRoute::CreateVm, cx)),
+                ))),
         )
 }
 
-fn tab_button(
-    id: &'static str,
-    label: SharedString,
-    active: bool,
-    theme: &ThemePalette,
-    tab: VmDetailTab,
-    cx: &mut Context<RustQApp>,
-) -> impl IntoElement {
-    let hover_fg = theme.text_primary;
-    div()
-        .id(id)
-        .py(px(10.0))
-        .cursor_pointer()
-        .text_xs()
-        .font_weight(if active {
-            gpui::FontWeight::SEMIBOLD
-        } else {
-            gpui::FontWeight::MEDIUM
-        })
-        .text_color(if active {
-            theme.text_primary
-        } else {
-            theme.text_muted
-        })
-        .border_b_2()
-        .border_color(if active {
-            theme.accent
-        } else {
-            gpui::transparent_black()
-        })
-        .hover(move |s| s.text_color(hover_fg))
-        .child(label)
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.set_vm_tab(tab, cx);
-        }))
-}
-
+/// Rebuilt Overview tab: inline preflight/diagnostics, compact horizontal Boot & Media strip,
+/// 2-column structured technical property sheet, honest disk usage bar, and Advanced CLI/trace.
 fn render_general_tab(
     app: &RustQApp,
     vm: &VmSpec,
     is_running: bool,
-    is_paused: bool,
     theme: &ThemePalette,
     cx: &mut Context<RustQApp>,
 ) -> impl IntoElement {
     let t = &app.translator;
-    let accel_text = accelerator_display(vm.accelerator, &app.capabilities.available_accelerators);
-    let machine_type = if vm.architecture == Architecture::Aarch64 {
-        "virt"
-    } else {
-        "q35"
-    };
-    let has_iso = vm.iso_path.is_some();
-    let iso_display = vm
+    let advanced_mode = app.saved_settings.advanced_mode;
+    let resolution = app.resolve_compat(vm);
+    let iso_facts = vm.iso_path.as_deref().and_then(|p| app.cached_iso_facts(p));
+    let is_probing = app.is_probing_qemu(vm.architecture);
+    let preflight_expanded = app.expanded_preflight_details.contains(&vm.id);
+    let iso_expanded = app.expanded_iso_details.contains(&vm.id);
+    let has_diagnostics = !resolution.diagnostics.is_empty() || is_probing;
+
+    let iso_label = vm
         .iso_path
         .as_ref()
         .and_then(|p| p.file_name())
         .and_then(|n| n.to_str())
-        .map(str::to_string)
-        .unwrap_or_else(|| t.t("dashboard.no_iso").to_string());
-    let iso_overview_text = if has_iso {
-        iso_display.clone()
-    } else {
-        t.t("dashboard.boot_media_none").to_string()
-    };
-    let iso_action_label = if has_iso {
-        t.t("dashboard.action_change_iso").to_string()
-    } else {
-        t.t("dashboard.action_attach_iso").to_string()
-    };
-    let boot_order_text = if has_iso {
-        t.t("dashboard.boot_order_iso_first").to_string()
-    } else {
-        t.t("dashboard.boot_order_disk_only").to_string()
-    };
-    let res_display = format!(
-        "{} × {} (virtio-vga)",
+        .map(str::to_string);
+
+    let ram_gib = (vm.memory_mib / 1024).max(1);
+    let accel_text = accelerator_display(vm.accelerator, &app.capabilities.available_accelerators);
+    let display_text = format!(
+        "{}×{}",
         vm.guest_resolution.width, vm.guest_resolution.height
     );
-    let resolution = app.resolve_compat(vm);
-    let iso_facts = vm.iso_path.as_deref().and_then(|p| app.cached_iso_facts(p));
-    let is_probing = app.is_probing_qemu(vm.architecture);
-    let preview_provisional = app.is_preview_provisional(vm.architecture);
-    let cmd_preview = build_qemu_preview(app, vm);
-    let cmd_for_copy = cmd_preview.clone();
-    let cmd_for_overview_copy = cmd_preview.clone();
-    let copied_notice = t.t("dashboard.cmd_copied_notice").to_string();
-    let copied_notice_overview = copied_notice.clone();
-    let disk_path_for_folder = vm.disk_path.clone();
-    let disk_filename = vm
-        .disk_path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("disk.qcow2")
-        .to_string();
-    let hover_bg = theme.surface_hover;
-    let qemu_ver = app
-        .detected_qemu()
-        .map(|i| i.version.clone())
-        .unwrap_or_else(|| t.t("app.engine_missing").to_string());
-
-    let host_cpus = u32::from(app.capabilities.logical_cpus).max(1);
-    let cpu_ratio = (vm.cpu_cores as f32 / host_cpus as f32).clamp(0.06, 1.0);
-    let cpu_pct = ((vm.cpu_cores as f32 / host_cpus as f32) * 100.0)
-        .round()
-        .clamp(1.0, 100.0) as u32;
-
-    let ram_gib = vm.memory_mib as f32 / 1024.0;
-    let ram_value_text = if vm.memory_mib.is_multiple_of(1024) {
-        format!("{} GiB", vm.memory_mib / 1024)
-    } else {
-        format!("{ram_gib:.1} GiB")
+    let network_text = format!("{:?} / {}", vm.network.mode, vm.network.model.qemu_device());
+    let firmware_text = match vm.firmware {
+        FirmwareMode::Uefi => "UEFI (OVMF)",
+        FirmwareMode::Bios => "BIOS",
     };
-    let host_ram_gib = app.capabilities.total_memory_gib();
-    let ram_ratio = host_ram_gib
-        .map(|total| (ram_gib / total.max(1) as f32).clamp(0.06, 1.0))
-        .unwrap_or(0.28);
-    let ram_caption = host_ram_gib
-        .map(|total| {
-            format!(
-                "{} {} GiB {}",
-                t.t("create_vm.of_host"),
-                total,
-                t.t("create_vm.on_host")
-            )
-        })
-        .unwrap_or_else(|| {
-            format!(
-                "{} MiB {}",
-                vm.memory_mib,
-                t.t("dashboard.card_ram_assigned")
-            )
-        });
 
-    let vm_id_start = vm.id.clone();
-    let vm_id_pause = vm.id.clone();
-    let vm_id_acpi = vm.id.clone();
-    let vm_id_restart = vm.id.clone();
-    let vm_id_stop = vm.id.clone();
-
-    let (disk_usage_ratio, disk_usage_caption, inspector_disk_usage) =
-        if let Some(info) = &app.selected_disk_info {
-            let ratio = if info.virtual_size_bytes > 0 {
-                (info.actual_size_bytes as f32 / info.virtual_size_bytes as f32).clamp(0.05, 1.0)
-            } else {
-                0.15
-            };
-            let actual = format_bytes_human(info.actual_size_bytes);
-            (
-                ratio,
-                format!("{} · {disk_filename}", actual),
-                format!("{} · {}", actual, info.format),
-            )
+    let (virtual_text, actual_text, disk_ratio, disk_format_text) = if let Some(info) =
+        &app.selected_disk_info
+    {
+        let ratio = if info.virtual_size_bytes > 0 {
+            Some((info.actual_size_bytes as f32 / info.virtual_size_bytes as f32).clamp(0.0, 1.0))
         } else {
-            (
-                0.18,
-                format!("virtio · {disk_filename}"),
-                format!("{} GiB · {}", vm.disk_size_gib, vm.disk_format.as_str()),
-            )
+            None
         };
-    let status_dot_color = if is_paused {
-        theme.warning
-    } else if is_running {
-        theme.success
+        (
+            format_bytes_human(info.virtual_size_bytes),
+            format_bytes_human(info.actual_size_bytes),
+            ratio,
+            info.format.clone(),
+        )
     } else {
-        theme.text_muted
+        (
+            format!("{} GiB", vm.disk_size_gib),
+            "—".to_string(),
+            None,
+            vm.disk_format.as_str().to_string(),
+        )
     };
-    let status_badge_bg = if is_paused {
-        theme.warning_subtle
-    } else if is_running {
-        theme.success_subtle
+
+    let cmd_preview = if advanced_mode && app.show_vm_command {
+        Some(app.preview_command(vm))
     } else {
-        theme.control_bg
+        None
     };
-    let status_badge_border = if is_paused {
-        theme.warning
-    } else if is_running {
-        theme.success
-    } else {
-        theme.border
-    };
-    let status_badge_fg = if is_paused {
-        theme.warning
-    } else if is_running {
-        theme.success
-    } else {
-        theme.text_secondary
-    };
-    let status_badge_text = if is_paused {
-        t.t("dashboard.status_paused").to_string()
-    } else if is_running {
-        t.t("dashboard.status_running").to_string()
-    } else {
-        t.t("dashboard.status_stopped").to_string()
-    };
+
+    let vm_id_for_align = Some(vm.id.clone());
 
     div()
+        .id("vm-general-scroll")
         .flex_1()
         .min_h_0()
-        .flex()
+        .overflow_y_scroll()
+        .px(px(28.0))
+        .py(px(20.0))
         .child(
-            // Left: Coherent VM Overview (Graphical Session, Resource Allocation, Launch Command)
             div()
-                .id("vm-overview-scroll")
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .overflow_y_scroll()
-                .p(px(22.0))
+                .max_w(px(1080.0))
+                .w_full()
                 .flex()
                 .flex_col()
-                .gap(px(16.0))
-                .child(render_preflight_banner(
-                    "dash-preflight",
-                    &resolution,
-                    iso_facts,
-                    Some(vm.id.clone()),
-                    is_probing,
-                    app.expanded_preflight_details.contains("dash-preflight"),
-                    theme,
-                    t,
-                    cx,
-                ))
-                .child(render_diagnosis_and_recovery_card(
-                    "dash-diag",
-                    &vm.id,
-                    app.vm_diagnoses.get(&vm.id),
-                    app.vm_recovery_sessions.get(&vm.id),
-                    app.active_recovery_trial.as_ref(),
-                    app.saved_settings.advanced_mode,
-                    theme,
-                    t,
-                    cx,
-                ))
-                .child(
-                    // 1. Graphical Session & Boot Card
-                    div()
-                        .w_full()
-                        .rounded(Tokens::RADIUS_MD)
-                        .bg(theme.surface)
-                        .border_1()
-                        .border_color(theme.border)
-                        .overflow_hidden()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            // Card header
-                            div()
-                                .px(px(16.0))
-                                .py(px(11.0))
-                                .border_b_1()
-                                .border_color(theme.border_subtle)
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .gap(px(12.0))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(9.0))
-                                        .child(icon(
-                                            "icons/monitor.svg",
-                                            px(14.0),
-                                            if is_running {
-                                                theme.success
-                                            } else {
-                                                theme.accent
-                                            },
-                                        ))
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                .text_color(theme.text_primary)
-                                                .child(t.t("dashboard.session_title").to_string()),
-                                        )
-                                        .child(
-                                            div()
-                                                .px(px(7.0))
-                                                .py(px(2.0))
-                                                .rounded(px(999.0))
-                                                .bg(status_badge_bg)
-                                                .border_1()
-                                                .border_color(status_badge_border)
-                                                .flex()
-                                                .items_center()
-                                                .gap(px(5.0))
-                                                .child(
-                                                    div()
-                                                        .size(px(5.0))
-                                                        .rounded(px(999.0))
-                                                        .bg(status_dot_color),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .text_size(px(10.0))
-                                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                                        .text_color(status_badge_fg)
-                                                        .child(status_badge_text),
-                                                ),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(11.0))
-                                        .text_color(theme.text_muted)
-                                        .child(if app.saved_settings.advanced_mode {
-                                            format!(
-                                                "{}×{} · virtio-vga",
-                                                vm.guest_resolution.width,
-                                                vm.guest_resolution.height
-                                            )
-                                        } else {
-                                            format!(
-                                                "{}×{}",
-                                                vm.guest_resolution.width,
-                                                vm.guest_resolution.height
-                                            )
-                                        }),
-                                ),
-                        )
-                        .child(
-                            // Card body
-                            div()
-                                .p(px(16.0))
-                                .flex()
-                                .flex_col()
-                                .gap(px(14.0))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .gap(px(4.0))
-                                        .child(
-                                            div()
-                                                .text_sm()
-                                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                .text_color(theme.text_primary)
-                                                .child(if is_paused {
-                                                    t.t("dashboard.session_paused_title")
-                                                        .to_string()
-                                                } else if is_running {
-                                                    t.t("dashboard.session_running_title")
-                                                        .to_string()
-                                                } else {
-                                                    t.t("dashboard.session_stopped_title")
-                                                        .to_string()
-                                                }),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(theme.text_secondary)
-                                                .child(if is_paused {
-                                                    t.t("dashboard.session_paused_desc")
-                                                        .to_string()
-                                                } else if is_running {
-                                                    t.t("dashboard.session_running_desc")
-                                                        .to_string()
-                                                } else {
-                                                    t.t("dashboard.session_stopped_desc")
-                                                        .to_string()
-                                                }),
-                                        ),
-                                )
-                                .child(
-                                    // Boot order & installation media strip
-                                    div()
-                                        .w_full()
-                                        .rounded(Tokens::RADIUS_SM)
-                                        .bg(theme.control_bg)
-                                        .border_1()
-                                        .border_color(theme.border_subtle)
-                                        .px(px(14.0))
-                                        .py(px(10.0))
-                                        .flex()
-                                        .flex_col()
-                                        .gap(px(8.0))
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .justify_between()
-                                                .gap(px(12.0))
-                                                .child(
-                                                    div()
-                                                        .text_xs()
-                                                        .text_color(theme.text_muted)
-                                                        .child(
-                                                            t.t("dashboard.boot_order_label")
-                                                                .to_string(),
-                                                        ),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .text_xs()
-                                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                                        .text_color(if has_iso {
-                                                            theme.accent
-                                                        } else {
-                                                            theme.text_primary
-                                                        })
-                                                        .child(boot_order_text),
-                                                ),
-                                        )
-                                        .child(div().w_full().h(px(1.0)).bg(theme.border_subtle))
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .justify_between()
-                                                .gap(px(12.0))
-                                                .child(
-                                                    div()
-                                                        .flex()
-                                                        .items_center()
-                                                        .gap(px(7.0))
-                                                        .min_w_0()
-                                                        .child(icon(
-                                                            "icons/disc.svg",
-                                                            px(13.0),
-                                                            if has_iso {
-                                                                theme.text_secondary
-                                                            } else {
-                                                                theme.text_muted
-                                                            },
-                                                        ))
-                                                        .child(
-                                                            div()
-                                                                .text_xs()
-                                                                .text_color(theme.text_muted)
-                                                                .child(
-                                                                    t.t("dashboard.boot_media_label")
-                                                                        .to_string(),
-                                                                ),
-                                                        )
-                                                        .child(
-                                                            div()
-                                                                .text_xs()
-                                                                .font_weight(
-                                                                    gpui::FontWeight::MEDIUM,
-                                                                )
-                                                                .text_color(if has_iso {
-                                                                    theme.text_primary
-                                                                } else {
-                                                                    theme.text_secondary
-                                                                })
-                                                                .child(iso_overview_text),
-                                                        ),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .id("overview-manage-iso")
-                                                        .text_xs()
-                                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                                        .text_color(theme.accent)
-                                                        .cursor_pointer()
-                                                        .hover(|s| s.opacity(0.85))
-                                                        .child(iso_action_label)
-                                                        .on_click(cx.listener(|this, _, _, cx| {
-                                                            this.set_vm_tab(
-                                                                VmDetailTab::Storage,
-                                                                cx,
-                                                            );
-                                                        })),
-                                                ),
-                                        ),
-                                )
-                                .child(
-                                    // Action row
-                                    div()
-                                        .flex()
-                                        .flex_wrap()
-                                        .items_center()
-                                        .gap(px(8.0))
-                                        .when(!is_running, |row| {
-                                            row.child(button(
-                                                "overview-start-vm",
-                                                t.t("dashboard.action_start").to_string(),
-                                                Some("icons/play.svg"),
-                                                ButtonVariant::Primary,
-                                                theme,
-                                                on_app(cx, move |this, cx| {
-                                                    this.start_vm(vm_id_start.clone(), cx);
-                                                }),
-                                            ))
-                                        })
-                                        .when(is_running, |row| {
-                                            row.child(button(
-                                                "overview-pause-vm",
-                                                if is_paused {
-                                                    t.t("dashboard.action_resume").to_string()
-                                                } else {
-                                                    t.t("dashboard.action_pause").to_string()
-                                                },
-                                                Some(if is_paused {
-                                                    "icons/play.svg"
-                                                } else {
-                                                    "icons/minus.svg"
-                                                }),
-                                                ButtonVariant::Secondary,
-                                                theme,
-                                                on_app(cx, move |this, cx| {
-                                                    this.pause_or_resume_vm(vm_id_pause.clone(), cx);
-                                                }),
-                                            ))
-                                            .child(button(
-                                                "overview-acpi-vm",
-                                                t.t("dashboard.action_shutdown_acpi").to_string(),
-                                                Some("icons/square.svg"),
-                                                ButtonVariant::Secondary,
-                                                theme,
-                                                on_app(cx, move |this, cx| {
-                                                    this.shutdown_vm_acpi(vm_id_acpi.clone(), cx);
-                                                }),
-                                            ))
-                                            .child(button(
-                                                "overview-restart-vm",
-                                                t.t("dashboard.action_reset_qmp").to_string(),
-                                                Some("icons/refresh-cw.svg"),
-                                                ButtonVariant::Secondary,
-                                                theme,
-                                                on_app(cx, move |this, cx| {
-                                                    this.reset_vm_qmp(vm_id_restart.clone(), cx);
-                                                }),
-                                            ))
-                                            .child(button(
-                                                "overview-stop-vm",
-                                                t.t("dashboard.action_force_stop").to_string(),
-                                                Some("icons/square.svg"),
-                                                ButtonVariant::Danger,
-                                                theme,
-                                                on_app(cx, move |this, cx| {
-                                                    this.stop_vm(vm_id_stop.clone(), cx);
-                                                }),
-                                            ))
-                                        })
-                                        .child(button(
-                                            "overview-edit-hardware",
-                                            t.t("dashboard.action_edit_hardware").to_string(),
-                                            Some("icons/cpu.svg"),
-                                            ButtonVariant::Secondary,
-                                            theme,
-                                            on_app(cx, |this, cx| {
-                                                this.set_vm_tab(VmDetailTab::Hardware, cx);
-                                            }),
-                                        ))
-                                        .child(button(
-                                            "overview-open-storage",
-                                            t.t("dashboard.action_manage_storage").to_string(),
-                                            Some("icons/hard-drive.svg"),
-                                            ButtonVariant::Secondary,
-                                            theme,
-                                            on_app(cx, |this, cx| {
-                                                this.set_vm_tab(VmDetailTab::Storage, cx);
-                                            }),
-                                        )),
-                                ),
-                        ),
-                )
-                .child(
-                    // 2. Resource Allocation Strip (3 industrial cards)
-                    div()
-                        .w_full()
-                        .flex()
-                        .gap(px(12.0))
-                        .child(
-                            // CPU Card
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .p(px(14.0))
-                                .rounded(Tokens::RADIUS_MD)
-                                .bg(theme.surface)
-                                .border_1()
-                                .border_color(theme.border)
-                                .flex()
-                                .flex_col()
-                                .gap(px(8.0))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .child(
-                                            div()
-                                                .text_size(px(10.0))
-                                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                .text_color(theme.text_muted)
-                                                .child(t.t("dashboard.card_cpu_label").to_string()),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(px(10.0))
-                                                .text_color(theme.text_muted)
-                                                .child(format!("{cpu_pct}%")),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .text_lg()
-                                        .font_weight(gpui::FontWeight::BOLD)
-                                        .text_color(theme.text_primary)
-                                        .child(format!("{} vCPU", vm.cpu_cores)),
-                                )
-                                .child(
-                                    div()
-                                        .w_full()
-                                        .h(px(4.0))
-                                        .rounded(px(999.0))
-                                        .bg(theme.border)
-                                        .overflow_hidden()
-                                        .child(
-                                            div()
-                                                .h_full()
-                                                .w(gpui::relative(cpu_ratio))
-                                                .rounded(px(999.0))
-                                                .bg(theme.accent),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(11.0))
-                                        .text_color(theme.text_muted)
-                                        .child(format!(
-                                            "{} {} {}",
-                                            t.t("create_vm.of_host"),
-                                            host_cpus,
-                                            t.t("create_vm.on_host")
-                                        )),
-                                ),
-                        )
-                        .child(
-                            // RAM Card
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .p(px(14.0))
-                                .rounded(Tokens::RADIUS_MD)
-                                .bg(theme.surface)
-                                .border_1()
-                                .border_color(theme.border)
-                                .flex()
-                                .flex_col()
-                                .gap(px(8.0))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .child(
-                                            div()
-                                                .text_size(px(10.0))
-                                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                .text_color(theme.text_muted)
-                                                .child(t.t("dashboard.card_ram_label").to_string()),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(px(10.0))
-                                                .text_color(theme.text_muted)
-                                                .child(format!("{} MiB", vm.memory_mib)),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .text_lg()
-                                        .font_weight(gpui::FontWeight::BOLD)
-                                        .text_color(theme.text_primary)
-                                        .child(ram_value_text),
-                                )
-                                .child(
-                                    div()
-                                        .w_full()
-                                        .h(px(4.0))
-                                        .rounded(px(999.0))
-                                        .bg(theme.border)
-                                        .overflow_hidden()
-                                        .child(
-                                            div()
-                                                .h_full()
-                                                .w(gpui::relative(ram_ratio))
-                                                .rounded(px(999.0))
-                                                .bg(theme.accent),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(11.0))
-                                        .text_color(theme.text_muted)
-                                        .child(ram_caption),
-                                ),
-                        )
-                        .child(
-                            // Disk Card
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .p(px(14.0))
-                                .rounded(Tokens::RADIUS_MD)
-                                .bg(theme.surface)
-                                .border_1()
-                                .border_color(theme.border)
-                                .flex()
-                                .flex_col()
-                                .gap(px(8.0))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .child(
-                                            div()
-                                                .text_size(px(10.0))
-                                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                .text_color(theme.text_muted)
-                                                .child(
-                                                    t.t("dashboard.card_disk_label").to_string(),
-                                                ),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(px(10.0))
-                                                .text_color(theme.text_muted)
-                                                .child(vm.disk_format.as_str().to_string()),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .text_lg()
-                                        .font_weight(gpui::FontWeight::BOLD)
-                                        .text_color(theme.text_primary)
-                                        .child(format!("{} GiB", vm.disk_size_gib)),
-                                )
-                                .child(
-                                    div()
-                                        .w_full()
-                                        .h(px(4.0))
-                                        .rounded(px(999.0))
-                                        .bg(theme.border)
-                                        .overflow_hidden()
-                                        .child(
-                                            div()
-                                                .h_full()
-                                                .w(gpui::relative(disk_usage_ratio))
-                                                .rounded(px(999.0))
-                                                .bg(theme.accent),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(11.0))
-                                        .text_color(theme.text_muted)
-                                        .child(disk_usage_caption),
-                                ),
-                        ),
-                )
-                .when(app.saved_settings.advanced_mode, |el| {
-                    el.child(
-                    // 3. QEMU Launch Command Card (honest, collapsible, no fake terminal)
-                    div()
-                        .w_full()
-                        .rounded(Tokens::RADIUS_MD)
-                        .bg(theme.surface)
-                        .border_1()
-                        .border_color(theme.border)
-                        .overflow_hidden()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .px(px(16.0))
-                                .py(px(11.0))
-                                .border_b_1()
-                                .border_color(theme.border_subtle)
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .gap(px(12.0))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(8.0))
-                                        .child(icon("icons/terminal.svg", px(13.0), theme.accent))
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                .text_color(theme.text_primary)
-                                                .child(
-                                                    t.t("dashboard.launch_cmd_title").to_string(),
-                                                ),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(px(11.0))
-                                                .text_color(theme.text_muted)
-                                                .child(format!(
-                                                    "QEMU {qemu_ver} · {machine_type} · {accel_text}"
-                                                )),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(12.0))
-                                        .child(
-                                            div()
-                                                .id("display-toggle-cmd")
-                                                .text_xs()
-                                                .font_weight(gpui::FontWeight::MEDIUM)
-                                                .text_color(theme.text_secondary)
-                                                .cursor_pointer()
-                                                .hover(|s| s.text_color(theme.text_primary))
-                                                .child(if app.show_vm_command {
-                                                    t.t("dashboard.action_hide").to_string()
-                                                } else {
-                                                    t.t("dashboard.action_show").to_string()
-                                                })
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.toggle_vm_command(cx);
-                                                })),
-                                        )
-                                        .child(
-                                            div()
-                                                .id("overview-copy-qemu-cmd")
-                                                .text_xs()
-                                                .font_weight(gpui::FontWeight::MEDIUM)
-                                                .text_color(theme.accent)
-                                                .cursor_pointer()
-                                                .hover(|s| s.opacity(0.85))
-                                                .child(t.t("dashboard.action_copy").to_string())
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    this.copy_to_clipboard(
-                                                        cmd_for_overview_copy.clone(),
-                                                        copied_notice_overview.clone(),
-                                                        false,
-                                                        cx,
-                                                    );
-                                                })),
-                                        ),
-                                ),
-                        )
-                        .child(if app.show_vm_command {
-                            div()
-                                .p(px(14.0))
-                                .bg(theme.control_bg)
-                                .text_size(px(11.0))
-                                .text_color(theme.text_secondary)
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .gap(px(6.0))
-                                        .child(cmd_preview)
-                                        .when(preview_provisional, |el| {
-                                            el.child(
-                                                div()
-                                                    .text_size(px(10.0))
-                                                    .text_color(theme.warning)
-                                                    .child(
-                                                        t.t("compat.provisional_preview_note")
-                                                            .to_string(),
-                                                    ),
-                                            )
-                                        })
-                                        .child(
-                                            div()
-                                                .text_size(px(10.0))
-                                                .text_color(theme.text_muted)
-                                                .child(t.t("compat.qmp_dynamic_note").to_string()),
-                                        ),
-                                )
-                                .into_any_element()
-                        } else {
-                            div()
-                                .px(px(16.0))
-                                .py(px(11.0))
-                                .text_xs()
-                                .text_color(theme.text_muted)
-                                .child(t.t("dashboard.launch_cmd_collapsed_hint").to_string())
-                                .into_any_element()
-                        }),
-                    )
-                }),
-        )
-        .child(
-            // Right: Technical Inspector Column
-            div()
-                .id("vm-inspector-scroll")
-                .w(Tokens::INSPECTOR_WIDTH)
-                .flex_shrink_0()
-                .h_full()
-                .overflow_y_scroll()
-                .border_l_1()
-                .border_color(theme.border)
-                .p(px(20.0))
-                .flex()
-                .flex_col()
-                .gap(px(18.0))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .child(inspector_section_header(
-                            t.t("dashboard.section_hardware").to_string(),
-                            theme,
-                        ))
-                        .child(render_os_summary_row(
-                            "dash-iso",
-                            vm.guest_os,
-                            iso_facts,
-                            app.expanded_iso_details.contains("dash-iso"),
-                            Some(vm.id.clone()),
+                .gap(px(20.0))
+                .when(has_diagnostics, |el| {
+                    el.child(render_preflight_banner(
+                        "dash-preflight",
+                        &resolution,
+                        iso_facts,
+                        Some(vm.id.clone()),
+                        is_probing,
+                        preflight_expanded,
+                        theme,
+                        t,
+                        cx,
+                    ))
+                })
+                .when(
+                    app.vm_diagnoses.contains_key(&vm.id)
+                        || app.vm_recovery_sessions.contains_key(&vm.id)
+                        || app
+                            .active_recovery_trial
+                            .as_ref()
+                            .is_some_and(|trial| trial.vm_id == vm.id),
+                    |el| {
+                        el.child(render_diagnosis_and_recovery_card(
+                            "dash-diag",
+                            &vm.id,
+                            app.vm_diagnoses.get(&vm.id),
+                            app.vm_recovery_sessions.get(&vm.id),
+                            app.active_recovery_trial.as_ref(),
+                            advanced_mode,
                             theme,
                             t,
                             cx,
                         ))
-                        .when(app.saved_settings.advanced_mode, |el| {
-                            el.child(inspector_row(
-                                t.t("dashboard.field_arch").to_string(),
-                                arch_label(vm.architecture).to_string(),
-                                None,
-                                theme,
-                            ))
-                            .child(inspector_row(
-                                t.t("dashboard.field_machine").to_string(),
-                                machine_type.to_string(),
-                                None,
-                                theme,
-                            ))
-                            .child(inspector_row(
-                                t.t("dashboard.field_accel").to_string(),
-                                accel_text,
-                                Some(theme.success),
-                                theme,
-                            ))
-                        })
-                        .child(inspector_row(
-                            t.t("dashboard.field_cpu").to_string(),
-                            format!("{} vCPU", vm.cpu_cores),
-                            None,
-                            theme,
-                        ))
-                        .child(inspector_row(
-                            t.t("dashboard.field_ram").to_string(),
-                            if app.saved_settings.advanced_mode {
-                                format!("{} MiB", vm.memory_mib)
-                            } else {
-                                format!("{} GiB", (vm.memory_mib / 1024).max(1))
-                            },
-                            None,
-                            theme,
-                        ))
-                        .when(app.saved_settings.advanced_mode, |el| {
-                            el.child(inspector_row(
-                                t.t("dashboard.field_security").to_string(),
-                                {
-                                    let mut tags = vec![vm.firmware.label().to_string()];
-                                    if vm.security.secure_boot {
-                                        tags.push("Secure Boot".into());
-                                    }
-                                    if vm.security.tpm_enabled {
-                                        tags.push("TPM 2.0".into());
-                                    }
-                                    tags.join(" · ")
-                                },
-                                None,
-                                theme,
-                            ))
-                        }),
+                    },
                 )
                 .child(
+                    // Compact horizontal Boot & Media strip (replaces hero card + nested box)
                     div()
+                        .w_full()
+                        .px(px(16.0))
+                        .py(px(10.0))
+                        .rounded(Tokens::RADIUS_LG)
+                        .bg(theme.surface)
+                        .border_1()
+                        .border_color(theme.border)
                         .flex()
-                        .flex_col()
-                        .child(inspector_section_header(
-                            t.t("dashboard.section_storage").to_string(),
-                            theme,
-                        ))
-                        .child(inspector_row(
-                            t.t("dashboard.field_disk").to_string(),
-                            if app.saved_settings.advanced_mode {
-                                format!("{} GiB · {}", vm.disk_size_gib, vm.disk_format.as_str())
-                            } else {
-                                format!("{} GiB", vm.disk_size_gib)
-                            },
-                            None,
-                            theme,
-                        ))
-                        .when(app.saved_settings.advanced_mode, |el| {
-                            el.child(inspector_row(
-                                t.t("dashboard.field_actual_size").to_string(),
-                                inspector_disk_usage,
-                                None,
-                                theme,
-                            ))
-                        })
-                        .when(!vm.extra_disks.is_empty(), |el| {
-                            el.child(inspector_row(
-                                t.t("dashboard.field_extra_disks").to_string(),
-                                vm.extra_disks.len().to_string(),
-                                None,
-                                theme,
-                            ))
-                        })
-                        .child(inspector_row(
-                            t.t("dashboard.field_iso").to_string(),
-                            iso_display,
-                            None,
-                            theme,
-                        )),
-                )
-                .when(app.saved_settings.advanced_mode, |el| {
-                    el.child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .child(inspector_section_header(
-                                t.t("dashboard.section_network").to_string(),
-                                theme,
-                            ))
-                            .child(inspector_row(
-                                t.t("dashboard.field_nic").to_string(),
-                                "user · e1000".to_string(),
-                                None,
-                                theme,
-                            ))
-                            .child(inspector_row(
-                                t.t("dashboard.field_resolution").to_string(),
-                                res_display,
-                                None,
-                                theme,
-                            )),
-                    )
-                })
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.0))
-                        .child(inspector_section_header(
-                            t.t("dashboard.section_utilities").to_string(),
-                            theme,
-                        ))
-                        .when(app.saved_settings.advanced_mode, |el| {
-                            el.child(command_preview_row(
-                                "inspector-copy-qemu-cmd",
-                                t.t("dashboard.view_command").to_string(),
-                                t.t("dashboard.action_copy").to_string(),
-                                theme,
-                                on_app(cx, move |this, cx| {
-                                    this.show_vm_command = true;
-                                    this.copy_to_clipboard(
-                                        cmd_for_copy.clone(),
-                                        copied_notice.clone(),
-                                        false,
-                                        cx,
-                                    );
-                                }),
-                            ))
-                        })
+                        .items_center()
+                        .justify_between()
+                        .gap(px(16.0))
                         .child(
                             div()
-                                .id("inspector-open-folder")
-                                .w_full()
                                 .flex()
                                 .items_center()
-                                .justify_between()
-                                .px(px(12.0))
-                                .py(px(9.0))
-                                .rounded(Tokens::RADIUS_MD)
-                                .bg(theme.control_bg)
-                                .border_1()
-                                .border_color(theme.border)
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(hover_bg))
+                                .gap(px(16.0))
+                                .flex_1()
+                                .min_w_0()
                                 .child(
                                     div()
                                         .flex()
-                                        .items_center()
-                                        .gap(px(8.0))
-                                        .child(icon(
-                                            "icons/folder.svg",
-                                            px(14.0),
-                                            theme.text_secondary,
-                                        ))
+                                        .flex_col()
+                                        .gap(px(2.0))
+                                        .flex_shrink_0()
+                                        .child(
+                                            div()
+                                                .text_size(px(10.5))
+                                                .text_color(theme.text_muted)
+                                                .child(
+                                                    t.t("dashboard.boot_order_label").to_string(),
+                                                ),
+                                        )
                                         .child(
                                             div()
                                                 .text_xs()
                                                 .font_weight(gpui::FontWeight::MEDIUM)
                                                 .text_color(theme.text_primary)
-                                                .child(t.t("dashboard.open_folder").to_string()),
+                                                .child(boot_order_label(vm.boot_order, t)),
                                         ),
                                 )
+                                .child(div().w(px(1.0)).h(px(24.0)).bg(theme.border_subtle))
                                 .child(
                                     div()
-                                        .text_xs()
-                                        .text_color(theme.text_muted)
-                                        .child(t.t("dashboard.action_open").to_string()),
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(2.0))
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child(
+                                            div()
+                                                .text_size(px(10.5))
+                                                .text_color(theme.text_muted)
+                                                .child(t.t("dashboard.field_iso").to_string()),
+                                        )
+                                        .child(
+                                            div()
+                                                .font_family(mono_font_family())
+                                                .text_size(px(11.5))
+                                                .text_color(if iso_label.is_some() {
+                                                    theme.text_primary
+                                                } else {
+                                                    theme.text_muted
+                                                })
+                                                .truncate()
+                                                .child(iso_label.unwrap_or_else(|| {
+                                                    t.t("dashboard.boot_media_none").to_string()
+                                                })),
+                                        ),
                                 )
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.open_vm_folder(disk_path_for_folder.clone(), cx);
-                                })),
+                                .child(div().w(px(1.0)).h(px(24.0)).bg(theme.border_subtle))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(2.0))
+                                        .flex_shrink_0()
+                                        .child(
+                                            div()
+                                                .text_size(px(10.5))
+                                                .text_color(theme.text_muted)
+                                                .child(t.t("dashboard.field_accel").to_string()),
+                                        )
+                                        .child(
+                                            div()
+                                                .font_family(mono_font_family())
+                                                .text_size(px(11.5))
+                                                .text_color(theme.text_primary)
+                                                .child(accel_text.clone()),
+                                        ),
+                                )
+                                .child(div().w(px(1.0)).h(px(24.0)).bg(theme.border_subtle))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(2.0))
+                                        .flex_shrink_0()
+                                        .child(
+                                            div()
+                                                .text_size(px(10.5))
+                                                .text_color(theme.text_muted)
+                                                .child(
+                                                    t.t("dashboard.field_resolution").to_string(),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .font_family(mono_font_family())
+                                                .text_size(px(11.5))
+                                                .text_color(theme.text_primary)
+                                                .child(display_text.clone()),
+                                        ),
+                                ),
                         )
-                        .child({
-                            let confirming_delete =
-                                app.confirm_delete_vm_id.as_deref() == Some(vm.id.as_str());
-                            let vm_id_request = vm.id.clone();
-                            let vm_id_confirm = vm.id.clone();
-                            let danger_hover = theme.danger_subtle;
-                            if confirming_delete {
-                                div()
-                                    .w_full()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(8.0))
-                                    .child(button(
-                                        "inspector-confirm-delete",
-                                        t.t("dashboard.action_confirm_delete").to_string(),
-                                        Some("icons/trash.svg"),
-                                        ButtonVariant::Danger,
-                                        theme,
-                                        on_app(cx, move |this, cx| {
-                                            this.confirm_delete_vm(vm_id_confirm.clone(), cx);
-                                        }),
-                                    ))
-                                    .child(button(
-                                        "inspector-cancel-delete",
-                                        t.t("dashboard.action_cancel").to_string(),
-                                        None,
-                                        ButtonVariant::Secondary,
-                                        theme,
-                                        on_app(cx, |this, cx| this.cancel_delete_vm(cx)),
-                                    ))
-                                    .into_any_element()
-                            } else {
-                                div()
-                                    .id("inspector-request-delete")
-                                    .w_full()
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .px(px(12.0))
-                                    .py(px(9.0))
-                                    .rounded(Tokens::RADIUS_MD)
-                                    .bg(theme.control_bg)
-                                    .border_1()
-                                    .border_color(theme.border)
-                                    .cursor_pointer()
-                                    .hover(move |s| s.bg(danger_hover))
-                                    .child(
+                        .when(!is_running, |el| {
+                            el.child(button(
+                                "overview-attach-iso",
+                                t.t("dashboard.action_attach_iso").to_string(),
+                                Some("icons/disc.svg"),
+                                ButtonVariant::Secondary,
+                                theme,
+                                on_app(cx, |this, cx| {
+                                    this.set_vm_tab(VmDetailTab::Storage, cx);
+                                }),
+                            ))
+                        }),
+                )
+                .child(
+                    // 2-Column Structured Technical Property Sheet (zero fake KPI cards)
+                    div()
+                        .w_full()
+                        .flex()
+                        .gap(px(24.0))
+                        .items_start()
+                        .child(
+                            // Left Column: Compute & System
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(px(4.0))
+                                .child(section_header(
+                                    t.t("dashboard.section_hardware").to_string(),
+                                    Some(
+                                        button(
+                                            "overview-jump-hardware",
+                                            t.t("dashboard.tab_hardware").to_string(),
+                                            None,
+                                            ButtonVariant::Ghost,
+                                            theme,
+                                            on_app(cx, |this, cx| {
+                                                this.set_vm_tab(VmDetailTab::Hardware, cx);
+                                            }),
+                                        )
+                                        .into_any_element(),
+                                    ),
+                                    theme,
+                                ))
+                                .child(preference_group(
+                                    {
+                                        let mut rows = vec![
+                                            div()
+                                                .py(px(6.0))
+                                                .border_b_1()
+                                                .border_color(theme.border_subtle)
+                                                .child(render_os_summary_row(
+                                                    "dash-os",
+                                                    vm.guest_os,
+                                                    iso_facts,
+                                                    iso_expanded,
+                                                    vm_id_for_align,
+                                                    theme,
+                                                    t,
+                                                    cx,
+                                                ))
+                                                .into_any_element(),
+                                            property_row_mono(
+                                                t.t("dashboard.field_arch").to_string(),
+                                                arch_label(vm.architecture),
+                                                None,
+                                                theme,
+                                            )
+                                            .into_any_element(),
+                                            property_row_mono(
+                                                t.t("dashboard.field_cpu").to_string(),
+                                                format!(
+                                                    "{} vCPU / {} host",
+                                                    vm.cpu_cores, app.capabilities.logical_cpus
+                                                ),
+                                                None,
+                                                theme,
+                                            )
+                                            .into_any_element(),
+                                            property_row_mono(
+                                                t.t("dashboard.field_ram").to_string(),
+                                                format!("{ram_gib} GiB ({} MiB)", vm.memory_mib),
+                                                None,
+                                                theme,
+                                            )
+                                            .into_any_element(),
+                                            property_row_mono(
+                                                t.t("dashboard.field_accel").to_string(),
+                                                accel_text,
+                                                None,
+                                                theme,
+                                            )
+                                            .into_any_element(),
+                                            property_row_mono(
+                                                t.t("dashboard.section_network").to_string(),
+                                                network_text,
+                                                None,
+                                                theme,
+                                            )
+                                            .into_any_element(),
+                                        ];
+                                        if advanced_mode {
+                                            rows.push(
+                                                property_row(
+                                                    t.t("dashboard.field_firmware").to_string(),
+                                                    firmware_text,
+                                                    None,
+                                                    theme,
+                                                )
+                                                .into_any_element(),
+                                            );
+                                            rows.push(
+                                                property_row(
+                                                    "TPM 2.0",
+                                                    if vm.security.tpm_enabled {
+                                                        format!("{:?}", vm.security.tpm_model)
+                                                    } else {
+                                                        t.t("settings.toggle_disabled").to_string()
+                                                    },
+                                                    None,
+                                                    theme,
+                                                )
+                                                .into_any_element(),
+                                            );
+                                        }
+                                        rows
+                                    },
+                                    theme,
+                                )),
+                        )
+                        .child(
+                            // Right Column: Storage & Disk Footprint
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(px(4.0))
+                                .child(section_header(
+                                    t.t("dashboard.section_storage").to_string(),
+                                    Some(
+                                        button(
+                                            "overview-jump-storage",
+                                            t.t("dashboard.tab_storage").to_string(),
+                                            None,
+                                            ButtonVariant::Ghost,
+                                            theme,
+                                            on_app(cx, |this, cx| {
+                                                this.set_vm_tab(VmDetailTab::Storage, cx);
+                                            }),
+                                        )
+                                        .into_any_element(),
+                                    ),
+                                    theme,
+                                ))
+                                .child(preference_group(
+                                    vec![
                                         div()
+                                            .py(px(10.0))
+                                            .border_b_1()
+                                            .border_color(theme.border_subtle)
                                             .flex()
-                                            .items_center()
-                                            .gap(px(8.0))
-                                            .child(icon(
-                                                "icons/trash.svg",
-                                                px(14.0),
-                                                theme.danger,
-                                            ))
+                                            .flex_col()
+                                            .gap(px(6.0))
                                             .child(
                                                 div()
-                                                    .text_xs()
-                                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                                    .text_color(theme.danger)
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_between()
                                                     .child(
-                                                        t.t("dashboard.action_delete_vm")
-                                                            .to_string(),
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(theme.text_muted)
+                                                            .child(
+                                                                t.t("dashboard.card_disk_label")
+                                                                    .to_string(),
+                                                            ),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .font_family(mono_font_family())
+                                                            .text_size(px(11.5))
+                                                            .text_color(theme.text_primary)
+                                                            .child(format!(
+                                                                "{actual_text} / {virtual_text}"
+                                                            )),
                                                     ),
-                                            ),
-                                    )
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.request_delete_vm(vm_id_request.clone(), cx);
-                                    }))
-                                    .into_any_element()
-                            }
-                        }),
-                ),
+                                            )
+                                            .child(honest_bar(disk_ratio, Tone::Accent, theme))
+                                            .into_any_element(),
+                                        property_row_mono(
+                                            t.t("dashboard.field_disk_format").to_string(),
+                                            disk_format_text,
+                                            None,
+                                            theme,
+                                        )
+                                        .into_any_element(),
+                                        property_row(
+                                            t.t("dashboard.field_firmware").to_string(),
+                                            firmware_text,
+                                            None,
+                                            theme,
+                                        )
+                                        .into_any_element(),
+                                        property_row_mono(
+                                            t.t("dashboard.section_extra_disks").to_string(),
+                                            vm.extra_disks.len().to_string(),
+                                            None,
+                                            theme,
+                                        )
+                                        .into_any_element(),
+                                        property_row_mono(
+                                            t.t("dashboard.field_resolution").to_string(),
+                                            display_text,
+                                            None,
+                                            theme,
+                                        )
+                                        .into_any_element(),
+                                    ],
+                                    theme,
+                                )),
+                        ),
+                )
+                .when(advanced_mode, |el| {
+                    el.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(10.0))
+                            .child(command_preview_row(
+                                "dash-toggle-command",
+                                t.t("dashboard.launch_cmd_title").to_string(),
+                                if app.show_vm_command {
+                                    t.t("dashboard.action_hide").to_string()
+                                } else {
+                                    t.t("dashboard.action_show").to_string()
+                                },
+                                theme,
+                                on_app(cx, |this, cx| this.toggle_vm_command(cx)),
+                            ))
+                            .when_some(cmd_preview, |block, cmd| {
+                                let cmd_copy = cmd.clone();
+                                let copied_notice = t.t("dashboard.cmd_copied_notice").to_string();
+                                block.child(
+                                    div()
+                                        .p(px(12.0))
+                                        .rounded(Tokens::RADIUS_MD)
+                                        .bg(theme.terminal_bg)
+                                        .border_1()
+                                        .border_color(theme.border)
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(8.0))
+                                        .child(
+                                            div()
+                                                .font_family(mono_font_family())
+                                                .text_size(px(11.0))
+                                                .text_color(theme.text_secondary)
+                                                .child(cmd),
+                                        )
+                                        .child(div().flex().justify_end().child(button(
+                                            "dash-copy-cmd",
+                                            t.t("dashboard.action_copy").to_string(),
+                                            Some("icons/copy.svg"),
+                                            ButtonVariant::Secondary,
+                                            theme,
+                                            on_app(cx, move |this, cx| {
+                                                this.copy_to_clipboard(
+                                                    cmd_copy.clone(),
+                                                    copied_notice.clone(),
+                                                    false,
+                                                    cx,
+                                                );
+                                            }),
+                                        ))),
+                                )
+                            })
+                            .child(render_decision_trace_panel(
+                                &resolution,
+                                app.show_decision_trace,
+                                theme,
+                                t,
+                                cx,
+                            )),
+                    )
+                }),
         )
 }
 
@@ -2279,260 +1253,326 @@ pub fn render_dashboard(
 ) -> impl IntoElement {
     let t = &app.translator;
 
-    div()
-        .size_full()
-        .flex()
-        .child(render_inventory_pane(app, theme, cx))
-        .child(if let Some(vm) = app.selected_vm().cloned() {
-            let is_running = app.running_vm_ids.contains(&vm.id);
-            let is_paused = is_running && app.paused_vm_ids.contains(&vm.id);
-            let vm_id_start = vm.id.clone();
-            let vm_id_pause = vm.id.clone();
-            let vm_id_acpi = vm.id.clone();
-            let vm_id_stop = vm.id.clone();
-            let vm_id_restart = vm.id.clone();
-            let status_label = if is_paused {
-                t.t("dashboard.status_paused")
-            } else if is_running {
-                t.t("dashboard.status_running")
-            } else {
-                t.t("dashboard.status_stopped")
-            };
+    if let Some(vm) = app.selected_vm().cloned() {
+        let is_running = app.running_vm_ids.contains(&vm.id);
+        let is_paused = is_running && app.paused_vm_ids.contains(&vm.id);
+        let is_confirming_delete = app.confirm_delete_vm_id.as_deref() == Some(vm.id.as_str());
 
-            div()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .flex()
-                .flex_col()
-                .when_some(app.dashboard_notice.clone(), |el, notice| {
-                    el.child(div().px(px(20.0)).pt(px(12.0)).child(banner(
-                        notice.message,
-                        notice.tone,
-                        "icons/check-circle.svg",
-                        theme,
-                    )))
-                })
-                .child(
-                    // VM Detail Header
-                    div()
-                        .px(px(24.0))
-                        .py(px(14.0))
-                        .border_b_1()
-                        .border_color(theme.border)
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(16.0))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(3.0))
-                                .min_w_0()
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(10.0))
-                                        .child(
-                                            div()
-                                                .text_lg()
-                                                .font_weight(gpui::FontWeight::BOLD)
-                                                .text_color(theme.text_primary)
-                                                .child(vm.name.clone()),
-                                        )
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .gap(px(6.0))
-                                                .child(div().size(px(7.0)).rounded(px(999.0)).bg(
-                                                    if is_paused {
-                                                        theme.warning
-                                                    } else if is_running {
-                                                        theme.success
-                                                    } else {
-                                                        theme.text_muted
-                                                    },
-                                                ))
-                                                .child(
-                                                    div()
-                                                        .text_xs()
-                                                        .text_color(theme.text_secondary)
-                                                        .child(status_label.to_string()),
-                                                ),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(11.0))
-                                        .text_color(theme.text_muted)
-                                        .child(vm.disk_path.display().to_string()),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(8.0))
-                                .flex_shrink_0()
-                                .when(is_running, |row| {
-                                    row.child(button(
-                                        "vm-header-pause",
-                                        if is_paused {
-                                            t.t("dashboard.action_resume").to_string()
-                                        } else {
-                                            t.t("dashboard.action_pause").to_string()
-                                        },
-                                        Some(if is_paused {
-                                            "icons/play.svg"
-                                        } else {
-                                            "icons/minus.svg"
-                                        }),
-                                        ButtonVariant::Secondary,
-                                        theme,
-                                        on_app(cx, move |this, cx| {
-                                            this.pause_or_resume_vm(vm_id_pause.clone(), cx);
-                                        }),
-                                    ))
-                                    .child(button(
-                                        "vm-header-acpi",
-                                        t.t("dashboard.action_shutdown_acpi").to_string(),
-                                        Some("icons/square.svg"),
-                                        ButtonVariant::Secondary,
-                                        theme,
-                                        on_app(cx, move |this, cx| {
-                                            this.shutdown_vm_acpi(vm_id_acpi.clone(), cx);
-                                        }),
-                                    ))
-                                    .child(button(
-                                        "vm-header-restart",
-                                        t.t("dashboard.action_reset_qmp").to_string(),
-                                        Some("icons/refresh-cw.svg"),
-                                        ButtonVariant::Secondary,
-                                        theme,
-                                        on_app(cx, move |this, cx| {
-                                            this.reset_vm_qmp(vm_id_restart.clone(), cx);
-                                        }),
-                                    ))
-                                    .child(button(
-                                        "vm-header-stop",
-                                        t.t("dashboard.action_force_stop").to_string(),
-                                        Some("icons/square.svg"),
-                                        ButtonVariant::Danger,
-                                        theme,
-                                        on_app(cx, move |this, cx| {
-                                            this.stop_vm(vm_id_stop.clone(), cx);
-                                        }),
-                                    ))
-                                })
-                                .when(!is_running, |row| {
-                                    row.child(button(
-                                        "vm-header-start",
-                                        t.t("dashboard.action_start").to_string(),
-                                        Some("icons/play.svg"),
-                                        ButtonVariant::Primary,
-                                        theme,
-                                        on_app(cx, move |this, cx| {
-                                            this.start_vm(vm_id_start.clone(), cx);
-                                        }),
-                                    ))
-                                }),
-                        ),
-                )
-                .child(
-                    // Horizontal tab bar matching 1.jpg
-                    div()
-                        .px(px(24.0))
-                        .border_b_1()
-                        .border_color(theme.border)
-                        .flex()
-                        .items_center()
-                        .gap(px(22.0))
-                        .child(tab_button(
-                            "tab-general",
-                            t.t("dashboard.tab_general").to_string().into(),
-                            app.active_vm_tab == VmDetailTab::General,
-                            theme,
-                            VmDetailTab::General,
-                            cx,
-                        ))
-                        .child(tab_button(
-                            "tab-hardware",
-                            t.t("dashboard.tab_hardware").to_string().into(),
-                            app.active_vm_tab == VmDetailTab::Hardware,
-                            theme,
-                            VmDetailTab::Hardware,
-                            cx,
-                        ))
-                        .child(tab_button(
-                            "tab-storage",
-                            t.t("dashboard.tab_storage").to_string().into(),
-                            app.active_vm_tab == VmDetailTab::Storage,
-                            theme,
-                            VmDetailTab::Storage,
-                            cx,
-                        ))
-                        .when(app.saved_settings.advanced_mode, |bar| {
-                            bar.child(tab_button(
-                                "tab-snapshots",
-                                t.t("dashboard.tab_snapshots").to_string().into(),
-                                app.active_vm_tab == VmDetailTab::Snapshots,
-                                theme,
-                                VmDetailTab::Snapshots,
-                                cx,
-                            ))
-                            .child(tab_button(
-                                "tab-network",
-                                t.t("dashboard.tab_network").to_string().into(),
-                                app.active_vm_tab == VmDetailTab::Network,
-                                theme,
-                                VmDetailTab::Network,
-                                cx,
-                            ))
-                            .child(tab_button(
-                                "tab-logs",
-                                t.t("dashboard.tab_logs").to_string().into(),
-                                app.active_vm_tab == VmDetailTab::Logs,
-                                theme,
-                                VmDetailTab::Logs,
-                                cx,
-                            ))
-                            .child(tab_button(
-                                "tab-advanced",
-                                t.t("dashboard.tab_advanced").to_string().into(),
-                                app.active_vm_tab == VmDetailTab::Advanced,
-                                theme,
-                                VmDetailTab::Advanced,
-                                cx,
-                            ))
-                        }),
-                )
-                .child(match app.active_vm_tab {
-                    VmDetailTab::General => {
-                        render_general_tab(app, &vm, is_running, is_paused, theme, cx)
-                            .into_any_element()
-                    }
-                    VmDetailTab::Hardware => {
-                        render_hardware_tab(app, &vm, is_running, theme, cx).into_any_element()
-                    }
-                    VmDetailTab::Storage => {
-                        render_storage_tab(app, &vm, is_running, theme, cx).into_any_element()
-                    }
-                    VmDetailTab::Snapshots => {
-                        render_snapshots_tab(app, &vm, is_running, theme, cx).into_any_element()
-                    }
-                    VmDetailTab::Network => {
-                        render_network_tab(app, &vm, is_running, theme, cx).into_any_element()
-                    }
-                    VmDetailTab::Logs => render_logs_tab(app, theme, cx).into_any_element(),
-                    VmDetailTab::Advanced => {
-                        render_advanced_tab(app, &vm, is_running, theme, cx).into_any_element()
-                    }
-                })
-                .into_any_element()
+        let vm_id_start = vm.id.clone();
+        let vm_id_pause = vm.id.clone();
+        let vm_id_acpi = vm.id.clone();
+        let vm_id_restart = vm.id.clone();
+        let vm_id_stop = vm.id.clone();
+        let vm_id_delete_req = vm.id.clone();
+        let vm_id_delete_confirm = vm.id.clone();
+        let disk_path_open = vm.disk_path.clone();
+        let disk_path_str = vm.disk_path.display().to_string();
+        let disk_path_copy = disk_path_str.clone();
+        let copied_msg = t.t("dashboard.cmd_copied_notice").to_string();
+
+        let (status_tone, status_label) = if is_paused {
+            (Tone::Warning, t.t("dashboard.status_paused"))
+        } else if is_running {
+            (Tone::Success, t.t("dashboard.status_running"))
         } else {
-            render_empty_workspace(app, theme, cx).into_any_element()
-        })
+            (Tone::Neutral, t.t("dashboard.status_stopped"))
+        };
+
+        let iso_facts = vm.iso_path.as_deref().and_then(|p| app.cached_iso_facts(p));
+        let os_arch_tag = format!(
+            "{} · {}",
+            short_os_label(vm.guest_os, iso_facts, t),
+            arch_label(vm.architecture)
+        );
+
+        let mut tab_options: Vec<(VmDetailTab, SharedString)> = vec![
+            (
+                VmDetailTab::General,
+                SharedString::from(t.t("dashboard.tab_general").to_string()),
+            ),
+            (
+                VmDetailTab::Hardware,
+                SharedString::from(t.t("dashboard.tab_hardware").to_string()),
+            ),
+            (
+                VmDetailTab::Storage,
+                SharedString::from(t.t("dashboard.tab_storage").to_string()),
+            ),
+        ];
+        if app.saved_settings.advanced_mode {
+            tab_options.extend([
+                (
+                    VmDetailTab::Snapshots,
+                    SharedString::from(t.t("dashboard.tab_snapshots").to_string()),
+                ),
+                (
+                    VmDetailTab::Network,
+                    SharedString::from(t.t("dashboard.tab_network").to_string()),
+                ),
+                (
+                    VmDetailTab::Logs,
+                    SharedString::from(t.t("dashboard.tab_logs").to_string()),
+                ),
+                (
+                    VmDetailTab::Advanced,
+                    SharedString::from(t.t("dashboard.tab_advanced").to_string()),
+                ),
+            ]);
+        }
+
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(theme.app_bg)
+            .when_some(app.dashboard_notice.clone(), |el, notice| {
+                let icon_path = notice_icon(notice.tone);
+                el.child(div().px(px(28.0)).pt(px(12.0)).child(banner(
+                    notice.message,
+                    notice.tone,
+                    icon_path,
+                    theme,
+                )))
+            })
+            .child(
+                // VM Header Band
+                div()
+                    .px(px(28.0))
+                    .py(px(16.0))
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(16.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(4.0))
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(10.0))
+                                            .min_w_0()
+                                            .child(
+                                                div()
+                                                    .text_xl()
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .text_color(theme.text_primary)
+                                                    .truncate()
+                                                    .child(vm.name.clone()),
+                                            )
+                                            .child(badge(
+                                                status_label.to_string(),
+                                                status_tone,
+                                                theme,
+                                            ))
+                                            .child(
+                                                div()
+                                                    .px(px(7.0))
+                                                    .py(px(2.0))
+                                                    .rounded(Tokens::RADIUS_SM)
+                                                    .bg(theme.surface)
+                                                    .border_1()
+                                                    .border_color(theme.border_subtle)
+                                                    .font_family(mono_font_family())
+                                                    .text_size(px(10.5))
+                                                    .text_color(theme.text_muted)
+                                                    .flex_shrink_0()
+                                                    .child(os_arch_tag),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("vm-header-copy-path")
+                                            .font_family(mono_font_family())
+                                            .text_size(px(11.0))
+                                            .text_color(theme.text_muted)
+                                            .truncate()
+                                            .cursor_pointer()
+                                            .hover(|s| s.underline())
+                                            .child(disk_path_str)
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.copy_to_clipboard(
+                                                    disk_path_copy.clone(),
+                                                    copied_msg.clone(),
+                                                    false,
+                                                    cx,
+                                                );
+                                            })),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .flex_shrink_0()
+                                    .when(is_running, |row| {
+                                        row.child(button(
+                                            "vm-header-pause",
+                                            if is_paused {
+                                                t.t("dashboard.action_resume").to_string()
+                                            } else {
+                                                t.t("dashboard.action_pause").to_string()
+                                            },
+                                            Some(if is_paused {
+                                                "icons/play.svg"
+                                            } else {
+                                                "icons/minus.svg"
+                                            }),
+                                            ButtonVariant::Secondary,
+                                            theme,
+                                            on_app(cx, move |this, cx| {
+                                                this.pause_or_resume_vm(vm_id_pause.clone(), cx);
+                                            }),
+                                        ))
+                                        .child(button(
+                                            "vm-header-acpi",
+                                            t.t("dashboard.action_shutdown_acpi").to_string(),
+                                            Some("icons/square.svg"),
+                                            ButtonVariant::Secondary,
+                                            theme,
+                                            on_app(cx, move |this, cx| {
+                                                this.shutdown_vm_acpi(vm_id_acpi.clone(), cx);
+                                            }),
+                                        ))
+                                        .child(button(
+                                            "vm-header-restart",
+                                            t.t("dashboard.action_reset_qmp").to_string(),
+                                            Some("icons/refresh-cw.svg"),
+                                            ButtonVariant::Secondary,
+                                            theme,
+                                            on_app(cx, move |this, cx| {
+                                                this.reset_vm_qmp(vm_id_restart.clone(), cx);
+                                            }),
+                                        ))
+                                        .child(button(
+                                            "vm-header-stop",
+                                            t.t("dashboard.action_force_stop").to_string(),
+                                            Some("icons/square.svg"),
+                                            ButtonVariant::Danger,
+                                            theme,
+                                            on_app(cx, move |this, cx| {
+                                                this.stop_vm(vm_id_stop.clone(), cx);
+                                            }),
+                                        ))
+                                    })
+                                    .when(!is_running, |row| {
+                                        row.child(button(
+                                            "vm-header-folder",
+                                            t.t("dashboard.open_folder").to_string(),
+                                            Some("icons/folder-open.svg"),
+                                            ButtonVariant::Secondary,
+                                            theme,
+                                            on_app(cx, move |this, cx| {
+                                                this.open_vm_folder(disk_path_open.clone(), cx);
+                                            }),
+                                        ))
+                                        .when(!is_confirming_delete, |r| {
+                                            r.child(button(
+                                                "vm-header-delete",
+                                                t.t("dashboard.action_delete_vm").to_string(),
+                                                Some("icons/trash.svg"),
+                                                ButtonVariant::Danger,
+                                                theme,
+                                                on_app(cx, move |this, cx| {
+                                                    this.request_delete_vm(
+                                                        vm_id_delete_req.clone(),
+                                                        cx,
+                                                    );
+                                                }),
+                                            ))
+                                        })
+                                        .when(is_confirming_delete, |r| {
+                                            r.child(button(
+                                                "vm-header-delete-cancel",
+                                                t.t("dashboard.action_cancel").to_string(),
+                                                None,
+                                                ButtonVariant::Secondary,
+                                                theme,
+                                                on_app(cx, |this, cx| this.cancel_delete_vm(cx)),
+                                            ))
+                                            .child(
+                                                button(
+                                                    "vm-header-delete-confirm",
+                                                    t.t("dashboard.action_confirm_delete")
+                                                        .to_string(),
+                                                    Some("icons/trash.svg"),
+                                                    ButtonVariant::Danger,
+                                                    theme,
+                                                    on_app(cx, move |this, cx| {
+                                                        this.confirm_delete_vm(
+                                                            vm_id_delete_confirm.clone(),
+                                                            cx,
+                                                        );
+                                                    }),
+                                                ),
+                                            )
+                                        })
+                                        .child(button(
+                                            "vm-header-start",
+                                            t.t("dashboard.action_start").to_string(),
+                                            Some("icons/play.svg"),
+                                            ButtonVariant::Primary,
+                                            theme,
+                                            on_app(cx, move |this, cx| {
+                                                this.start_vm(vm_id_start.clone(), cx);
+                                            }),
+                                        ))
+                                    }),
+                            ),
+                    )
+                    .child(
+                        // Segmented View Switcher
+                        div().flex().items_center().child(segmented_control(
+                            "vm-detail-tabs",
+                            &tab_options,
+                            app.active_vm_tab,
+                            theme,
+                            {
+                                let entity = cx.entity().clone();
+                                move |tab, _, cx| {
+                                    entity.update(cx, |this, cx| {
+                                        this.set_vm_tab(tab, cx);
+                                    });
+                                }
+                            },
+                        )),
+                    ),
+            )
+            .child(match app.active_vm_tab {
+                VmDetailTab::General => {
+                    render_general_tab(app, &vm, is_running, theme, cx).into_any_element()
+                }
+                VmDetailTab::Hardware => {
+                    render_hardware_tab(app, &vm, is_running, theme, cx).into_any_element()
+                }
+                VmDetailTab::Storage => {
+                    render_storage_tab(app, &vm, is_running, theme, cx).into_any_element()
+                }
+                VmDetailTab::Snapshots => {
+                    render_snapshots_tab(app, &vm, is_running, theme, cx).into_any_element()
+                }
+                VmDetailTab::Network => {
+                    render_network_tab(app, &vm, is_running, theme, cx).into_any_element()
+                }
+                VmDetailTab::Logs => render_logs_tab(app, theme, cx).into_any_element(),
+                VmDetailTab::Advanced => {
+                    render_advanced_tab(app, &vm, is_running, theme, cx).into_any_element()
+                }
+            })
+            .into_any_element()
+    } else {
+        render_empty_workspace(app, theme, cx).into_any_element()
+    }
 }

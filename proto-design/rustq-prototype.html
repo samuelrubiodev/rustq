@@ -1,0 +1,717 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>RustQ — Prototipo UI v2 (Pulido Anti-Slop → GPUI)</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+    --font-mono: "JetBrains Mono", "SF Mono", "Cascadia Code", ui-monospace, Menlo, Consolas, monospace;
+    --ease: cubic-bezier(0.2, 0, 0, 1);
+    --radius-win: 14px;
+    --radius-sidebar: 11px;
+    --radius-panel: 10px;
+    --radius-control: 8px;
+    --radius-pill: 999px;
+  }
+
+  /* =========================================================
+     DARK THEME — Obsidian Spatial v2 (Contrast & Elevation Audited)
+     Maps 1:1 to ThemePalette::dark() in crates/rustq-ui/src/theme.rs
+     ========================================================= */
+  [data-theme="dark"] {
+    --backdrop: #0E0E11;
+    --window-bg: #151518;
+    --sidebar-bg: #1D1D21;
+    --surface: #232328;
+    --surface-elevated: #2C2C33;
+    --surface-hover: #26262D;
+    --surface-active: #34343D;
+    --control-bg: #17171B;
+    --terminal-bg: #111114;
+    --terminal-fg: #D4D4D8;
+    --terminal-muted: #86868F;
+    --bezel-bg: #1B1B1F;
+    --pill-float-bg: rgba(20, 20, 24, 0.84);
+    --pill-float-fg: #F4F4F5;
+    --pill-float-border: rgba(255, 255, 255, 0.14);
+
+    --border: rgba(255, 255, 255, 0.08);
+    --border-subtle: rgba(255, 255, 255, 0.048);
+    --border-strong: rgba(255, 255, 255, 0.14);
+    --top-specular: rgba(255, 255, 255, 0.06);
+    --shadow-elevated: 0 2px 8px rgba(0, 0, 0, 0.28);
+
+    --text-primary: #F4F4F5;
+    --text-secondary: #A6A6B0;
+    --text-muted: #888893;
+
+    --accent: #CC6334;
+    --accent-hover: #DA6F3E;
+    --accent-fg: #FFFFFF;
+    --accent-soft: rgba(204, 99, 52, 0.15);
+    --accent-border: rgba(204, 99, 52, 0.34);
+
+    --ok: #34D399;
+    --ok-check-fg: #0A1F14;
+    --ok-text: #86EFAC;
+    --ok-soft: rgba(34, 197, 94, 0.12);
+    --ok-border: rgba(74, 222, 128, 0.18);
+
+    --warn: #FBBF24;
+    --warn-check-fg: #261904;
+    --warn-text: #FDE68A;
+    --warn-soft: rgba(245, 158, 11, 0.12);
+    --warn-border: rgba(251, 191, 36, 0.22);
+
+    --danger: #F87171;
+    --danger-soft: rgba(239, 68, 68, 0.14);
+
+    --slider-track: #313139;
+    --slider-thumb-bg: #27272D;
+    --slider-thumb-ring: #E4E4E7;
+    --switch-knob-off: #9E9EA8;
+    --switch-knob-on: #FFFFFF;
+    --shadow-win: 0 28px 80px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.085);
+  }
+
+  /* =========================================================
+     LIGHT THEME — Warm Ceramic Tactile v2 (Apple HIG Physics)
+     ========================================================= */
+  [data-theme="light"] {
+    --backdrop: #E9E6DF;
+    --window-bg: #FAF9F6;
+    --sidebar-bg: #F1EFEA;
+    --surface: #FFFFFF;
+    --surface-elevated: #FFFFFF;
+    --surface-hover: #E8E5DE;
+    --surface-active: #E2DED5;
+    --control-bg: #E7E4DC;
+    --terminal-bg: #17171A;
+    --terminal-fg: #E4E4E7;
+    --terminal-muted: #9A9AA6;
+    --bezel-bg: #18181B;
+    --pill-float-bg: rgba(20, 20, 24, 0.84);
+    --pill-float-fg: #F4F4F5;
+    --pill-float-border: rgba(255, 255, 255, 0.15);
+
+    --border: rgba(24, 24, 27, 0.09);
+    --border-subtle: rgba(24, 24, 27, 0.055);
+    --border-strong: rgba(24, 24, 27, 0.16);
+    --top-specular: rgba(255, 255, 255, 0.9);
+    --shadow-elevated: 0 1px 2px rgba(24, 24, 27, 0.07), 0 3px 10px rgba(24, 24, 27, 0.045);
+
+    --text-primary: #18181B;
+    --text-secondary: #524E49;
+    --text-muted: #706B63;
+
+    --accent: #C05626;
+    --accent-hover: #AA4A1F;
+    --accent-fg: #FFFDFB;
+    --accent-soft: rgba(192, 86, 38, 0.11);
+    --accent-border: rgba(192, 86, 38, 0.28);
+
+    --ok: #16A34A;
+    --ok-check-fg: #FFFFFF;
+    --ok-text: #166534;
+    --ok-soft: rgba(22, 163, 74, 0.10);
+    --ok-border: rgba(22, 163, 74, 0.20);
+
+    --warn: #D97706;
+    --warn-check-fg: #FFFFFF;
+    --warn-text: #92400E;
+    --warn-soft: rgba(217, 119, 6, 0.11);
+    --warn-border: rgba(217, 119, 6, 0.22);
+
+    --danger: #DC2626;
+    --danger-soft: rgba(220, 38, 38, 0.10);
+
+    --slider-track: #DDD9D0;
+    --slider-thumb-bg: #FFFFFF;
+    --slider-thumb-ring: #18181B;
+    --switch-knob-off: #FFFFFF;
+    --switch-knob-on: #FFFFFF;
+    --shadow-win: 0 24px 70px rgba(24, 24, 27, 0.15), 0 0 0 1px rgba(24, 24, 27, 0.09);
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background: var(--backdrop);
+    color: var(--text-primary);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    font-optical-sizing: auto;
+    transition: background 150ms var(--ease);
+  }
+
+  .num { font-variant-numeric: tabular-nums; }
+  .mono { font-family: var(--font-mono); }
+
+  .window {
+    width: 1140px;
+    max-width: 100%;
+    height: 700px;
+    background: var(--window-bg);
+    border-radius: var(--radius-win);
+    box-shadow: var(--shadow-win);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    position: relative;
+  }
+
+  .win-chrome {
+    height: 30px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 6px 0 14px;
+    user-select: none;
+  }
+  .win-drag-hint { font-size: 11px; color: var(--text-muted); display: flex; align-items: center; gap: 8px; }
+  .win-csd { display: flex; align-items: center; gap: 2px; }
+  .csd-btn {
+    width: 34px; height: 24px; border-radius: 5px; border: 0; background: transparent;
+    color: var(--text-muted); display: flex; align-items: center; justify-content: center;
+    cursor: pointer; transition: background 100ms var(--ease), color 100ms var(--ease);
+  }
+  .csd-btn:hover { background: var(--surface-hover); color: var(--text-primary); }
+  .csd-btn.close:hover { background: #DC2626; color: #FFFFFF; }
+
+  .win-body { flex: 1; min-height: 0; display: flex; padding: 0 10px 10px; gap: 14px; }
+
+  .sidebar {
+    width: 252px; flex-shrink: 0; background: var(--sidebar-bg); border: 1px solid var(--border);
+    border-radius: var(--radius-sidebar); display: flex; flex-direction: column;
+    padding: 14px 12px 12px; gap: 12px; min-height: 0; position: relative; overflow: hidden;
+  }
+  .sidebar::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 1px; background: var(--top-specular); pointer-events: none; }
+
+  .brand-row { display: flex; align-items: center; justify-content: space-between; padding: 0 4px; }
+  .brand-left { display: flex; align-items: center; gap: 9px; }
+  .brand-name { font-size: 15.5px; font-weight: 600; letter-spacing: -0.02em; color: var(--text-primary); }
+  .ghost-icon-btn {
+    border: 0; background: transparent; color: var(--text-muted); width: 26px; height: 26px;
+    border-radius: 6px; display: flex; align-items: center; justify-content: center;
+    cursor: pointer; transition: background 100ms var(--ease), color 100ms var(--ease);
+  }
+  .ghost-icon-btn:hover { background: var(--surface-hover); color: var(--text-primary); }
+
+  .search-box {
+    display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px;
+    border-radius: var(--radius-control); background: var(--surface); border: 1px solid var(--border);
+    color: var(--text-muted); font-size: 12.5px;
+  }
+  [data-theme="dark"] .search-box { background: var(--control-bg); }
+  .search-box input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text-primary); font-family: inherit; font-size: 12.5px; }
+  .search-box input::placeholder { color: var(--text-muted); }
+
+  .vm-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+  .vm-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 9px 10px; border-radius: 10px; border: 1px solid transparent; cursor: pointer;
+    position: relative; transition: background 100ms var(--ease), border-color 100ms var(--ease);
+  }
+  .vm-row:hover { background: var(--surface-hover); }
+  .vm-row.selected { background: var(--surface-elevated); border-color: var(--border); box-shadow: var(--shadow-elevated); }
+  .vm-row-info { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+  .vm-row-name { font-size: 13.5px; font-weight: 550; letter-spacing: -0.01em; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .vm-row-status { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-muted); }
+  .s-dot { width: 6px; height: 6px; border-radius: 99px; flex-shrink: 0; }
+  .s-dot.running { background: var(--ok); }
+  .s-dot.stopped { background: var(--text-muted); opacity: 0.6; }
+  .s-dot.paused { background: var(--warn); }
+
+  .vm-thumb {
+    width: 56px; height: 36px; border-radius: 6px; flex-shrink: 0; overflow: hidden;
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,0.14), 0 2px 6px rgba(0,0,0,0.28); display: flex;
+  }
+
+  .sb-divider { height: 1px; background: var(--border-subtle); margin: 2px 2px; }
+  .sb-nav { display: flex; flex-direction: column; gap: 2px; }
+  .sb-link {
+    display: flex; align-items: center; justify-content: space-between; padding: 7px 10px;
+    border-radius: 7px; font-size: 12.5px; color: var(--text-secondary); cursor: pointer;
+    border: 1px solid transparent; transition: background 100ms var(--ease), color 100ms var(--ease);
+  }
+  .sb-link:hover { background: var(--surface-hover); color: var(--text-primary); }
+  .sb-link.active { background: var(--surface-elevated); color: var(--text-primary); border-color: var(--border); box-shadow: var(--shadow-elevated); }
+  .sb-link-left { display: flex; align-items: center; gap: 9px; }
+
+  .mode-segmented { display: flex; padding: 3px; border-radius: 9px; background: var(--control-bg); border: 1px solid var(--border-subtle); gap: 2px; }
+  .mode-seg-btn {
+    flex: 1; height: 27px; border: 0; border-radius: 6px; background: transparent;
+    color: var(--text-muted); font-family: inherit; font-size: 12px; font-weight: 500; cursor: pointer;
+    transition: background 110ms var(--ease), color 110ms var(--ease);
+  }
+  .mode-seg-btn:hover { color: var(--text-primary); }
+  .mode-seg-btn.active { background: var(--surface-elevated); color: var(--text-primary); box-shadow: var(--shadow-elevated); }
+
+  .main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; padding: 4px 10px 4px 2px; gap: 14px; position: relative; }
+  .stage-header { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 50px; flex-shrink: 0; }
+  .stage-title-col { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+  .stage-title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .stage-h1 { font-size: 20px; font-weight: 600; letter-spacing: -0.025em; color: var(--text-primary); }
+
+  .compat-pill {
+    display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 6px;
+    border-radius: var(--radius-pill); font-size: 11.5px; font-weight: 500;
+    background: var(--ok-soft); color: var(--ok-text); border: 1px solid var(--ok-border);
+    cursor: pointer; transition: border-color 110ms var(--ease), opacity 110ms var(--ease);
+  }
+  .compat-pill:hover { opacity: 0.92; border-color: var(--ok); }
+  .compat-pill.warn { background: var(--warn-soft); color: var(--warn-text); border-color: var(--warn-border); }
+  .compat-pill.warn:hover { border-color: var(--warn); }
+  .compat-badge-dot { width: 15px; height: 15px; border-radius: 99px; background: var(--ok); color: var(--ok-check-fg); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  .compat-pill.warn .compat-badge-dot { background: var(--warn); color: var(--warn-check-fg); }
+
+  .stage-sub { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--text-muted); }
+  .header-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .icon-btn {
+    position: relative; width: 32px; height: 32px; border-radius: var(--radius-control);
+    border: 1px solid transparent; background: transparent; color: var(--text-secondary);
+    display: flex; align-items: center; justify-content: center; cursor: pointer;
+    transition: background 100ms var(--ease), color 100ms var(--ease), border-color 100ms var(--ease);
+  }
+  .icon-btn:hover { background: var(--surface-hover); color: var(--text-primary); border-color: var(--border); }
+  .icon-count { position: absolute; top: 3px; right: 3px; width: 13px; height: 13px; border-radius: 99px; background: var(--accent); color: #FFFFFF; font-size: 9px; font-weight: 600; display: flex; align-items: center; justify-content: center; }
+
+  .btn {
+    display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 13px;
+    border-radius: var(--radius-control); font-family: inherit; font-size: 12.5px; font-weight: 500;
+    cursor: pointer; border: 1px solid transparent; transition: background 110ms var(--ease), border-color 110ms var(--ease);
+  }
+  .btn-primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+  .btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+  .btn-secondary { background: var(--surface); color: var(--text-primary); border-color: var(--border); box-shadow: var(--shadow-elevated); }
+  .btn-secondary:hover { background: var(--surface-hover); border-color: var(--border-strong); }
+
+  .adv-tabs { display: flex; align-items: center; gap: 3px; padding: 3px; border-radius: 9px; background: var(--control-bg); border: 1px solid var(--border-subtle); align-self: flex-start; flex-shrink: 0; }
+  .adv-tab { border: 0; background: transparent; color: var(--text-secondary); font-family: inherit; font-size: 12.5px; font-weight: 500; padding: 6px 13px; border-radius: 6px; cursor: pointer; transition: background 100ms var(--ease), color 100ms var(--ease); }
+  .adv-tab:hover { color: var(--text-primary); }
+  .adv-tab.active { background: var(--surface-elevated); color: var(--text-primary); box-shadow: var(--shadow-elevated); }
+
+  .viewport-bezel { flex: 1; min-height: 0; border-radius: 13px; background: var(--bezel-bg); border: 1px solid var(--border); padding: 8px; display: flex; flex-direction: column; position: relative; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22); }
+  .viewport-screen { flex: 1; min-height: 0; border-radius: 8px; overflow: hidden; position: relative; display: flex; background: #070E22; }
+  .viewport-screen > svg.wallpaper { width: 100%; height: 100%; display: block; }
+  .screen-stopped-veil { position: absolute; inset: 0; background: rgba(12, 12, 16, 0.74); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: #E4E4E7; }
+
+  .taskbar-sim { position: absolute; left: 0; right: 0; bottom: 0; height: 26px; background: rgba(11, 17, 32, 0.78); border-top: 1px solid rgba(255,255,255,0.08); display: flex; align-items: center; justify-content: center; padding: 0 10px; }
+  .tb-icons { display: flex; align-items: center; gap: 10px; }
+  .tb-clock { position: absolute; right: 10px; font-size: 9.5px; color: rgba(255,255,255,0.75); }
+
+  .float-pill-wrap { position: absolute; bottom: 36px; left: 0; right: 0; display: flex; justify-content: center; pointer-events: none; }
+  .float-pill { pointer-events: auto; display: flex; align-items: center; gap: 2px; padding: 4px 5px; border-radius: var(--radius-pill); background: var(--pill-float-bg); border: 1px solid var(--pill-float-border); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.50); }
+  .float-btn { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; color: var(--pill-float-fg); font-family: inherit; font-size: 12px; font-weight: 500; padding: 6px 11px; border-radius: var(--radius-pill); cursor: pointer; transition: background 100ms var(--ease); }
+  .float-btn:hover { background: rgba(255, 255, 255, 0.12); }
+
+  .spec-strip { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px; font-size: 12px; color: var(--text-secondary); flex-shrink: 0; }
+  .spec-items { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .spec-item { display: inline-flex; align-items: center; gap: 5px; }
+  .spec-item svg { color: var(--text-muted); width: 13px; height: 13px; }
+  .spec-dot { color: var(--text-muted); opacity: 0.6; }
+  .edit-link { display: inline-flex; align-items: center; gap: 5px; color: var(--text-secondary); cursor: pointer; font-size: 12px; border: 0; background: transparent; font-family: inherit; }
+  .edit-link:hover { color: var(--text-primary); }
+
+  .adv-split { flex: 1; min-height: 0; display: flex; gap: 18px; }
+  .adv-left { width: 55%; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
+  .adv-left .viewport-bezel { flex: 0 0 auto; aspect-ratio: 16 / 10; }
+  .adv-right { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; justify-content: flex-start; gap: 16px; overflow-y: auto; padding-right: 2px; }
+
+  .cold-hint { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 10px; border-radius: 8px; background: var(--sidebar-bg); border: 1px solid var(--border); font-size: 11.5px; color: var(--text-secondary); }
+  .cold-hint.dirty { background: var(--accent-soft); border-color: var(--accent-border); color: var(--text-primary); }
+  .cold-actions { display: flex; gap: 6px; }
+  .mini-btn { border: 1px solid var(--border); background: var(--surface); color: var(--text-primary); font-family: inherit; font-size: 11px; font-weight: 500; padding: 3px 8px; border-radius: 5px; cursor: pointer; }
+  .mini-btn.accent { background: var(--accent); border-color: var(--accent); color: #FFF; }
+
+  .tactile-block { display: flex; flex-direction: column; gap: 9px; padding-bottom: 14px; border-bottom: 1px solid var(--border-subtle); }
+  .tactile-row-top { display: flex; align-items: baseline; justify-content: space-between; }
+  .tactile-label { font-size: 12px; color: var(--text-secondary); }
+  .tactile-val { font-size: 19px; font-weight: 600; letter-spacing: -0.025em; color: var(--text-primary); }
+  .slider-wrap { display: flex; flex-direction: column; gap: 7px; }
+  input[type="range"].tactile-slider {
+    -webkit-appearance: none; appearance: none; width: 100%; height: 5px; border-radius: 99px;
+    background: linear-gradient(to right, var(--accent) 0%, var(--accent) var(--pct, 50%), var(--slider-track) var(--pct, 50%), var(--slider-track) 100%);
+    outline: none; cursor: pointer;
+  }
+  input[type="range"].tactile-slider::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 15px; height: 15px; border-radius: 99px;
+    background: var(--slider-thumb-bg); border: 2px solid var(--slider-thumb-ring);
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.42); cursor: pointer;
+  }
+  .slider-ticks { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-muted); }
+  .slider-ticks span.active { color: var(--text-primary); font-weight: 600; }
+
+  .storage-bar { height: 7px; border-radius: 99px; background: var(--slider-track); overflow: hidden; }
+  .storage-fill { height: 100%; border-radius: 99px; background: var(--text-secondary); }
+
+  .toggles-col { display: flex; flex-direction: column; gap: 8px; margin-top: auto; }
+  .toggles-row { display: flex; gap: 8px; }
+  .toggle-card { flex: 1; min-width: 0; height: 42px; display: flex; align-items: center; justify-content: space-between; padding: 0 12px; border-radius: 9px; background: var(--sidebar-bg); border: 1px solid var(--border); cursor: pointer; user-select: none; transition: border-color 100ms var(--ease); }
+  .toggle-card:hover { border-color: var(--border-strong); }
+  .toggle-card span { font-size: 12px; font-weight: 500; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .sw-track { width: 30px; height: 17px; border-radius: 99px; background: var(--slider-track); padding: 2px; display: flex; align-items: center; justify-content: flex-start; flex-shrink: 0; }
+  .sw-track.on { background: var(--accent); justify-content: flex-end; }
+  .sw-knob { width: 13px; height: 13px; border-radius: 99px; background: var(--switch-knob-off); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28); }
+  .sw-track.on .sw-knob { background: var(--switch-knob-on); }
+
+  .cmd-card { border-radius: var(--radius-panel); background: var(--sidebar-bg); border: 1px solid var(--border); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+  .cmd-card-head { display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 500; color: var(--text-secondary); cursor: pointer; }
+  .cmd-line-row { display: flex; align-items: center; gap: 8px; background: var(--terminal-bg); border: 1px solid var(--border-subtle); border-radius: 7px; padding: 8px 10px; }
+  .cmd-code { flex: 1; min-width: 0; font-family: var(--font-mono); font-size: 11px; color: var(--terminal-fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cmd-code.expanded { white-space: pre-wrap; word-break: break-all; line-height: 1.5; }
+  .copy-btn { border: 1px solid rgba(255,255,255,0.12); background: #27272E; color: #F4F4F5; font-family: inherit; font-size: 11px; font-weight: 500; padding: 4px 10px; border-radius: 5px; cursor: pointer; flex-shrink: 0; }
+  .copy-btn:hover { background: #32323B; }
+
+  .popover { position: absolute; top: 56px; left: 2px; width: 390px; background: var(--surface-elevated); border: 1px solid var(--border-strong); border-radius: 11px; padding: 12px 14px; box-shadow: 0 18px 48px rgba(0, 0, 0, 0.48); z-index: 30; display: flex; flex-direction: column; gap: 10px; }
+  .popover-head { display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; font-weight: 600; }
+  .check-row { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--text-secondary); padding: 4px 0; }
+
+  .subview-scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+  .soft-panel { background: var(--sidebar-bg); border: 1px solid var(--border); border-radius: var(--radius-panel); padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+  .field-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 8px 0; border-bottom: 1px solid var(--border-subtle); }
+  .field-row:last-child { border-bottom: 0; padding-bottom: 0; }
+  .field-label { display: flex; flex-direction: column; gap: 2px; }
+  .field-label strong { font-size: 13px; font-weight: 500; color: var(--text-primary); }
+  .field-label span { font-size: 11.5px; color: var(--text-muted); }
+
+  svg.ic { width: 14.5px; height: 14.5px; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+</style>
+</head>
+<body data-theme="dark">
+
+<div class="window" id="window">
+  <div class="win-chrome">
+    <div class="win-drag-hint">
+      <span class="mono" style="font-size:10.5px;">QEMU 9.2.1 · Host Windows 11 (WHPX)</span>
+    </div>
+    <div class="win-csd">
+      <button class="csd-btn" title="Minimizar"><svg class="ic" style="width:12px;height:12px;" viewBox="0 0 24 24"><line x1="5" y1="12" x2="19" y2="12"/></svg></button>
+      <button class="csd-btn" title="Maximizar"><svg class="ic" style="width:11px;height:11px;" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="1.5"/></svg></button>
+      <button class="csd-btn close" title="Cerrar"><svg class="ic" style="width:12px;height:12px;" viewBox="0 0 24 24"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg></button>
+    </div>
+  </div>
+
+  <div class="win-body">
+    <aside class="sidebar">
+      <div class="brand-row">
+        <div class="brand-left">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="6" y="6" width="12" height="12" rx="2.5"/>
+            <path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>
+          </svg>
+          <span class="brand-name">RustQ</span>
+        </div>
+        <button class="ghost-icon-btn" id="btn-theme" title="Cambiar tema Oscuro / Claro"></button>
+      </div>
+
+      <div class="search-box">
+        <svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+        <input id="search-input" type="text" placeholder="Buscar máquinas…" />
+      </div>
+
+      <div class="vm-list" id="vm-list"></div>
+
+      <div class="sb-divider"></div>
+
+      <nav class="sb-nav">
+        <div class="sb-link" data-route="create">
+          <span class="sb-link-left">
+            <svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+            Nueva máquina
+          </span>
+        </div>
+        <div class="sb-link" data-route="downloads">
+          <span class="sb-link-left">
+            <svg class="ic" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            Descargas e ISOs
+          </span>
+        </div>
+        <div class="sb-link" data-route="settings">
+          <span class="sb-link-left">
+            <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            Ajustes
+          </span>
+        </div>
+      </nav>
+
+      <div class="mode-segmented">
+        <button class="mode-seg-btn active" id="mode-simple">Simple</button>
+        <button class="mode-seg-btn" id="mode-advanced">Avanzado</button>
+      </div>
+    </aside>
+
+    <main class="main" id="main"></main>
+  </div>
+</div>
+
+<script>
+const CPU_STOPS = [1, 2, 4, 6, 8, 12, 16];
+const RAM_STOPS = [2, 4, 8, 16, 24, 32];
+
+const SVG_WALLPAPERS = {
+  win11: `<svg class="wallpaper" viewBox="0 0 800 500" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <linearGradient id="wbg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#060D21"/><stop offset="55%" stop-color="#0B1E4A"/><stop offset="100%" stop-color="#040917"/></linearGradient>
+      <linearGradient id="p1" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#60A5FA"/><stop offset="55%" stop-color="#2563EB"/><stop offset="100%" stop-color="#1E3A8A"/></linearGradient>
+      <linearGradient id="p2" x1="0" y1="1" x2="1" y2="0"><stop offset="0%" stop-color="#1D4ED8"/><stop offset="60%" stop-color="#38BDF8"/><stop offset="100%" stop-color="#93C5FD"/></linearGradient>
+      <linearGradient id="p3" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#3B82F6" stop-opacity="0.95"/><stop offset="100%" stop-color="#172554" stop-opacity="0.95"/></linearGradient>
+    </defs>
+    <rect width="800" height="500" fill="url(#wbg)"/>
+    <path d="M240 310 C210 190 330 105 450 130 C520 145 555 210 495 275 C425 350 285 385 240 310 Z" fill="url(#p3)"/>
+    <path d="M275 340 C265 215 390 135 515 165 C585 182 590 270 510 330 C435 385 315 395 275 340 Z" fill="url(#p1)" opacity="0.92"/>
+    <path d="M335 280 C345 185 455 150 545 195 C595 220 570 295 490 325 C415 355 328 335 335 280 Z" fill="url(#p2)" opacity="0.88"/>
+    <path d="M395 250 C410 195 485 180 535 215 C565 236 530 285 470 295 C420 303 385 285 395 250 Z" fill="#BFDBFE" opacity="0.35"/>
+  </svg>`,
+  ubuntu: `<svg class="wallpaper" viewBox="0 0 800 500" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">
+    <defs><linearGradient id="ubg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#2C0720"/><stop offset="50%" stop-color="#77216F"/><stop offset="100%" stop-color="#E95420"/></linearGradient></defs>
+    <rect width="800" height="500" fill="url(#ubg)"/>
+    <rect x="0" y="0" width="38" height="500" fill="rgba(16,10,16,0.52)"/>
+    <circle cx="415" cy="250" r="84" fill="none" stroke="rgba(255,255,255,0.22)" stroke-width="18"/>
+    <circle cx="415" cy="166" r="14" fill="#FFFFFF" opacity="0.82"/>
+    <circle cx="342" cy="292" r="14" fill="#FFFFFF" opacity="0.82"/>
+    <circle cx="488" cy="292" r="14" fill="#FFFFFF" opacity="0.82"/>
+  </svg>`,
+  arch: `<svg class="wallpaper" viewBox="0 0 800 500" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">
+    <defs><linearGradient id="abg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#090D16"/><stop offset="100%" stop-color="#132240"/></linearGradient></defs>
+    <rect width="800" height="500" fill="url(#abg)"/>
+    <rect x="130" y="95" width="540" height="310" rx="10" fill="#0D1117" stroke="rgba(148,163,184,0.22)" stroke-width="2"/>
+    <rect x="130" y="95" width="540" height="28" rx="10" fill="#161B22"/>
+    <text x="154" y="156" fill="#38BDF8" font-family="monospace" font-size="16">arch@rustq ~ $ fastfetch</text>
+    <text x="154" y="192" fill="#94A3B8" font-family="monospace" font-size="14">OS: Arch Linux x86_64 · Kernel 6.12</text>
+    <text x="154" y="218" fill="#94A3B8" font-family="monospace" font-size="14">Accel: WHPX (q35) · VirtIO-GPU</text>
+  </svg>`
+};
+
+const VMS = [
+  { id: "win11", name: "Windows 11 Pro", shortName: "Windows 11", status: "running", uptime: "01:24:18", compatTone: "ok", compatLabel: "WHPX Ready · SecureBoot · TPM 2.0", checks: [["Acelerador WHPX", "Activo (q35)"],["Firmware UEFI OVMF", "SecureBoot habilitado"],["Emulador swtpm 2.0", "Conectado (TIS)"],["Drivers VirtIO", "virtio-win-0.1.266.iso montada"]], cpuIdx: 3, ramIdx: 2, diskUsed: 64, diskTotal: 128, isoMounted: "virtio-win-0.1.266.iso", accel: "WHPX", firmware: "UEFI TPM 2.0", virtioDisplay: true, tpm: true, secureBoot: true, bridgedNet: false, dirtyHardware: false, cmd: "qemu-system-x86_64 -machine q35,accel=whpx,kernel-irqchip=off -smp 6 -m 8G -vga virtio -tpmdev emulator,id=tpm0" },
+  { id: "ubuntu", name: "Ubuntu 24.04 LTS", shortName: "Ubuntu 24.04", status: "stopped", uptime: "Detenida", compatTone: "warn", compatLabel: "aarch64 · TCG Multi-thread · AAVMF", checks: [["Emulación cruzada", "Host x86_64 → Guest aarch64"],["Acelerador TCG", "Fallback multi-thread activo"],["Firmware AAVMF", "Verificado"]], cpuIdx: 2, ramIdx: 1, diskUsed: 14, diskTotal: 40, isoMounted: null, accel: "TCG", firmware: "UEFI AAVMF", virtioDisplay: true, tpm: false, secureBoot: false, bridgedNet: true, dirtyHardware: false, cmd: "qemu-system-aarch64 -machine virt -accel tcg,thread=multi -smp 4 -m 4G -bios AAVMF_CODE.fd" },
+  { id: "arch", name: "Arch Linux", shortName: "Arch Linux", status: "stopped", uptime: "Detenida", compatTone: "ok", compatLabel: "WHPX Ready · OVMF · VirtIO", checks: [["Acelerador WHPX", "Activo (q35)"],["Firmware OVMF", "Verificado"],["VirtIO Block & Net", "Habilitado"]], cpuIdx: 2, ramIdx: 2, diskUsed: 22, diskTotal: 64, isoMounted: null, accel: "WHPX", firmware: "UEFI OVMF", virtioDisplay: true, tpm: false, secureBoot: false, bridgedNet: false, dirtyHardware: false, cmd: "qemu-system-x86_64 -machine q35,accel=whpx -smp 4 -m 8G -bios OVMF_CODE.fd -drive file=arch.qcow2,if=virtio" }
+];
+
+let state = { theme: "dark", mode: "simple", route: "vm", selectedId: "win11", advTab: "hardware", query: "", compatOpen: false, cmdExpanded: false };
+function currentVm() { return VMS.find(v => v.id === state.selectedId) || VMS[0]; }
+function vmCpu(vm) { return CPU_STOPS[vm.cpuIdx]; }
+function vmRam(vm) { return RAM_STOPS[vm.ramIdx]; }
+
+function renderThemeIcon() {
+  const btn = document.getElementById("btn-theme");
+  btn.innerHTML = state.theme === "dark"
+    ? `<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`
+    : `<svg class="ic" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`;
+}
+
+function renderSidebar() {
+  renderThemeIcon();
+  const list = document.getElementById("vm-list");
+  const q = state.query.trim().toLowerCase();
+  const filtered = VMS.filter(v => !q || v.name.toLowerCase().includes(q));
+  list.innerHTML = filtered.map(vm => `
+    <div class="vm-row ${state.route === 'vm' && vm.id === state.selectedId ? 'selected' : ''}" data-vm="${vm.id}">
+      <div class="vm-row-info">
+        <div class="vm-row-name">${vm.shortName}</div>
+        <div class="vm-row-status"><span class="s-dot ${vm.status}"></span><span>${vm.status === 'running' ? 'En ejecución' : 'Detenida'}</span></div>
+      </div>
+      <div class="vm-thumb">${SVG_WALLPAPERS[vm.id]}</div>
+    </div>
+  `).join("");
+  list.querySelectorAll(".vm-row").forEach(row => {
+    row.addEventListener("click", () => { state.route = "vm"; state.selectedId = row.dataset.vm; state.compatOpen = false; renderAll(); });
+  });
+  document.querySelectorAll(".sb-link").forEach(link => link.classList.toggle("active", state.route === link.dataset.route));
+  document.getElementById("mode-simple").classList.toggle("active", state.mode === "simple");
+  document.getElementById("mode-advanced").classList.toggle("active", state.mode === "advanced");
+}
+
+function compatPillHtml(vm) {
+  const icon = vm.compatTone === "ok"
+    ? `<svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`
+    : `<svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4M12 17h.01"/></svg>`;
+  return `<button class="compat-pill ${vm.compatTone}" id="btn-compat-pill" title="Ver diagnóstico preflight de rustq-compat"><span class="compat-badge-dot">${icon}</span><span>${vm.compatLabel}</span></button>`;
+}
+
+function compatPopoverHtml(vm) {
+  if (!state.compatOpen) return "";
+  return `<div class="popover"><div class="popover-head"><span>Diagnóstico preflight · rustq-compat</span><button class="ghost-icon-btn" id="close-compat">✕</button></div><div>${vm.checks.map(([k, v]) => `<div class="check-row"><span>${k}</span><strong style="color:var(--text-primary);font-weight:500;">${v}</strong></div>`).join("")}</div><div style="display:flex;justify-content:flex-end;gap:6px;padding-top:4px;border-top:1px solid var(--border-subtle);"><button class="mini-btn" id="close-compat-2">Cerrar</button></div></div>`;
+}
+
+function renderViewport(vm, compact) {
+  const running = vm.status === "running";
+  return `
+    <div class="viewport-bezel">
+      <div class="viewport-screen">
+        ${SVG_WALLPAPERS[vm.id]}
+        ${running && vm.id === "win11" ? `<div class="taskbar-sim"><div class="tb-icons"><svg width="13" height="13" viewBox="0 0 16 16" fill="#60A5FA"><rect x="1" y="1" width="6" height="6" rx="1"/><rect x="9" y="1" width="6" height="6" rx="1"/><rect x="1" y="9" width="6" height="6" rx="1"/><rect x="9" y="9" width="6" height="6" rx="1"/></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.75)" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="#FBBF24"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2Z"/></svg><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#93C5FD" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20"/></svg></div><span class="tb-clock num">22:58</span></div>` : ""}
+        ${!running ? `<div class="screen-stopped-veil"><span style="font-size:13px;color:#A1A1AA;">Máquina detenida</span><button class="btn btn-primary" data-action="toggle-power"><svg class="ic" viewBox="0 0 24 24" style="fill:currentColor;stroke:none;"><polygon points="6 4 20 12 6 20 6 4"/></svg>Iniciar ${vm.shortName}</button></div>` : ""}
+        ${running && !compact ? `<div class="float-pill-wrap"><div class="float-pill"><button class="float-btn" data-action="pause"><svg class="ic" style="width:13px;height:13px;" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>Pausar</button><button class="float-btn" data-action="toggle-power"><svg class="ic" style="width:13px;height:13px;" viewBox="0 0 24 24"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>Apagar</button><button class="float-btn" data-action="snap"><svg class="ic" style="width:13px;height:13px;" viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>Snapshot</button><button class="float-btn" data-action="full"><svg class="ic" style="width:13px;height:13px;" viewBox="0 0 24 24"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>Pantalla completa</button></div></div>` : ""}
+      </div>
+    </div>`;
+}
+
+function renderVmSimple(vm) {
+  const running = vm.status === "running";
+  return `
+    ${compatPopoverHtml(vm)}
+    <header class="stage-header">
+      <div class="stage-title-col">
+        <div class="stage-title-row"><h1 class="stage-h1">${vm.name}</h1>${compatPillHtml(vm)}</div>
+        <div class="stage-sub num"><span class="s-dot ${vm.status}"></span><span>${running ? `En ejecución · ${vm.uptime}` : "Detenida"}</span></div>
+      </div>
+      <div class="header-actions">
+        <button class="icon-btn" title="Imagen ISO / CD">${vm.isoMounted ? `<span class="icon-count">1</span>` : ""}<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/></svg></button>
+        <button class="icon-btn" title="Red"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M2 12h20M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg></button>
+        <button class="icon-btn" title="Carpetas compartidas"><svg class="ic" viewBox="0 0 24 24"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></svg></button>
+        ${running ? `<button class="btn btn-primary" data-action="focus-display"><svg class="ic" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>Abrir pantalla</button>` : `<button class="btn btn-primary" data-action="toggle-power"><svg class="ic" viewBox="0 0 24 24" style="fill:currentColor;stroke:none;"><polygon points="6 4 20 12 6 20 6 4"/></svg>Iniciar</button>`}
+      </div>
+    </header>
+    ${renderViewport(vm, false)}
+    <footer class="spec-strip num">
+      <div class="spec-items">
+        <span class="spec-item"><svg class="ic" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4"/></svg>${vmCpu(vm)} vCPU</span>
+        <span class="spec-dot">·</span>
+        <span class="spec-item"><svg class="ic" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="10" rx="2"/><path d="M7 17v2M12 17v2M17 17v2"/></svg>${vmRam(vm)} GB RAM</span>
+        <span class="spec-dot">·</span>
+        <span class="spec-item"><svg class="ic" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/></svg>${vm.diskTotal} GB qcow2</span>
+        <span class="spec-dot">·</span>
+        <span class="spec-item"><svg class="ic" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>${vm.accel}</span>
+        <span class="spec-dot">·</span>
+        <span class="spec-item"><svg class="ic" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>${vm.firmware}</span>
+      </div>
+      <button class="edit-link" id="btn-edit-specs"><svg class="ic" style="width:12.5px;height:12.5px;" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>Editar specs ›</button>
+    </footer>`;
+}
+
+function renderVmAdvanced(vm) {
+  const running = vm.status === "running";
+  const diskPct = Math.round((vm.diskUsed / vm.diskTotal) * 100);
+  const cpuPct = Math.round((vm.cpuIdx / (CPU_STOPS.length - 1)) * 100);
+  const ramPct = Math.round((vm.ramIdx / (RAM_STOPS.length - 1)) * 100);
+  const tabs = [["overview", "Resumen"], ["hardware", "Hardware"], ["storage", "Almacenamiento"], ["snapshots", "Snapshots"], ["network", "Red"], ["logs", "Logs"]];
+
+  let bodyHtml = "";
+  if (state.advTab === "storage") {
+    bodyHtml = `<div class="subview-scroll"><div class="soft-panel"><div class="field-row"><div class="field-label"><strong>Disco principal (NVMe VirtIO · qcow2)</strong><span class="mono">D:\\VMs\\${vm.id}\\system.qcow2</span></div><span class="num" style="font-size:12.5px;">${vm.diskUsed} GB / ${vm.diskTotal} GB</span></div><div class="field-row"><div class="field-label"><strong>Unidad óptica (ISO en caliente vía QMP)</strong><span>${vm.isoMounted || "Sin imagen montada"}</span></div><button class="btn btn-secondary">${vm.isoMounted ? "Expulsar ISO" : "Montar ISO…"}</button></div></div></div>`;
+  } else if (state.advTab === "logs") {
+    bodyHtml = `<div class="subview-scroll"><div class="cmd-card" style="flex:1;"><div class="cmd-card-head"><span>Logs QEMU · QMP Stream</span><span class="mono" style="font-size:10.5px;">Conectado · 11 ms</span></div><div class="cmd-line-row" style="align-items:flex-start;flex:1;"><code class="cmd-code expanded">[22:56:01] rustq-compat: HostFacts probed (WHPX available, 16 logical CPUs)\n[22:56:01] solver: selected rank #1 (q35 + whpx + OVMF_secboot + swtpm 2.0)\n[22:56:03] QMP connected on \\\\.\\pipe\\rustq-${vm.id}</code></div></div></div>`;
+  } else {
+    bodyHtml = `
+      <div class="adv-split">
+        <div class="adv-left">
+          ${renderViewport(vm, true)}
+          <div class="cmd-card">
+            <div class="cmd-card-head" id="btn-toggle-cmd">
+              <span style="display:flex;align-items:center;gap:6px;"><svg class="ic" style="width:13px;height:13px;" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>LaunchPlan y comando QEMU</span>
+              <span class="mono" style="font-size:10.5px;color:var(--text-muted);">rustq-compat · rank #1</span>
+            </div>
+            <div class="cmd-line-row"><code class="cmd-code ${state.cmdExpanded ? 'expanded' : ''}">${vm.cmd}</code><button class="copy-btn" id="btn-copy-cmd">Copiar</button></div>
+          </div>
+        </div>
+        <div class="adv-right">
+          ${running ? `<div class="cold-hint ${vm.dirtyHardware ? 'dirty' : ''}"><span>${vm.dirtyHardware ? "Cambios pendientes (aplican al reiniciar)" : "VM en ejecución · cambios de hardware aplican al reiniciar"}</span>${vm.dirtyHardware ? `<div class="cold-actions"><button class="mini-btn accent" id="btn-apply-restart">Aplicar</button><button class="mini-btn" id="btn-discard">Descartar</button></div>` : ""}</div>` : ""}
+          <div class="tactile-block">
+            <div class="tactile-row-top"><span class="tactile-label">Núcleos de CPU</span><span class="tactile-val num">${vmCpu(vm)} Cores</span></div>
+            <div class="slider-wrap"><input class="tactile-slider" id="sl-cpu" type="range" min="0" max="${CPU_STOPS.length - 1}" step="1" value="${vm.cpuIdx}" style="--pct:${cpuPct}%" /><div class="slider-ticks num">${CPU_STOPS.map((v, i) => `<span class="${i === vm.cpuIdx ? 'active' : ''}">${v}</span>`).join("")}</div></div>
+          </div>
+          <div class="tactile-block">
+            <div class="tactile-row-top"><span class="tactile-label">Memoria RAM</span><span class="tactile-val num">${vmRam(vm)} GB</span></div>
+            <div class="slider-wrap"><input class="tactile-slider" id="sl-ram" type="range" min="0" max="${RAM_STOPS.length - 1}" step="1" value="${vm.ramIdx}" style="--pct:${ramPct}%" /><div class="slider-ticks num">${RAM_STOPS.map((v, i) => `<span class="${i === vm.ramIdx ? 'active' : ''}">${v}${i === RAM_STOPS.length - 1 ? ' GB' : ''}</span>`).join("")}</div></div>
+          </div>
+          <div class="tactile-block">
+            <div class="tactile-row-top"><span class="tactile-label">Almacenamiento</span><span class="tactile-val num" style="font-size:15.5px;">${vm.diskUsed} GB / ${vm.diskTotal} GB</span></div>
+            <div class="storage-bar"><div class="storage-fill" style="width:${diskPct}%"></div></div>
+            <span style="font-size:11.5px;color:var(--text-muted);">NVMe SSD (qcow2)</span>
+          </div>
+          <div class="toggles-col">
+            <div class="toggles-row">
+              <div class="toggle-card" data-toggle="virtioDisplay"><span>VirtIO Display</span><div class="sw-track ${vm.virtioDisplay ? 'on' : ''}"><div class="sw-knob"></div></div></div>
+              <div class="toggle-card" data-toggle="tpm"><span>TPM 2.0</span><div class="sw-track ${vm.tpm ? 'on' : ''}"><div class="sw-knob"></div></div></div>
+            </div>
+            <div class="toggles-row">
+              <div class="toggle-card" data-toggle="secureBoot"><span>SecureBoot</span><div class="sw-track ${vm.secureBoot ? 'on' : ''}"><div class="sw-knob"></div></div></div>
+              <div class="toggle-card" data-toggle="bridgedNet"><span>Red Puente</span><div class="sw-track ${vm.bridgedNet ? 'on' : ''}"><div class="sw-knob"></div></div></div>
+            </div>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  return `
+    ${compatPopoverHtml(vm)}
+    <header class="stage-header">
+      <div class="stage-title-col">
+        <div class="stage-title-row"><h1 class="stage-h1">${vm.name}</h1>${compatPillHtml(vm)}</div>
+        <div class="stage-sub num"><span class="s-dot ${vm.status}"></span><span>${running ? `En ejecución · ${vm.uptime}` : "Detenida"}</span></div>
+      </div>
+      <div class="header-actions">
+        ${running ? `<button class="btn btn-secondary" data-action="pause"><svg class="ic" style="width:13px;height:13px;" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>Pausar</button><button class="btn btn-secondary" data-action="toggle-power"><svg class="ic" style="width:13px;height:13px;" viewBox="0 0 24 24"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>Apagar</button><button class="btn btn-primary" data-action="focus-display"><svg class="ic" style="width:13.5px;height:13.5px;" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>Abrir pantalla</button>` : `<button class="btn btn-primary" data-action="toggle-power"><svg class="ic" viewBox="0 0 24 24" style="fill:currentColor;stroke:none;"><polygon points="6 4 20 12 6 20 6 4"/></svg>Iniciar</button>`}
+      </div>
+    </header>
+    <div class="adv-tabs">${tabs.map(([id, label]) => `<button class="adv-tab ${state.advTab === id ? 'active' : ''}" data-adv-tab="${id}">${label}</button>`).join("")}</div>
+    ${bodyHtml}`;
+}
+
+function renderSecondary(route) {
+  if (route === "create") {
+    return `<header class="stage-header"><div class="stage-title-col"><h1 class="stage-h1">Nueva máquina virtual</h1><div class="stage-sub">Detecta automáticamente el SO y resuelve el LaunchPlan con rustq-compat.</div></div><button class="btn btn-primary">Crear máquina</button></header><div class="subview-scroll"><div class="soft-panel"><div class="field-row"><div class="field-label"><strong>Win11_24H2_Spanish_x64.iso</strong><span>Detectado: Windows 11 (24H2) · UEFI SecureBoot + TPM 2.0 + VirtIO</span></div><span class="compat-pill ok"><span class="compat-badge-dot">✓</span>Perfil listo</span></div><div class="field-row"><div class="field-label"><strong>Recursos iniciales</strong><span>Ajustables después</span></div><span class="num" style="font-size:12.5px;">6 vCPU · 8 GB RAM · 80 GB qcow2</span></div></div></div>`;
+  }
+  return `<header class="stage-header"><div class="stage-title-col"><h1 class="stage-h1">${route === "downloads" ? "Descargas e ISOs" : "Ajustes"}</h1><div class="stage-sub">${route === "downloads" ? "Imágenes verificadas SHA-256 y drivers VirtIO." : "Apariencia, motor QEMU y rutas locales."}</div></div></header><div class="subview-scroll"><div class="soft-panel"><div class="field-row"><div class="field-label"><strong>Tema de interfaz</strong><span>Sigue el sistema o elige Oscuro / Claro</span></div><button class="btn btn-secondary" id="settings-theme-btn">${state.theme === 'dark' ? 'Cambiar a Claro' : 'Cambiar a Oscuro'}</button></div><div class="field-row"><div class="field-label"><strong>Motor QEMU</strong><span class="mono">C:\\Program Files\\qemu\\qemu-system-x86_64.exe</span></div><span class="compat-pill ok"><span class="compat-badge-dot">✓</span>QEMU 9.2.1</span></div></div></div>`;
+}
+
+function renderMain() {
+  const main = document.getElementById("main");
+  const vm = currentVm();
+  if (state.route !== "vm") main.innerHTML = renderSecondary(state.route);
+  else main.innerHTML = state.mode === "simple" ? renderVmSimple(vm) : renderVmAdvanced(vm);
+
+  const compatBtn = document.getElementById("btn-compat-pill");
+  if (compatBtn) compatBtn.addEventListener("click", () => { state.compatOpen = !state.compatOpen; renderMain(); });
+  const c1 = document.getElementById("close-compat");
+  const c2 = document.getElementById("close-compat-2");
+  if (c1) c1.addEventListener("click", () => { state.compatOpen = false; renderMain(); });
+  if (c2) c2.addEventListener("click", () => { state.compatOpen = false; renderMain(); });
+
+  main.querySelectorAll("[data-action='toggle-power']").forEach(el => {
+    el.addEventListener("click", () => { vm.status = vm.status === "running" ? "stopped" : "running"; vm.dirtyHardware = false; renderAll(); });
+  });
+  const editSpecs = document.getElementById("btn-edit-specs");
+  if (editSpecs) editSpecs.addEventListener("click", () => { state.mode = "advanced"; state.advTab = "hardware"; renderAll(); });
+  main.querySelectorAll("[data-adv-tab]").forEach(btn => btn.addEventListener("click", () => { state.advTab = btn.dataset.advTab; renderMain(); }));
+  const slCpu = document.getElementById("sl-cpu");
+  if (slCpu) slCpu.addEventListener("input", e => { vm.cpuIdx = Number(e.target.value); if (vm.status === "running") vm.dirtyHardware = true; renderMain(); });
+  const slRam = document.getElementById("sl-ram");
+  if (slRam) slRam.addEventListener("input", e => { vm.ramIdx = Number(e.target.value); if (vm.status === "running") vm.dirtyHardware = true; renderMain(); });
+  main.querySelectorAll("[data-toggle]").forEach(card => card.addEventListener("click", () => { vm[card.dataset.toggle] = !vm[card.dataset.toggle]; if (vm.status === "running") vm.dirtyHardware = true; renderMain(); }));
+  const toggleCmd = document.getElementById("btn-toggle-cmd");
+  if (toggleCmd) toggleCmd.addEventListener("click", () => { state.cmdExpanded = !state.cmdExpanded; renderMain(); });
+  const applyRestart = document.getElementById("btn-apply-restart");
+  if (applyRestart) applyRestart.addEventListener("click", () => { vm.dirtyHardware = false; renderMain(); });
+  const discard = document.getElementById("btn-discard");
+  if (discard) discard.addEventListener("click", () => { vm.dirtyHardware = false; renderMain(); });
+  const stBtn = document.getElementById("settings-theme-btn");
+  if (stBtn) stBtn.addEventListener("click", toggleTheme);
+}
+
+function toggleTheme() { state.theme = state.theme === "dark" ? "light" : "dark"; document.body.dataset.theme = state.theme; renderAll(); }
+function renderAll() { renderSidebar(); renderMain(); }
+
+document.getElementById("btn-theme").addEventListener("click", toggleTheme);
+document.getElementById("mode-simple").addEventListener("click", () => { state.mode = "simple"; state.route = "vm"; state.compatOpen = false; renderAll(); });
+document.getElementById("mode-advanced").addEventListener("click", () => { state.mode = "advanced"; state.route = "vm"; state.compatOpen = false; renderAll(); });
+document.getElementById("search-input").addEventListener("input", e => { state.query = e.target.value; renderSidebar(); });
+document.querySelectorAll(".sb-link").forEach(link => link.addEventListener("click", () => { state.route = link.dataset.route; state.compatOpen = false; renderAll(); }));
+
+renderAll();
+</script>
+</body>
+</html>

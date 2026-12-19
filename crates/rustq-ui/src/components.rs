@@ -1,8 +1,9 @@
 use gpui::{
-    App, Div, Hsla, IntoElement, Pixels, SharedString, Window, div, prelude::*, px, relative, svg,
+    AnyElement, App, Div, Hsla, IntoElement, Pixels, SharedString, Window, div, prelude::*, px,
+    relative, svg,
 };
 
-use crate::theme::{ThemePalette, Tokens};
+use crate::theme::{ThemePalette, Tokens, mono_font_family};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tone {
@@ -41,6 +42,15 @@ pub fn tone_colors(tone: Tone, theme: &ThemePalette) -> (Hsla, Hsla) {
     }
 }
 
+pub fn status_dot(tone: Tone, size: Pixels, theme: &ThemePalette) -> impl IntoElement {
+    let (fg, _) = tone_colors(tone, theme);
+    div()
+        .size(size)
+        .rounded(Tokens::RADIUS_PILL)
+        .bg(fg)
+        .flex_shrink_0()
+}
+
 pub fn badge(label: impl Into<SharedString>, tone: Tone, theme: &ThemePalette) -> impl IntoElement {
     let (fg, bg) = tone_colors(tone, theme);
     div()
@@ -54,7 +64,7 @@ pub fn badge(label: impl Into<SharedString>, tone: Tone, theme: &ThemePalette) -
         .text_color(fg)
         .text_xs()
         .font_weight(gpui::FontWeight::MEDIUM)
-        .child(div().size(px(6.0)).rounded(px(999.0)).bg(fg))
+        .child(div().size(px(6.0)).rounded(Tokens::RADIUS_PILL).bg(fg))
         .child(label.into())
 }
 
@@ -66,21 +76,69 @@ pub fn card(theme: &ThemePalette) -> Div {
         .rounded(Tokens::RADIUS_LG)
 }
 
-pub fn progress_bar(fraction: Option<f32>, theme: &ThemePalette) -> impl IntoElement {
-    let fill = fraction.map(|f| f.clamp(0.04, 1.0)).unwrap_or(0.35);
+/// Quiet single-border container for native preference and property groups (zero nested cards).
+pub fn preference_group(rows: Vec<AnyElement>, theme: &ThemePalette) -> impl IntoElement {
+    div()
+        .w_full()
+        .bg(theme.surface)
+        .border_1()
+        .border_color(theme.border)
+        .rounded(Tokens::RADIUS_LG)
+        .px(px(16.0))
+        .flex()
+        .flex_col()
+        .children(rows)
+}
+
+/// Sentence-case section header with optional right-aligned action or metadata.
+pub fn section_header(
+    title: impl Into<SharedString>,
+    action: Option<AnyElement>,
+    theme: &ThemePalette,
+) -> impl IntoElement {
+    div()
+        .w_full()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(12.0))
+        .pb(px(8.0))
+        .child(
+            div()
+                .text_sm()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(theme.text_primary)
+                .child(title.into()),
+        )
+        .when_some(action, |el, right| el.child(right))
+}
+
+/// Honest proportional bar: renders exact `0.0..=1.0` fill when known, or an empty neutral track
+/// when indeterminate (never draws a misleading synthetic fill).
+pub fn honest_bar(fraction: Option<f32>, tone: Tone, theme: &ThemePalette) -> impl IntoElement {
+    let (fg, _) = tone_colors(tone, theme);
     div()
         .w_full()
         .h(px(4.0))
-        .rounded(px(999.0))
+        .rounded(Tokens::RADIUS_PILL)
         .bg(theme.border)
         .overflow_hidden()
-        .child(
-            div()
-                .h_full()
-                .w(relative(fill))
-                .rounded(px(999.0))
-                .bg(theme.accent),
-        )
+        .when_some(fraction, |el, f| {
+            let clamped = f.clamp(0.0, 1.0);
+            el.when(clamped > 0.0, |track| {
+                track.child(
+                    div()
+                        .h_full()
+                        .w(relative(clamped))
+                        .rounded(Tokens::RADIUS_PILL)
+                        .bg(fg),
+                )
+            })
+        })
+}
+
+pub fn progress_bar(fraction: Option<f32>, theme: &ThemePalette) -> impl IntoElement {
+    honest_bar(fraction, Tone::Accent, theme)
 }
 
 pub fn button(
@@ -113,7 +171,7 @@ pub fn button(
         ButtonVariant::Danger => (
             theme.surface_elevated,
             theme.danger_subtle,
-            theme.text_primary,
+            theme.danger,
             theme.border,
         ),
     };
@@ -127,10 +185,10 @@ pub fn button(
         .flex()
         .items_center()
         .justify_center()
-        .gap(px(7.0))
-        .px(px(13.0))
-        .py(px(7.0))
-        .rounded(Tokens::RADIUS_SM)
+        .gap(px(6.0))
+        .px(px(12.0))
+        .py(px(6.0))
+        .rounded(Tokens::RADIUS_MD)
         .bg(bg)
         .border_1()
         .border_color(border)
@@ -147,6 +205,62 @@ pub fn button(
         .on_click(move |_, window, cx| on_click(window, cx))
 }
 
+/// Unified native segmented control for mode switches, filters, tabs, and discrete presets.
+pub fn segmented_control<T: Copy + PartialEq + 'static>(
+    id_prefix: &'static str,
+    options: &[(T, SharedString)],
+    selected: T,
+    theme: &ThemePalette,
+    on_change: impl Fn(T, &mut Window, &mut App) + Clone + 'static,
+) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .p(px(2.0))
+        .gap(px(2.0))
+        .rounded(Tokens::RADIUS_MD)
+        .bg(theme.control_bg)
+        .border_1()
+        .border_color(theme.border)
+        .children(options.iter().enumerate().map(|(idx, (value, label))| {
+            let value = *value;
+            let is_selected = value == selected;
+            let on_change = on_change.clone();
+            let hover_bg = if is_selected {
+                theme.surface_active
+            } else {
+                theme.surface_hover
+            };
+            let hover_fg = theme.text_primary;
+
+            div()
+                .id(SharedString::from(format!("{id_prefix}-{idx}")))
+                .px(px(10.0))
+                .py(px(4.0))
+                .rounded(Tokens::RADIUS_SM)
+                .bg(if is_selected {
+                    theme.surface_active
+                } else {
+                    gpui::transparent_black()
+                })
+                .text_xs()
+                .font_weight(if is_selected {
+                    gpui::FontWeight::SEMIBOLD
+                } else {
+                    gpui::FontWeight::MEDIUM
+                })
+                .text_color(if is_selected {
+                    theme.text_primary
+                } else {
+                    theme.text_muted
+                })
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+                .child(label.clone())
+                .on_click(move |_, window, cx| on_change(value, window, cx))
+        }))
+}
+
 pub fn segmented_option(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
@@ -155,12 +269,12 @@ pub fn segmented_option(
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let bg = if selected {
-        theme.surface_active
+        theme.surface_selected
     } else {
         theme.control_bg
     };
     let border = if selected {
-        theme.border_strong
+        theme.accent_border
     } else {
         theme.border
     };
@@ -170,15 +284,15 @@ pub fn segmented_option(
         theme.text_muted
     };
     let hover_bg = if selected {
-        theme.surface_active
+        theme.surface_selected
     } else {
         theme.surface_hover
     };
 
     div()
         .id(id.into())
-        .px(px(12.0))
-        .py(px(6.0))
+        .px(px(11.0))
+        .py(px(5.0))
         .rounded(Tokens::RADIUS_SM)
         .bg(bg)
         .border_1()
@@ -208,12 +322,12 @@ pub fn banner(
         .items_center()
         .gap(px(10.0))
         .px(px(12.0))
-        .py(px(9.0))
+        .py(px(8.0))
         .rounded(Tokens::RADIUS_MD)
         .bg(bg)
         .border_1()
         .border_color(fg.opacity(0.32))
-        .child(icon(icon_path, px(15.0), fg))
+        .child(icon(icon_path, px(14.0), fg))
         .child(
             div()
                 .flex_1()
@@ -232,11 +346,11 @@ pub fn page_header(
     div()
         .flex()
         .flex_col()
-        .gap(px(4.0))
+        .gap(px(3.0))
         .child(
             div()
                 .text_xl()
-                .font_weight(gpui::FontWeight::BOLD)
+                .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme.text_primary)
                 .child(title.into()),
         )
@@ -253,25 +367,26 @@ pub fn inspector_section_header(
     theme: &ThemePalette,
 ) -> impl IntoElement {
     div()
-        .text_size(px(10.5))
+        .text_xs()
         .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(theme.text_muted)
+        .text_color(theme.text_secondary)
         .pb(px(6.0))
         .child(label.into())
 }
 
-pub fn inspector_row(
+pub fn property_row(
     label: impl Into<SharedString>,
     value: impl Into<SharedString>,
     value_color: Option<Hsla>,
     theme: &ThemePalette,
 ) -> impl IntoElement {
     div()
+        .w_full()
         .flex()
         .items_center()
         .justify_between()
-        .gap(px(12.0))
-        .py(px(7.0))
+        .gap(px(16.0))
+        .py(px(8.0))
         .border_b_1()
         .border_color(theme.border_subtle)
         .child(
@@ -283,13 +398,59 @@ pub fn inspector_row(
         )
         .child(
             div()
-                .text_xs()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(value_color.unwrap_or(theme.text_primary))
+                .flex_1()
                 .min_w_0()
-                .overflow_hidden()
+                .text_right()
+                .truncate()
+                .text_xs()
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(value_color.unwrap_or(theme.text_primary))
                 .child(value.into()),
         )
+}
+
+pub fn property_row_mono(
+    label: impl Into<SharedString>,
+    value: impl Into<SharedString>,
+    value_color: Option<Hsla>,
+    theme: &ThemePalette,
+) -> impl IntoElement {
+    div()
+        .w_full()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(16.0))
+        .py(px(8.0))
+        .border_b_1()
+        .border_color(theme.border_subtle)
+        .child(
+            div()
+                .text_xs()
+                .text_color(theme.text_muted)
+                .flex_shrink_0()
+                .child(label.into()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_right()
+                .truncate()
+                .font_family(mono_font_family())
+                .text_size(px(11.5))
+                .text_color(value_color.unwrap_or(theme.text_primary))
+                .child(value.into()),
+        )
+}
+
+pub fn inspector_row(
+    label: impl Into<SharedString>,
+    value: impl Into<SharedString>,
+    value_color: Option<Hsla>,
+    theme: &ThemePalette,
+) -> impl IntoElement {
+    property_row(label, value, value_color, theme)
 }
 
 pub fn key_value_row(
@@ -297,7 +458,7 @@ pub fn key_value_row(
     value: impl Into<SharedString>,
     theme: &ThemePalette,
 ) -> impl IntoElement {
-    inspector_row(label, value, None, theme)
+    property_row(label, value, None, theme)
 }
 
 pub fn command_preview_row(
@@ -316,7 +477,7 @@ pub fn command_preview_row(
         .justify_between()
         .gap(px(10.0))
         .px(px(12.0))
-        .py(px(9.0))
+        .py(px(8.0))
         .rounded(Tokens::RADIUS_MD)
         .bg(theme.control_bg)
         .border_1()
@@ -328,7 +489,7 @@ pub fn command_preview_row(
                 .flex()
                 .items_center()
                 .gap(px(8.0))
-                .child(icon("icons/terminal.svg", px(14.0), theme.accent))
+                .child(icon("icons/terminal.svg", px(14.0), theme.text_secondary))
                 .child(
                     div()
                         .text_xs()
@@ -346,7 +507,7 @@ pub fn command_preview_row(
         .on_click(move |_, window, cx| on_click(window, cx))
 }
 
-/// Interactive step slider with Rust-orange progress fill and ring thumb matching the reference UI.
+/// Interactive step slider with calm neutral track, crisp accent progress, and monospace stops.
 pub fn step_slider(
     id_prefix: &'static str,
     stops: &[u32],
@@ -380,10 +541,9 @@ pub fn step_slider(
     div()
         .flex()
         .flex_col()
-        .gap(px(8.0))
+        .gap(px(6.0))
         .w_full()
         .child(
-            // Track with orange fill + thumb ring
             div()
                 .relative()
                 .w_full()
@@ -394,13 +554,13 @@ pub fn step_slider(
                     div()
                         .w_full()
                         .h(px(2.5))
-                        .rounded(px(999.0))
+                        .rounded(Tokens::RADIUS_PILL)
                         .bg(theme.border_strong)
                         .child(
                             div()
                                 .h_full()
                                 .w(relative(fraction))
-                                .rounded(px(999.0))
+                                .rounded(Tokens::RADIUS_PILL)
                                 .bg(theme.accent),
                         ),
                 )
@@ -408,16 +568,15 @@ pub fn step_slider(
                     div()
                         .absolute()
                         .left(relative(fraction))
-                        .ml(px(-7.0))
-                        .size(px(14.0))
-                        .rounded(px(999.0))
-                        .bg(theme.app_bg)
+                        .ml(px(-6.0))
+                        .size(px(12.0))
+                        .rounded(Tokens::RADIUS_PILL)
+                        .bg(theme.surface)
                         .border_2()
                         .border_color(theme.accent),
                 ),
         )
         .child(
-            // Clickable numeric stops below the track
             div()
                 .w_full()
                 .flex()
@@ -433,9 +592,10 @@ pub fn step_slider(
                         .py(px(2.0))
                         .rounded(Tokens::RADIUS_SM)
                         .cursor_pointer()
-                        .text_size(px(11.0))
+                        .font_family(mono_font_family())
+                        .text_size(px(10.5))
                         .font_weight(if is_active {
-                            gpui::FontWeight::BOLD
+                            gpui::FontWeight::SEMIBOLD
                         } else {
                             gpui::FontWeight::NORMAL
                         })
@@ -458,6 +618,7 @@ pub fn setting_row(
     theme: &ThemePalette,
 ) -> impl IntoElement {
     div()
+        .w_full()
         .flex()
         .items_center()
         .justify_between()

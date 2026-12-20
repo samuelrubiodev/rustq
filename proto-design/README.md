@@ -1,12 +1,11 @@
 # `proto-design/` — Rediseño UI de RustQ (Web → GPUI)
 
-Esta carpeta contiene toda la documentación técnica, el sistema de diseño y el prototipo web interactivo aprobado para el rediseño de `crates/rustq-ui` en la rama `ui/redesign`.
+Documentación, sistema de diseño, prototipo interactivo y capturas de referencia para migrar `crates/rustq-ui` en `samuelrubiodev/rustq` (`ui/redesign`).
 
-## Archivos incluidos
+## Contenido
 
-1. **[`TECHNICAL_BRIEF_UI_REDESIGN.md`](./TECHNICAL_BRIEF_UI_REDESIGN.md)** — **Leer primero.** Brief técnico exhaustivo para implementar el rediseño en `crates/rustq-ui`: arquitectura, máquina de estados de VM, tabla completa de `ThemePalette`, cromo multiplataforma, componentes `RenderOnce` vs `Entity<T>`, reglas Taffy Flexbox, plan en 6 fases y checklist de aceptación.
-2. **[`DESIGN.md`](./DESIGN.md)** — Especificación compacta del sistema de diseño (principios anti-slop, tokens Dark/Light en `Hsla` y mapa 1:1 Web → GPUI).
-3. **[`rustq-prototype.html`](./rustq-prototype.html)** — Prototipo web interactivo v2 (HTML/CSS/JS autocontenido, sin dependencias). Ábrelo directamente en cualquier navegador para probar:
-   - Tema Oscuro (Obsidiana) y Tema Claro (Cerámica cálida).
-   - Modo Simple y Modo Avanzado coherentes entre sí.
-   - Popover preflight de `rustq-compat`, sliders discretos con edición en frío, `LaunchPlan` plegable y vistas de *Nueva máquina*, *Descargas* y *Ajustes*.
+- **[`TECHNICAL_BRIEF_UI_REDESIGN.md`](./TECHNICAL_BRIEF_UI_REDESIGN.md)** — Brief técnico base del shell, paleta Dark/Light (`ThemePalette`), cromo multiplataforma, modo Simple y pestaña Hardware.
+- **[`TECHNICAL_BRIEF_TANDA_1_VIEWS.md`](./TECHNICAL_BRIEF_TANDA_1_VIEWS.md)** — Brief técnico exhaustivo de la **Tanda 1** (v3): título de ventana `RustQ`, sidebar `Motor QEMU`, vista `Motor QEMU` alineada con `QemuSource`, pestaña `Avanzado` y pestaña `Almacenamiento`.
+- **[`DESIGN.md`](./DESIGN.md)** — Sistema de diseño unificado (tokens, física óptica Dark/Light, reglas GPUI Taffy Flexbox y patrones de vistas internas).
+- **[`rustq-prototype.html`](./rustq-prototype.html)** — Prototipo interactivo v3 (abrir directamente en cualquier navegador; soporta `?route=engine`, `?mode=advanced&tab=advanced`, `?mode=advanced&tab=storage`, `?theme=light`).
+- **[`screenshots/`](./screenshots/)** — Capturas de referencia v2 y v3 (Dark & Light).

@@ -62,3 +62,14 @@ Especificación de diseño auditada (Craft Visual + UX Hipervisor QEMU + Ingenie
      - `TactileSlider`: stops discretos (`CPU_STOPS`, `RAM_STOPS`), mide `Bounds<Pixels>` con `canvas()` y soporta drag a nivel ventana + teclado (`Left`/`Right`).
      - `LogsTabView`: virtualizado con `uniform_list`.
 4. **Captura de entrada en VM:** `KeyContext` separado (`"VmDisplayCaptured"` vs `"Workspace"`) con indicador discreto de liberación (`Ctrl+Alt`).
+
+---
+
+## 4. Patrones de Vistas Internas (Tanda 1 — v3)
+
+Para evitar que las vistas secundarias hereden muros de texto clave-valor o tarjetas anidadas, todas las pantallas internas se construyen con estos bloques reutilizables:
+
+1. **`SettingsList` (1 contenedor + filas con `border_subtle`):** usado en `Motor QEMU`, `Avanzado` y `Almacenamiento` (y base para `Red` y `Ajustes`). Cada fila tiene etiqueta + subtítulo breve a la izquierda y control compacto (`Select`, `SegmentedInline`, `Switch` o `Button`) a la derecha.
+2. **Acordeones de detalle (`DisclosureRow`):** rutas largas, digests SHA-256, `runtime-manifest.toml` y comandos de gestores nativos (`WinGet` / `Scoop` / `Homebrew` / `apt`) permanecen colapsados por defecto cuando el estado ya está resuelto.
+3. **Cajones inline (`InlineDrawer`):** acciones puntuales como *Ampliar capacidad* o *Añadir disco secundario* se despliegan en línea dentro de su bloque (`theme.control_bg`) solo al pulsar su botón, sin banners de alerta permanentes ni formularios siempre abiertos.
+4. **Cromo de ventana limpio:** el título izquierdo de la barra superior es siempre **`RustQ`** (la versión del motor QEMU vive en el badge discreto del sidebar `Motor QEMU · ● 11.1.0`).

@@ -513,20 +513,43 @@ impl VmProcessManager for LocalVmProcessManager {
     }
 
     fn stop_vm(&self, vm_id: &str) -> CoreResult<()> {
-        let mut guard = self
-            .children
-            .lock()
-            .map_err(|_| CoreError::Qemu("VM process table lock poisoned".into()))?;
+        let mut proc = {
+            let mut guard = self
+                .children
+                .lock()
+                .map_err(|_| CoreError::Qemu("VM process table lock poisoned".into()))?;
+            guard.remove(vm_id)
+        };
 
-        if let Some(mut proc) = guard.remove(vm_id) {
+        if let Some(ref mut proc) = proc {
             if let Ok(None) = proc.child.try_wait() {
-                let _ = proc.child.kill();
-                let _ = proc.child.wait();
-                Self::append_log(
-                    &self.logs,
-                    vm_id,
-                    "[rustq] QEMU process force-stopped".into(),
-                );
+                let mut exited_cleanly = false;
+                if let Some(port) = proc.qmp_port
+                    && QmpClient::quit(port).is_ok()
+                {
+                    for _ in 0..20 {
+                        if !matches!(proc.child.try_wait(), Ok(None)) {
+                            exited_cleanly = true;
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                    }
+                }
+                if exited_cleanly {
+                    Self::append_log(
+                        &self.logs,
+                        vm_id,
+                        "[rustq] QEMU process stopped cleanly".into(),
+                    );
+                } else {
+                    let _ = proc.child.kill();
+                    let _ = proc.child.wait();
+                    Self::append_log(
+                        &self.logs,
+                        vm_id,
+                        "[rustq] QEMU process force-stopped".into(),
+                    );
+                }
             }
             if let Some(mut tpm) = proc.swtpm.take() {
                 tpm.stop();
@@ -537,11 +560,31 @@ impl VmProcessManager for LocalVmProcessManager {
     }
 
     fn shutdown_vm_acpi(&self, vm_id: &str) -> CoreResult<()> {
-        let port = self.qmp_port_for(vm_id)?;
+        let (port, was_paused) = {
+            let mut guard = self
+                .children
+                .lock()
+                .map_err(|_| CoreError::Qemu("VM process table lock poisoned".into()))?;
+            Self::prune_exited(&mut guard, &self.logs, &self.exit_codes);
+            let proc = guard.get_mut(vm_id).ok_or_else(|| {
+                CoreError::Qemu(format!("virtual machine '{vm_id}' is not running"))
+            })?;
+            let port = proc.qmp_port.ok_or_else(|| {
+                CoreError::Qemu(format!(
+                    "control endpoint is unavailable for virtual machine '{vm_id}'"
+                ))
+            })?;
+            let paused = proc.paused;
+            proc.paused = false;
+            (port, paused)
+        };
+        if was_paused {
+            let _ = QmpClient::resume(port);
+        }
         Self::append_log(
             &self.logs,
             vm_id,
-            "[rustq] QMP: sending system_powerdown (ACPI)".into(),
+            "[rustq] requesting graceful guest shutdown".into(),
         );
         QmpClient::system_powerdown(port)
     }

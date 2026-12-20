@@ -1,15 +1,18 @@
-use gpui::{Context, IntoElement, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, Context, IntoElement, SharedString, div, prelude::*, px};
+use rustq_core::QemuDetectionReport;
 
-use crate::app::RustQApp;
+use crate::app::{EngineScanState, RustQApp};
 use crate::components::{icon, os_thumbnail};
 use crate::theme::{ThemePalette, Tokens};
 use crate::views::NavRoute;
 
+#[allow(clippy::too_many_arguments)]
 fn sidebar_nav_link(
     id: &'static str,
     icon_path: &'static str,
     label: String,
     active: bool,
+    trailing: Option<AnyElement>,
     theme: &ThemePalette,
     route: NavRoute,
     cx: &mut Context<RustQApp>,
@@ -58,7 +61,8 @@ fn sidebar_nav_link(
         .when(!shadow.is_empty(), |el| el.shadow(shadow))
         .flex()
         .items_center()
-        .gap(px(9.0))
+        .justify_between()
+        .gap(px(8.0))
         .text_size(px(12.5))
         .font_weight(if active {
             gpui::FontWeight::MEDIUM
@@ -68,11 +72,77 @@ fn sidebar_nav_link(
         .text_color(fg)
         .cursor_pointer()
         .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
-        .child(icon(icon_path, px(14.0), icon_fg))
-        .child(div().truncate().min_w_0().child(label))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(px(9.0))
+                .child(icon(icon_path, px(14.0), icon_fg))
+                .child(div().flex_1().min_w_0().truncate().child(label)),
+        )
+        .when_some(trailing, |el, badge| el.child(badge))
         .on_click(cx.listener(move |this, _, _, cx| {
             this.navigate(route, cx);
         }))
+}
+
+fn engine_status_indicator(app: &RustQApp, theme: &ThemePalette) -> AnyElement {
+    let t = &app.translator;
+    match &app.engine_state {
+        EngineScanState::Completed(QemuDetectionReport::Found(inst)) => {
+            let version = inst.version.trim_start_matches("QEMU ").trim().to_string();
+            div()
+                .flex()
+                .items_center()
+                .gap(px(5.0))
+                .max_w(px(72.0))
+                .min_w_0()
+                .flex_shrink_0()
+                .child(
+                    div()
+                        .size(px(6.0))
+                        .rounded(Tokens::RADIUS_PILL)
+                        .bg(theme.success)
+                        .flex_shrink_0(),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .text_color(theme.text_muted)
+                        .min_w_0()
+                        .truncate()
+                        .child(version),
+                )
+                .into_any_element()
+        }
+        EngineScanState::Completed(QemuDetectionReport::Missing { .. }) => div()
+            .flex()
+            .items_center()
+            .gap(px(5.0))
+            .flex_shrink_0()
+            .child(
+                div()
+                    .size(px(6.0))
+                    .rounded(Tokens::RADIUS_PILL)
+                    .bg(theme.warning)
+                    .flex_shrink_0(),
+            )
+            .child(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(theme.text_muted)
+                    .child(t.t("ui.engine_missing_short").to_string()),
+            )
+            .into_any_element(),
+        EngineScanState::Scanning => div()
+            .flex_shrink_0()
+            .text_size(px(11.0))
+            .text_color(theme.text_muted)
+            .child(t.t("ui.engine_scanning_short").to_string())
+            .into_any_element(),
+    }
 }
 
 /// Unified 252px floating inset sidebar matching `proto-design`:
@@ -351,15 +421,17 @@ pub fn render_sidebar(
                     "icons/plus.svg",
                     t.t("nav.create_vm").to_string(),
                     app.route == NavRoute::CreateVm,
+                    None,
                     theme,
                     NavRoute::CreateVm,
                     cx,
                 ))
                 .child(sidebar_nav_link(
                     "sb-nav-downloads",
-                    "icons/download.svg",
+                    "icons/cpu.svg",
                     t.t("nav.downloads").to_string(),
                     app.route == NavRoute::Downloads,
+                    Some(engine_status_indicator(app, theme)),
                     theme,
                     NavRoute::Downloads,
                     cx,
@@ -369,6 +441,7 @@ pub fn render_sidebar(
                     "icons/settings.svg",
                     t.t("nav.settings").to_string(),
                     app.route == NavRoute::Settings,
+                    None,
                     theme,
                     NavRoute::Settings,
                     cx,

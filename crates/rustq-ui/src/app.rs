@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    ClipboardItem, Context, Entity, KeyDownEvent, PathPromptOptions, Render, Window, div,
-    prelude::*,
+    ClipboardItem, Context, Entity, Focusable, KeyDownEvent, PathPromptOptions, Render, Window,
+    div, prelude::*,
 };
 use rustq_compat::{
     AccelBits, AttemptOutcome, BinaryFingerprint, CompatKbStatus, CompatRequest, CompatResolution,
@@ -17,14 +17,14 @@ use rustq_core::{
     AcceleratorKind, AppServices, AppSettings, Architecture, BootOrder, CreateVmRequest,
     DiskFormat, DiskInfo, FirmwareMode, GuestOsProfile, HostCapabilities, NetworkConfig,
     PortProtocol, QemuDetectionReport, QemuInstallation, Resolution, RuntimeInstallPlan,
-    RuntimeInstallStage, SecurityConfig, VmPreset, VmRunState, VmSnapshot, VmSpec,
+    RuntimeInstallStage, SecurityConfig, ThemeMode, VmPreset, VmRunState, VmSnapshot, VmSpec,
 };
 use tracing::{error, info};
 
 use crate::components::Tone;
 use crate::i18n::Translator;
 use crate::text_input::TextInput;
-use crate::theme::ThemePalette;
+use crate::theme::{ThemePalette, Tokens};
 use crate::views::{self, NavRoute};
 
 #[derive(Debug, Clone)]
@@ -197,6 +197,8 @@ pub struct RustQApp {
     pub fwd_label_input: Entity<TextInput>,
     pub qemu_arg_input: Entity<TextInput>,
     pub show_vm_command: bool,
+    pub compat_popover_open: bool,
+    pub quick_specs_popover_open: bool,
     pub editing_vm: Option<VmSpec>,
     pub confirm_delete_vm_id: Option<String>,
     pub dashboard_notice: Option<FeedbackNotice>,
@@ -516,6 +518,8 @@ impl RustQApp {
             fwd_label_input,
             qemu_arg_input,
             show_vm_command: false,
+            compat_popover_open: false,
+            quick_specs_popover_open: false,
             editing_vm: None,
             confirm_delete_vm_id: None,
             dashboard_notice: None,
@@ -624,6 +628,8 @@ impl RustQApp {
             self.editing_vm = None;
             self.confirm_delete_vm_id = None;
             self.show_vm_command = false;
+            self.compat_popover_open = false;
+            self.quick_specs_popover_open = false;
             self.dashboard_notice = None;
             self.selected_disk_info = None;
             self.selected_snapshots.clear();
@@ -679,10 +685,122 @@ impl RustQApp {
 
     fn ensure_editing_selected_vm(&mut self) {
         if let Some(vm) = self.selected_vm().cloned()
-            && !self.running_vm_ids.contains(&vm.id)
             && self.editing_vm.as_ref().map(|e| e.id.as_str()) != Some(vm.id.as_str())
         {
             self.editing_vm = Some(vm);
+        }
+    }
+
+    /// Toggles immediately between Dark and Light themes from the sidebar icon button.
+    pub fn toggle_theme_quick(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let currently_dark =
+            ThemePalette::resolve(self.draft_settings.theme, window.appearance()).is_dark;
+        let next = if currently_dark {
+            ThemeMode::Light
+        } else {
+            ThemeMode::Dark
+        };
+        self.draft_settings.theme = next;
+        self.saved_settings.theme = next;
+        let _ = self.services.settings_repo.save(&self.saved_settings);
+        cx.notify();
+    }
+
+    /// Formats live VM uptime as `HH:MM:SS` if launch timestamp is tracked.
+    pub fn format_vm_uptime(&self, vm_id: &str) -> Option<String> {
+        let secs = self
+            .active_launches
+            .get(vm_id)?
+            .started_at
+            .elapsed()
+            .as_secs();
+        let h = secs / 3600;
+        let m = (secs % 3600) / 60;
+        let s = secs % 60;
+        Some(format!("{h:02}:{m:02}:{s:02}"))
+    }
+
+    pub fn toggle_compat_popover(&mut self, cx: &mut Context<Self>) {
+        self.compat_popover_open = !self.compat_popover_open;
+        if self.compat_popover_open {
+            self.quick_specs_popover_open = false;
+        }
+        cx.notify();
+    }
+
+    pub fn toggle_quick_specs_popover(&mut self, cx: &mut Context<Self>) {
+        self.quick_specs_popover_open = !self.quick_specs_popover_open;
+        if self.quick_specs_popover_open {
+            self.compat_popover_open = false;
+            self.ensure_editing_selected_vm();
+        }
+        cx.notify();
+    }
+
+    pub fn close_popovers(&mut self, cx: &mut Context<Self>) {
+        if self.compat_popover_open || self.quick_specs_popover_open {
+            self.compat_popover_open = false;
+            self.quick_specs_popover_open = false;
+            cx.notify();
+        }
+    }
+
+    /// Returns whether the active hardware draft differs from the persisted VM spec.
+    pub fn hardware_has_pending_changes(&self, vm: &VmSpec) -> bool {
+        let Some(draft) = self.editing_vm.as_ref().filter(|e| e.id == vm.id) else {
+            return false;
+        };
+        draft.cpu_cores != vm.cpu_cores
+            || draft.memory_mib != vm.memory_mib
+            || draft.firmware != vm.firmware
+            || draft.security != vm.security
+            || draft.network != vm.network
+            || draft.accelerator != vm.accelerator
+            || draft.architecture != vm.architecture
+            || draft.guest_resolution != vm.guest_resolution
+            || draft.iso_path != vm.iso_path
+            || draft.boot_order != vm.boot_order
+            || draft.qemu_tuning != vm.qemu_tuning
+    }
+
+    /// Applies an immediate hardware edit: persists directly when stopped, or stages as pending
+    /// cold-edit when the VM is currently running.
+    pub fn apply_tactile_hardware_edit(
+        &mut self,
+        mutate: impl FnOnce(&mut VmSpec),
+        cx: &mut Context<Self>,
+    ) {
+        let Some(vm) = self.selected_vm().cloned() else {
+            return;
+        };
+        let is_running = self.running_vm_ids.contains(&vm.id);
+        self.ensure_editing_selected_vm();
+        if let Some(draft) = self.editing_vm.as_mut() {
+            mutate(draft);
+        }
+        self.sync_edit_vm_inputs(cx);
+        if !is_running {
+            self.save_editing_vm(cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    /// Persists pending cold-edit hardware changes and restarts the running VM.
+    pub fn apply_hardware_and_restart(&mut self, cx: &mut Context<Self>) {
+        let vm_id = self.selected_vm().map(|vm| vm.id.clone());
+        self.save_editing_vm(cx);
+        if let Some(id) = vm_id {
+            self.restart_vm(id, cx);
+        }
+    }
+
+    /// Discards staged cold-edit hardware changes and restores the persisted VM spec.
+    pub fn discard_hardware_changes(&mut self, cx: &mut Context<Self>) {
+        if let Some(vm) = self.selected_vm().cloned() {
+            self.editing_vm = Some(vm);
+            self.sync_edit_vm_inputs(cx);
+            cx.notify();
         }
     }
 
@@ -740,6 +858,8 @@ impl RustQApp {
 
     pub fn navigate(&mut self, route: NavRoute, cx: &mut Context<Self>) {
         self.route = route;
+        self.compat_popover_open = false;
+        self.quick_specs_popover_open = false;
         self.confirm_delete_vm_id = None;
         if route != NavRoute::Dashboard {
             self.editing_vm = None;
@@ -1983,12 +2103,50 @@ impl Render for RustQApp {
             .size_full()
             .bg(theme.app_bg)
             .text_color(theme.text_primary)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let mods = event.keystroke.modifiers;
+                if event.keystroke.key.as_str() == "escape" {
+                    this.close_popovers(cx);
+                    return;
+                }
                 if mods.control || mods.platform {
                     match event.keystroke.key.as_str() {
+                        "k" => {
+                            let handle = this.inventory_filter_input.read(cx).focus_handle(cx);
+                            window.focus(&handle, cx);
+                        }
                         "n" => this.navigate(NavRoute::CreateVm, cx),
                         "," => this.navigate(NavRoute::Settings, cx),
+                        "1" if this.route == NavRoute::Dashboard
+                            && this.saved_settings.advanced_mode =>
+                        {
+                            this.set_vm_tab(VmDetailTab::General, cx)
+                        }
+                        "2" if this.route == NavRoute::Dashboard
+                            && this.saved_settings.advanced_mode =>
+                        {
+                            this.set_vm_tab(VmDetailTab::Hardware, cx)
+                        }
+                        "3" if this.route == NavRoute::Dashboard
+                            && this.saved_settings.advanced_mode =>
+                        {
+                            this.set_vm_tab(VmDetailTab::Storage, cx)
+                        }
+                        "4" if this.route == NavRoute::Dashboard
+                            && this.saved_settings.advanced_mode =>
+                        {
+                            this.set_vm_tab(VmDetailTab::Snapshots, cx)
+                        }
+                        "5" if this.route == NavRoute::Dashboard
+                            && this.saved_settings.advanced_mode =>
+                        {
+                            this.set_vm_tab(VmDetailTab::Network, cx)
+                        }
+                        "6" if this.route == NavRoute::Dashboard
+                            && this.saved_settings.advanced_mode =>
+                        {
+                            this.set_vm_tab(VmDetailTab::Logs, cx)
+                        }
                         "1" => this.navigate(NavRoute::Dashboard, cx),
                         "2" => this.navigate(NavRoute::CreateVm, cx),
                         "3" => this.navigate(NavRoute::Downloads, cx),
@@ -2002,13 +2160,17 @@ impl Render for RustQApp {
                     .flex()
                     .flex_1()
                     .min_h_0()
+                    .px(Tokens::WINDOW_PADDING)
+                    .pb(Tokens::WINDOW_PADDING)
+                    .gap(Tokens::WORKSPACE_GAP)
                     .child(views::sidebar::render_sidebar(self, &theme, cx))
                     .child(if self.route == NavRoute::Dashboard {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .h_full()
-                            .bg(theme.app_bg)
+                            .min_h_0()
+                            .flex()
+                            .flex_col()
                             .child(views::dashboard::render_dashboard(self, &theme, cx))
                             .into_any_element()
                     } else {
@@ -2016,9 +2178,8 @@ impl Render for RustQApp {
                             .id("main-content-scroll")
                             .flex_1()
                             .min_w_0()
-                            .h_full()
+                            .min_h_0()
                             .overflow_y_scroll()
-                            .bg(theme.app_bg)
                             .child(match self.route {
                                 NavRoute::CreateVm => {
                                     views::create_vm::render_create_vm(self, &theme, cx)
@@ -2037,6 +2198,5 @@ impl Render for RustQApp {
                             .into_any_element()
                     }),
             )
-            .child(views::sidebar::render_statusbar(self, &theme))
     }
 }

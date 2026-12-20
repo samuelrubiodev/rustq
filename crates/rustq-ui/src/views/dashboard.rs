@@ -119,9 +119,15 @@ fn render_vm_header(
     let is_advanced = app.saved_settings.advanced_mode;
     let is_running = app.running_vm_ids.contains(&vm.id);
     let is_paused = app.paused_vm_ids.contains(&vm.id);
+    let is_shutting_down = app.shutting_down_vm_ids.contains(&vm.id);
     let pill_label = build_compat_pill_label(vm, resolution);
 
-    let (dot_color, status_line) = if is_paused {
+    let (dot_color, status_line) = if is_shutting_down {
+        (
+            theme.warning,
+            t.t("dashboard.status_shutting_down").to_string(),
+        )
+    } else if is_paused {
         (theme.warning, t.t("dashboard.status_paused").to_string())
     } else if is_running {
         let uptime = app
@@ -307,12 +313,24 @@ fn render_vm_header(
                     ))
                     .child(button(
                         "adv-hdr-shutdown",
-                        t.t("dashboard.shutdown_acpi").to_string(),
+                        if is_shutting_down {
+                            t.t("dashboard.force_stop_vm").to_string()
+                        } else {
+                            t.t("dashboard.shutdown_acpi").to_string()
+                        },
                         Some("icons/power.svg"),
-                        ButtonVariant::Secondary,
+                        if is_shutting_down {
+                            ButtonVariant::Danger
+                        } else {
+                            ButtonVariant::Secondary
+                        },
                         theme,
                         on_app(cx, move |this, cx| {
-                            this.shutdown_vm_acpi(vm_id_shutdown.clone(), cx);
+                            if is_shutting_down {
+                                this.stop_vm(vm_id_shutdown.clone(), cx);
+                            } else {
+                                this.shutdown_vm_acpi(vm_id_shutdown.clone(), cx);
+                            }
                         }),
                     ))
                     .child(button(
@@ -357,6 +375,7 @@ fn render_stage_bezel(
     let t = &app.translator;
     let is_running = app.running_vm_ids.contains(&vm.id);
     let is_paused = app.paused_vm_ids.contains(&vm.id);
+    let is_shutting_down = app.shutting_down_vm_ids.contains(&vm.id);
 
     let lower = vm.name.to_ascii_lowercase();
     let is_ubuntu = lower.contains("ubuntu");
@@ -605,13 +624,25 @@ fn render_stage_bezel(
                                 .child(float_pill_btn(
                                     "float-shutdown",
                                     "icons/power.svg",
-                                    t.t("dashboard.shutdown_acpi").to_string(),
-                                    pill_fg,
+                                    if is_shutting_down {
+                                        t.t("dashboard.force_stop_vm").to_string()
+                                    } else {
+                                        t.t("dashboard.shutdown_acpi").to_string()
+                                    },
+                                    if is_shutting_down {
+                                        theme.danger
+                                    } else {
+                                        pill_fg
+                                    },
                                     float_btn_hover,
                                     {
                                         let vm_id = vm.id.clone();
                                         on_app(cx, move |this, cx| {
-                                            this.shutdown_vm_acpi(vm_id.clone(), cx);
+                                            if is_shutting_down {
+                                                this.stop_vm(vm_id.clone(), cx);
+                                            } else {
+                                                this.shutdown_vm_acpi(vm_id.clone(), cx);
+                                            }
                                         })
                                     },
                                 ))

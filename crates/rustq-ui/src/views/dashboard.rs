@@ -13,9 +13,6 @@ use crate::components::{
 use crate::theme::{ThemePalette, Tokens};
 use crate::views::{NavRoute, advanced, network_logs, storage_snapshots};
 
-const CPU_STOPS: &[u32] = &[1, 2, 4, 6, 8, 12, 16];
-const RAM_STOPS_GIB: &[u32] = &[2, 4, 8, 16, 24, 32];
-
 fn build_compat_pill_label(vm: &VmSpec, resolution: &CompatResolution) -> String {
     let accel = resolution
         .plan
@@ -904,6 +901,8 @@ fn render_quick_specs_popover(
         .unwrap_or(vm);
     let cpu_val = u32::from(effective.cpu_cores);
     let ram_gib = (effective.memory_mib / 1024).max(1);
+    let cpu_stops = app.capabilities.cpu_presets();
+    let ram_stops = app.capabilities.ram_presets_gib();
     let hover_bg = theme.surface_hover;
     let is_running = app.running_vm_ids.contains(&vm.id);
     let dirty = app.hardware_has_pending_changes(vm);
@@ -959,7 +958,7 @@ fn render_quick_specs_popover(
             "quick-cpu",
             t.t("dashboard.cpu_cores_label").to_string(),
             format!("{cpu_val} Cores"),
-            CPU_STOPS,
+            &cpu_stops,
             cpu_val,
             "",
             theme,
@@ -976,7 +975,7 @@ fn render_quick_specs_popover(
             "quick-ram",
             t.t("dashboard.ram_memory_label").to_string(),
             format!("{ram_gib} GB"),
-            RAM_STOPS_GIB,
+            &ram_stops,
             ram_gib,
             " GB",
             theme,
@@ -1367,6 +1366,8 @@ fn render_hardware_split_tab(
 
     let cpu_val = u32::from(effective.cpu_cores);
     let ram_gib = (effective.memory_mib / 1024).max(1);
+    let cpu_stops = app.capabilities.cpu_presets();
+    let ram_stops = app.capabilities.ram_presets_gib();
 
     // Honest disk usage ratio when `selected_disk_info` is loaded
     let (disk_readout, disk_fraction) = if let Some(info) = &app.selected_disk_info {
@@ -1421,7 +1422,7 @@ fn render_hardware_split_tab(
                     "hw-cpu",
                     t.t("dashboard.cpu_cores_label").to_string(),
                     format!("{cpu_val} Cores"),
-                    CPU_STOPS,
+                    &cpu_stops,
                     cpu_val,
                     "",
                     theme,
@@ -1438,7 +1439,7 @@ fn render_hardware_split_tab(
                     "hw-ram",
                     t.t("dashboard.ram_memory_label").to_string(),
                     format!("{ram_gib} GB"),
-                    RAM_STOPS_GIB,
+                    &ram_stops,
                     ram_gib,
                     " GB",
                     theme,

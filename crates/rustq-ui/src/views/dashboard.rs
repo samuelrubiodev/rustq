@@ -1986,11 +1986,11 @@ fn render_advanced_stage(
                 ))
                 .into_any_element(),
             VmDetailTab::Logs => div()
-                .id("adv-logs-scroll")
+                .flex()
+                .flex_col()
                 .flex_1()
                 .min_w_0()
                 .min_h_0()
-                .overflow_y_scroll()
                 .child(network_logs::render_logs_tab(app, theme, cx))
                 .into_any_element(),
             VmDetailTab::Advanced => div()

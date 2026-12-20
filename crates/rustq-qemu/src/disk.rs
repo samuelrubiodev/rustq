@@ -69,15 +69,40 @@ pub fn validate_snapshot_name(name: &str) -> CoreResult<&str> {
 }
 
 /// Parses `qemu-img info --output=json` output into a `DiskInfo` struct.
+///
+/// Uses `serde_json` to read strictly top-level object keys so nested `"children"`
+/// protocol blocks emitted by QEMU 9.x (which carry `"format": "file"` and the raw
+/// file size as `"virtual-size"`) are never confused with the guest virtual disk.
 pub fn parse_qemu_img_info_json(raw: &str) -> CoreResult<DiskInfo> {
-    let format = extract_json_string(raw, "format")
-        .ok_or_else(|| CoreError::Qemu("missing 'format' field in qemu-img info output".into()))?;
-    let virtual_size_bytes = extract_json_u64(raw, "virtual-size").ok_or_else(|| {
-        CoreError::Qemu("missing 'virtual-size' field in qemu-img info output".into())
+    let value: serde_json::Value = serde_json::from_str(raw)
+        .map_err(|err| CoreError::Qemu(format!("invalid JSON from qemu-img info: {err}")))?;
+    let obj = value.as_object().ok_or_else(|| {
+        CoreError::Qemu("expected top-level JSON object from qemu-img info".into())
     })?;
-    let actual_size_bytes = extract_json_u64(raw, "actual-size").unwrap_or(0);
-    let backing_filename = extract_json_string(raw, "backing-filename");
-    let dirty_flag = extract_json_bool(raw, "dirty-flag").unwrap_or(false);
+
+    let format = obj
+        .get("format")
+        .and_then(serde_json::Value::as_str)
+        .map(ToString::to_string)
+        .ok_or_else(|| CoreError::Qemu("missing 'format' field in qemu-img info output".into()))?;
+    let virtual_size_bytes = obj
+        .get("virtual-size")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or_else(|| {
+            CoreError::Qemu("missing 'virtual-size' field in qemu-img info output".into())
+        })?;
+    let actual_size_bytes = obj
+        .get("actual-size")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(0);
+    let backing_filename = obj
+        .get("backing-filename")
+        .and_then(serde_json::Value::as_str)
+        .map(ToString::to_string);
+    let dirty_flag = obj
+        .get("dirty-flag")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
 
     Ok(DiskInfo {
         format,
@@ -140,55 +165,6 @@ pub fn parse_qemu_img_snapshots(raw: &str) -> Vec<VmSnapshot> {
     }
 
     snapshots
-}
-
-fn find_json_value_start<'a>(raw: &'a str, key: &str) -> Option<&'a str> {
-    let needle = format!("\"{key}\"");
-    let idx = raw.find(&needle)?;
-    let rest = &raw[idx + needle.len()..];
-    let colon = rest.find(':')?;
-    Some(rest[colon + 1..].trim_start())
-}
-
-fn extract_json_string(raw: &str, key: &str) -> Option<String> {
-    let val = find_json_value_start(raw, key)?;
-    let stripped = val.strip_prefix('"')?;
-    let mut out = String::new();
-    let mut escaped = false;
-    for ch in stripped.chars() {
-        if escaped {
-            out.push(ch);
-            escaped = false;
-        } else if ch == '\\' {
-            escaped = true;
-        } else if ch == '"' {
-            return Some(out);
-        } else {
-            out.push(ch);
-        }
-    }
-    None
-}
-
-fn extract_json_u64(raw: &str, key: &str) -> Option<u64> {
-    let val = find_json_value_start(raw, key)?;
-    let digits: String = val.chars().take_while(|c| c.is_ascii_digit()).collect();
-    if digits.is_empty() {
-        None
-    } else {
-        digits.parse::<u64>().ok()
-    }
-}
-
-fn extract_json_bool(raw: &str, key: &str) -> Option<bool> {
-    let val = find_json_value_start(raw, key)?;
-    if val.starts_with("true") {
-        Some(true)
-    } else if val.starts_with("false") {
-        Some(false)
-    } else {
-        None
-    }
 }
 
 impl DiskManager for QemuDiskManager {
@@ -283,6 +259,37 @@ mod tests {
         assert_eq!(info.format, "qcow2");
         assert_eq!(info.virtual_size_bytes, 42_949_672_960);
         assert_eq!(info.actual_size_bytes, 3_891_200);
+        assert_eq!(info.backing_filename, None);
+        assert!(!info.dirty_flag);
+    }
+
+    #[test]
+    fn parses_qemu_9_img_info_json_ignoring_children_metadata() {
+        let sample = r#"{
+            "children": [
+                {
+                    "name": "file",
+                    "info": {
+                        "children": [],
+                        "virtual-size": 196608,
+                        "filename": "C:\\Users\\samuel\\AppData\\Local\\RustQ\\machines\\windows\\disk.qcow2",
+                        "format": "file",
+                        "actual-size": 200704
+                    }
+                }
+            ],
+            "virtual-size": 42949672960,
+            "filename": "C:\\Users\\samuel\\AppData\\Local\\RustQ\\machines\\windows\\disk.qcow2",
+            "cluster-size": 65536,
+            "format": "qcow2",
+            "actual-size": 200704,
+            "dirty-flag": false
+        }"#;
+
+        let info = parse_qemu_img_info_json(sample).expect("parse qemu 9 json");
+        assert_eq!(info.format, "qcow2");
+        assert_eq!(info.virtual_size_bytes, 42_949_672_960);
+        assert_eq!(info.actual_size_bytes, 200_704);
         assert_eq!(info.backing_filename, None);
         assert!(!info.dirty_flag);
     }

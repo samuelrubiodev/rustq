@@ -692,12 +692,6 @@ pub fn render_advanced_tab(
                                 .text_color(theme.text_secondary)
                                 .child(cmd),
                         )
-                        .child(
-                            div()
-                                .text_size(px(10.5))
-                                .text_color(theme.text_muted)
-                                .child(t.t("compat.qmp_dynamic_note").to_string()),
-                        )
                         .child(div().flex().child(button(
                             "adv-copy-cmd",
                             t.t("dashboard.action_copy").to_string(),

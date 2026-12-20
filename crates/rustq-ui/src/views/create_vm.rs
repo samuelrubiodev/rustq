@@ -396,19 +396,7 @@ pub fn render_create_vm(
                                 .child(settings_row(
                                     t.t("ui.create_disk_title").to_string(),
                                     t.t("ui.create_disk_desc").to_string(),
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(8.0))
-                                        .child(
-                                            div().w(px(76.0)).child(app.create_disk_input.clone()),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(theme.text_muted)
-                                                .child("GiB"),
-                                        ),
+                                    div().w(px(108.0)).child(app.create_disk_input.clone()),
                                     false,
                                     theme,
                                 ))
@@ -521,65 +509,101 @@ pub fn render_create_vm(
                                         theme,
                                     )),
                             )
-                            // Compact command preview + Copy (zero QMP jargon)
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(6.0))
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .justify_between()
-                                            .child(
-                                                div()
-                                                    .text_size(px(11.0))
-                                                    .font_weight(FontWeight::MEDIUM)
-                                                    .text_color(theme.text_muted)
-                                                    .child(
-                                                        t.t("ui.create_cmd_preview").to_string(),
-                                                    ),
-                                            )
-                                            .child(compact_button(
-                                                "create-copy-cmd",
-                                                t.t("ui.adv_copy").to_string(),
-                                                Some("icons/copy.svg"),
-                                                ButtonVariant::Ghost,
-                                                theme,
-                                                on_app(cx, move |this, cx| {
-                                                    this.copy_to_clipboard(
-                                                        cmd_for_copy.clone(),
-                                                        copied_notice.clone(),
-                                                        false,
-                                                        cx,
-                                                    );
-                                                }),
-                                            )),
-                                    )
-                                    .child(
-                                        div()
-                                            .p(px(10.0))
-                                            .rounded(Tokens::RADIUS_SM)
-                                            .bg(theme.terminal_bg)
-                                            .border_1()
-                                            .border_color(theme.border_subtle)
-                                            .text_size(px(10.5))
-                                            .text_color(theme.terminal_fg)
-                                            .max_h(px(92.0))
-                                            .overflow_hidden()
-                                            .child(cmd_preview),
-                                    ),
-                            )
-                            // Destination path note
-                            .child(
-                                div()
-                                    .text_size(px(10.5))
-                                    .text_color(theme.text_muted)
-                                    .min_w_0()
-                                    .truncate()
-                                    .child(dest_path),
-                            )
+                            // Advanced mode only: collapsed-by-default Planned command disclosure
+                            .when(app.saved_settings.advanced_mode, |card| {
+                                let cmd_open = app.show_create_cmd_preview;
+                                let chevron = if cmd_open {
+                                    "icons/chevron-down.svg"
+                                } else {
+                                    "icons/chevron-right.svg"
+                                };
+                                card.child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(8.0))
+                                        .pt(px(4.0))
+                                        .border_t_1()
+                                        .border_color(theme.border_subtle)
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .justify_between()
+                                                .gap(px(8.0))
+                                                .child(
+                                                    div()
+                                                        .id("create-toggle-cmd-preview")
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .py(px(4.0))
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap(px(6.0))
+                                                        .cursor_pointer()
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.toggle_create_cmd_preview(cx);
+                                                        }))
+                                                        .child(icon(
+                                                            chevron,
+                                                            px(12.0),
+                                                            theme.text_muted,
+                                                        ))
+                                                        .child(
+                                                            div()
+                                                                .text_size(px(11.5))
+                                                                .font_weight(FontWeight::MEDIUM)
+                                                                .text_color(theme.text_secondary)
+                                                                .truncate()
+                                                                .child(
+                                                                    t.t("ui.create_cmd_preview")
+                                                                        .to_string(),
+                                                                ),
+                                                        ),
+                                                )
+                                                .child(compact_button(
+                                                    "create-copy-cmd",
+                                                    t.t("ui.adv_copy").to_string(),
+                                                    Some("icons/copy.svg"),
+                                                    ButtonVariant::Ghost,
+                                                    theme,
+                                                    on_app(cx, move |this, cx| {
+                                                        this.copy_to_clipboard(
+                                                            cmd_for_copy.clone(),
+                                                            copied_notice.clone(),
+                                                            true,
+                                                            cx,
+                                                        );
+                                                    }),
+                                                )),
+                                        )
+                                        .when(cmd_open, |box_el| {
+                                            box_el
+                                                .child(
+                                                    div()
+                                                        .id("create-cmd-preview-scroll")
+                                                        .p(px(10.0))
+                                                        .rounded(Tokens::RADIUS_SM)
+                                                        .bg(theme.terminal_bg)
+                                                        .border_1()
+                                                        .border_color(theme.border_subtle)
+                                                        .text_size(px(10.5))
+                                                        .text_color(theme.terminal_fg)
+                                                        .max_h(px(120.0))
+                                                        .overflow_y_scroll()
+                                                        .child(cmd_preview),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_size(px(10.5))
+                                                        .text_color(theme.text_muted)
+                                                        .min_w_0()
+                                                        .truncate()
+                                                        .child(dest_path),
+                                                )
+                                        }),
+                                )
+                            })
                             // Full-width Primary CTA (36px)
                             .child(
                                 div()

@@ -23,6 +23,8 @@ pub enum ButtonVariant {
     Secondary,
     Ghost,
     Danger,
+    DangerGhost,
+    SoftAccent,
 }
 
 pub fn icon(path: &'static str, size: Pixels, color: Hsla) -> impl IntoElement {
@@ -752,9 +754,23 @@ pub fn button(
             theme.border,
             Vec::new(),
         ),
+        ButtonVariant::DangerGhost => (
+            gpui::transparent_black(),
+            theme.danger_subtle,
+            theme.danger,
+            gpui::transparent_black(),
+            Vec::new(),
+        ),
+        ButtonVariant::SoftAccent => (
+            theme.accent_subtle,
+            theme.accent_subtle.opacity(0.85),
+            theme.accent,
+            theme.accent_border,
+            Vec::new(),
+        ),
     };
     let icon_color = match variant {
-        ButtonVariant::Danger => theme.danger,
+        ButtonVariant::Danger | ButtonVariant::DangerGhost => theme.danger,
         _ => fg,
     };
 
@@ -1209,4 +1225,644 @@ pub fn numeric_stepper(
                 .child("+")
                 .on_click(move |_, window, cx| on_inc(window, cx)),
         )
+}
+
+// ---------------------------------------------------------------------------
+// Tanda 1 & Tanda 2 Reusable Primitives (100% GPUI Taffy Flexbox)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TagTone {
+    Neutral,
+    Success,
+    Warning,
+    Accent,
+    Danger,
+}
+
+/// Compact pill/tag for inline metadata, status labels, or technical values.
+pub fn tag(
+    label: impl Into<SharedString>,
+    tone: TagTone,
+    theme: &ThemePalette,
+) -> impl IntoElement {
+    let (bg, border, fg) = match tone {
+        TagTone::Neutral => (theme.control_bg, theme.border_subtle, theme.text_secondary),
+        TagTone::Success => (
+            theme.success_subtle,
+            theme.success_border,
+            theme.success_text,
+        ),
+        TagTone::Warning => (
+            theme.warning_subtle,
+            theme.warning_border,
+            theme.warning_text,
+        ),
+        TagTone::Accent => (theme.accent_subtle, theme.accent_border, theme.accent),
+        TagTone::Danger => (
+            theme.danger_subtle,
+            theme.danger.opacity(0.35),
+            theme.danger,
+        ),
+    };
+    div()
+        .flex()
+        .items_center()
+        .flex_shrink_0()
+        .px(px(7.0))
+        .py(px(2.0))
+        .rounded(px(5.0))
+        .bg(bg)
+        .border_1()
+        .border_color(border)
+        .text_size(px(11.0))
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .text_color(fg)
+        .child(label.into())
+}
+
+/// Compact 28px button for secondary actions, toolbar controls, inline drawers, and table rows.
+pub fn compact_button(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    icon_path: Option<&'static str>,
+    variant: ButtonVariant,
+    theme: &ThemePalette,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let (bg, hover_bg, fg, border) = match variant {
+        ButtonVariant::Primary => (
+            theme.accent,
+            theme.accent_hover,
+            theme.text_on_accent,
+            theme.accent,
+        ),
+        ButtonVariant::Secondary => (
+            theme.surface,
+            theme.surface_hover,
+            theme.text_primary,
+            theme.border,
+        ),
+        ButtonVariant::Ghost => (
+            gpui::transparent_black(),
+            theme.surface_hover,
+            theme.text_secondary,
+            gpui::transparent_black(),
+        ),
+        ButtonVariant::Danger => (
+            theme.surface,
+            theme.danger_subtle,
+            theme.text_primary,
+            theme.border,
+        ),
+        ButtonVariant::DangerGhost => (
+            gpui::transparent_black(),
+            theme.danger_subtle,
+            theme.danger,
+            gpui::transparent_black(),
+        ),
+        ButtonVariant::SoftAccent => (
+            theme.accent_subtle,
+            theme.accent_subtle.opacity(0.85),
+            theme.accent,
+            theme.accent_border,
+        ),
+    };
+    let icon_color = match variant {
+        ButtonVariant::Danger | ButtonVariant::DangerGhost => theme.danger,
+        _ => fg,
+    };
+
+    div()
+        .id(id.into())
+        .h(px(28.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .gap(px(5.0))
+        .px(px(10.0))
+        .rounded(px(7.0))
+        .bg(bg)
+        .border_1()
+        .border_color(border)
+        .text_size(px(12.0))
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .text_color(fg)
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover_bg))
+        .active(|s| s.opacity(0.88))
+        .when_some(icon_path, |this, path| {
+            this.child(icon(path, px(12.5), icon_color))
+        })
+        .child(label.into())
+        .on_click(move |_, window, cx| on_click(window, cx))
+}
+
+/// Square 28x28 secondary icon button (e.g., refresh buttons in Storage / Snapshots).
+pub fn compact_icon_button(
+    id: impl Into<SharedString>,
+    icon_path: &'static str,
+    theme: &ThemePalette,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let hover_bg = theme.surface_hover;
+    div()
+        .id(id.into())
+        .size(px(28.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .rounded(px(7.0))
+        .bg(theme.surface)
+        .border_1()
+        .border_color(theme.border)
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover_bg))
+        .active(|s| s.opacity(0.88))
+        .child(icon(icon_path, px(13.0), theme.text_secondary))
+        .on_click(move |_, window, cx| on_click(window, cx))
+}
+
+/// Standard tactile pill switch (30x17px) using `justify_start`/`justify_end` (zero `translateX`).
+pub fn tactile_switch(
+    id: impl Into<SharedString>,
+    checked: bool,
+    disabled: bool,
+    theme: &ThemePalette,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let track_bg = if checked {
+        theme.accent
+    } else {
+        theme.slider_track
+    };
+    let knob_bg = if checked {
+        theme.switch_knob_on
+    } else {
+        theme.switch_knob_off
+    };
+
+    div()
+        .id(id.into())
+        .w(px(30.0))
+        .h(px(17.0))
+        .rounded(Tokens::RADIUS_PILL)
+        .p(px(2.0))
+        .bg(track_bg)
+        .flex()
+        .items_center()
+        .flex_shrink_0()
+        .when(checked, |el| el.justify_end())
+        .when(!checked, |el| el.justify_start())
+        .when(disabled, |el| el.opacity(0.45))
+        .when(!disabled, |el| el.cursor_pointer())
+        .child(
+            div()
+                .size(px(13.0))
+                .rounded(Tokens::RADIUS_PILL)
+                .bg(knob_bg)
+                .shadow(vec![BoxShadow {
+                    inset: false,
+                    color: rgba(0x00000040).into(),
+                    offset: point(px(0.0), px(1.0)),
+                    blur_radius: px(2.0),
+                    spread_radius: px(0.0),
+                }]),
+        )
+        .on_click(move |_, window, cx| {
+            if !disabled {
+                on_click(window, cx);
+            }
+        })
+}
+
+/// Uppercase section kicker label (11px semibold muted) above a `settings_list`.
+pub fn section_kicker(label: impl Into<SharedString>, theme: &ThemePalette) -> Div {
+    div()
+        .text_size(px(11.0))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(theme.text_muted)
+        .child(label.into())
+}
+
+/// Unified settings/property list container (`bg: sidebar_bg`, `1px border`, `10px radius`, zero nested cards).
+pub fn settings_list(theme: &ThemePalette) -> Div {
+    div()
+        .w_full()
+        .bg(theme.sidebar_bg)
+        .border_1()
+        .border_color(theme.border)
+        .rounded(px(10.0))
+        .flex()
+        .flex_col()
+}
+
+/// Standard horizontal row inside a `settings_list` with `border_subtle` separator.
+pub fn settings_row(
+    title: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+    right_control: impl IntoElement,
+    is_last: bool,
+    theme: &ThemePalette,
+) -> impl IntoElement {
+    let desc: SharedString = description.into();
+    div()
+        .w_full()
+        .px(px(16.0))
+        .py(px(12.0))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(16.0))
+        .when(!is_last, |el| {
+            el.border_b_1().border_color(theme.border_subtle)
+        })
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .child(
+                    div()
+                        .text_size(px(13.0))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(theme.text_primary)
+                        .min_w_0()
+                        .truncate()
+                        .child(title.into()),
+                )
+                .when(!desc.is_empty(), |el| {
+                    el.child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(theme.text_muted)
+                            .min_w_0()
+                            .child(desc),
+                    )
+                }),
+        )
+        .child(div().flex_shrink_0().child(right_control))
+}
+
+/// Vertical row inside a `settings_list` (e.g., sliders, extra args + chips, or inline dropdowns).
+pub fn settings_row_vertical(
+    title: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+    header_right: Option<gpui::AnyElement>,
+    body: impl IntoElement,
+    is_last: bool,
+    theme: &ThemePalette,
+) -> impl IntoElement {
+    let desc: SharedString = description.into();
+    div()
+        .w_full()
+        .px(px(16.0))
+        .py(px(12.0))
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        .when(!is_last, |el| {
+            el.border_b_1().border_color(theme.border_subtle)
+        })
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(12.0))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .child(
+                            div()
+                                .text_size(px(13.0))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(theme.text_primary)
+                                .min_w_0()
+                                .truncate()
+                                .child(title.into()),
+                        )
+                        .when(!desc.is_empty(), |el| {
+                            el.child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .text_color(theme.text_muted)
+                                    .min_w_0()
+                                    .child(desc),
+                            )
+                        }),
+                )
+                .when_some(header_right, |el, right| {
+                    el.child(div().flex_shrink_0().child(right))
+                }),
+        )
+        .child(body)
+}
+
+/// Collapsible disclosure/accordion row inside a `settings_list`.
+#[allow(clippy::too_many_arguments)]
+pub fn disclosure_row(
+    id: impl Into<SharedString>,
+    title: impl Into<SharedString>,
+    subtitle: impl Into<SharedString>,
+    is_open: bool,
+    is_last: bool,
+    theme: &ThemePalette,
+    on_toggle: impl Fn(&mut Window, &mut App) + 'static,
+    content: impl IntoElement,
+) -> impl IntoElement {
+    let sub: SharedString = subtitle.into();
+    let hover_bg = theme.surface_hover;
+    let chevron = if is_open {
+        "icons/chevron-down.svg"
+    } else {
+        "icons/chevron-right.svg"
+    };
+
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .when(!is_last, |el| {
+            el.border_b_1().border_color(theme.border_subtle)
+        })
+        .child(
+            div()
+                .id(id.into())
+                .w_full()
+                .px(px(16.0))
+                .py(px(12.0))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(12.0))
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover_bg))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .child(
+                            div()
+                                .text_size(px(13.0))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(theme.text_primary)
+                                .min_w_0()
+                                .truncate()
+                                .child(title.into()),
+                        )
+                        .when(!sub.is_empty(), |el| {
+                            el.child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .text_color(theme.text_muted)
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(sub),
+                            )
+                        }),
+                )
+                .child(icon(chevron, px(14.0), theme.text_muted))
+                .on_click(move |_, window, cx| on_toggle(window, cx)),
+        )
+        .when(is_open, |el| {
+            el.child(
+                div()
+                    .w_full()
+                    .bg(theme.control_bg)
+                    .border_t_1()
+                    .border_color(theme.border_subtle)
+                    .px(px(16.0))
+                    .py(px(12.0))
+                    .child(content),
+            )
+        })
+}
+
+/// Subtle inset drawer (`bg: control_bg`, top hairline border) for inline creation/edit forms.
+pub fn inline_drawer(theme: &ThemePalette) -> Div {
+    div()
+        .w_full()
+        .bg(theme.control_bg)
+        .border_t_1()
+        .border_color(theme.border_subtle)
+        .px(px(16.0))
+        .py(px(12.0))
+        .flex()
+        .flex_col()
+        .gap(px(10.0))
+}
+
+/// Compact inline segmented control container (`NAT | Aislada`, `Auto | Off | On`, `Todos | Avisos | Sistema`).
+pub fn seg_inline(theme: &ThemePalette) -> Div {
+    div()
+        .p(px(2.0))
+        .rounded(px(7.0))
+        .bg(theme.control_bg)
+        .border_1()
+        .border_color(theme.border_subtle)
+        .flex()
+        .items_center()
+        .flex_shrink_0()
+        .gap(px(2.0))
+}
+
+/// Option inside a `seg_inline` segmented control.
+pub fn seg_inline_option(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    selected: bool,
+    theme: &ThemePalette,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let bg = if selected {
+        theme.surface_active
+    } else {
+        gpui::transparent_black()
+    };
+    let border = if selected {
+        theme.border
+    } else {
+        gpui::transparent_black()
+    };
+    let fg = if selected {
+        theme.text_primary
+    } else {
+        theme.text_muted
+    };
+    let hover_bg = if selected {
+        theme.surface_active
+    } else {
+        theme.surface_hover
+    };
+    let hover_fg = theme.text_primary;
+
+    div()
+        .id(id.into())
+        .h(px(24.0))
+        .px(px(10.0))
+        .rounded(px(5.0))
+        .bg(bg)
+        .border_1()
+        .border_color(border)
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .text_size(px(11.5))
+        .font_weight(if selected {
+            gpui::FontWeight::MEDIUM
+        } else {
+            gpui::FontWeight::NORMAL
+        })
+        .text_color(fg)
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+        .child(label.into())
+        .on_click(move |_, window, cx| on_click(window, cx))
+}
+
+/// Compact native-style dropdown trigger button (100% GPUI Flexbox).
+pub fn dropdown_trigger(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    is_open: bool,
+    disabled: bool,
+    theme: &ThemePalette,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let hover_bg = theme.surface_hover;
+    let border = if is_open {
+        theme.accent_border
+    } else {
+        theme.border
+    };
+    let chevron = if is_open {
+        "icons/chevron-down.svg"
+    } else {
+        "icons/chevron-right.svg"
+    };
+
+    div()
+        .id(id.into())
+        .h(px(30.0))
+        .min_w(px(160.0))
+        .max_w(px(260.0))
+        .px(px(10.0))
+        .rounded(px(7.0))
+        .bg(theme.surface)
+        .border_1()
+        .border_color(border)
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(8.0))
+        .when(disabled, |el| el.opacity(0.45))
+        .when(!disabled, |el| {
+            el.cursor_pointer().hover(move |s| s.bg(hover_bg))
+        })
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(12.0))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(theme.text_primary)
+                .child(label.into()),
+        )
+        .child(icon(chevron, px(12.0), theme.text_muted))
+        .on_click(move |_, window, cx| {
+            if !disabled {
+                on_click(window, cx);
+            }
+        })
+}
+
+/// Option item inside an expanded inline dropdown list.
+pub fn dropdown_option(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    detail: impl Into<SharedString>,
+    selected: bool,
+    theme: &ThemePalette,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let detail_str: SharedString = detail.into();
+    let bg = if selected {
+        theme.accent_subtle
+    } else {
+        gpui::transparent_black()
+    };
+    let hover_bg = if selected {
+        theme.accent_subtle
+    } else {
+        theme.surface_hover
+    };
+    let fg = if selected {
+        theme.accent
+    } else {
+        theme.text_primary
+    };
+
+    div()
+        .id(id.into())
+        .w_full()
+        .px(px(10.0))
+        .py(px(6.0))
+        .rounded(px(6.0))
+        .bg(bg)
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(10.0))
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover_bg))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .font_weight(if selected {
+                            gpui::FontWeight::SEMIBOLD
+                        } else {
+                            gpui::FontWeight::NORMAL
+                        })
+                        .text_color(fg)
+                        .min_w_0()
+                        .truncate()
+                        .child(label.into()),
+                )
+                .when(!detail_str.is_empty(), |el| {
+                    el.child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(theme.text_muted)
+                            .min_w_0()
+                            .truncate()
+                            .child(detail_str),
+                    )
+                }),
+        )
+        .when(selected, |el| {
+            el.child(icon("icons/check.svg", px(12.0), theme.accent))
+        })
+        .on_click(move |_, window, cx| on_click(window, cx))
 }

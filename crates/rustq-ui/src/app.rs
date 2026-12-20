@@ -186,6 +186,7 @@ pub struct RustQApp {
     pub machines: Vec<VmSpec>,
     pub running_vm_ids: HashSet<String>,
     pub paused_vm_ids: HashSet<String>,
+    pub shutting_down_vm_ids: HashSet<String>,
     pub selected_vm_id: Option<String>,
     pub active_vm_tab: VmDetailTab,
     pub inventory_filter_input: Entity<TextInput>,
@@ -507,6 +508,7 @@ impl RustQApp {
             machines: Vec::new(),
             running_vm_ids: HashSet::new(),
             paused_vm_ids: HashSet::new(),
+            shutting_down_vm_ids: HashSet::new(),
             selected_vm_id: None,
             active_vm_tab: VmDetailTab::General,
             inventory_filter_input,
@@ -575,6 +577,8 @@ impl RustQApp {
                             app.running_vm_ids.difference(&live_ids).cloned().collect();
                         app.running_vm_ids = live_ids;
                         app.paused_vm_ids = paused_ids;
+                        app.shutting_down_vm_ids
+                            .retain(|id| app.running_vm_ids.contains(id));
                         for exited_id in exited_ids {
                             let unexpected = app
                                 .active_launches
@@ -583,6 +587,8 @@ impl RustQApp {
                             if unexpected {
                                 app.invalidate_recovery_trial_on_unexpected_exit(&exited_id);
                                 app.diagnose_vm(&exited_id, cx);
+                            } else if app.selected_vm_id.as_deref() == Some(exited_id.as_str()) {
+                                app.dashboard_notice = None;
                             }
                         }
                         changed = true;
@@ -1396,6 +1402,8 @@ impl RustQApp {
         self.running_vm_ids = live_ids;
         self.paused_vm_ids
             .retain(|id| self.running_vm_ids.contains(id));
+        self.shutting_down_vm_ids
+            .retain(|id| self.running_vm_ids.contains(id));
         for exited_id in exited_ids {
             let unexpected = self
                 .active_launches
@@ -1403,6 +1411,8 @@ impl RustQApp {
                 .is_some_and(|l| !l.user_stopped);
             if unexpected {
                 self.invalidate_recovery_trial_on_unexpected_exit(&exited_id);
+            } else if self.selected_vm_id.as_deref() == Some(exited_id.as_str()) {
+                self.dashboard_notice = None;
             }
         }
     }
@@ -1597,6 +1607,15 @@ impl RustQApp {
         if let Some(launch) = self.active_launches.get_mut(&vm_id) {
             launch.user_stopped = true;
         }
+        self.shutting_down_vm_ids.insert(vm_id.clone());
+        self.dashboard_notice = Some(FeedbackNotice {
+            message: self
+                .translator
+                .t("dashboard.vm_acpi_sent_notice")
+                .to_string(),
+            tone: Tone::Info,
+        });
+        cx.notify();
         let runner = self.services.vm_runner.clone();
         cx.spawn(async move |this, cx| {
             let result = cx

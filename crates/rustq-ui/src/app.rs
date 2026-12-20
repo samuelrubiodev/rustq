@@ -60,6 +60,23 @@ pub enum InventoryStatusFilter {
     Stopped,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SettingsTab {
+    #[default]
+    General,
+    EnginePaths,
+    Compatibility,
+    Defaults,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LogFilter {
+    #[default]
+    All,
+    WarningsErrors,
+    System,
+}
+
 #[derive(Debug, Clone)]
 pub struct FeedbackNotice {
     pub message: String,
@@ -225,6 +242,20 @@ pub struct RustQApp {
     pub settings_cpu_input: Entity<TextInput>,
     pub settings_ram_input: Entity<TextInput>,
     pub settings_disk_input: Entity<TextInput>,
+    pub settings_tab: SettingsTab,
+    pub log_filter: LogFilter,
+    pub engine_alt_install_open: bool,
+    pub engine_tech_details_open: bool,
+    pub storage_expand_open: bool,
+    pub storage_add_disk_open: bool,
+    pub snapshots_new_open: bool,
+    pub net_add_rule_open: bool,
+    pub adv_cpu_dropdown_open: bool,
+    pub net_nic_dropdown_open: bool,
+    pub settings_res_dropdown_open: bool,
+    pub settings_accel_dropdown_open: bool,
+    pub create_res_dropdown_open: bool,
+    pub create_accel_dropdown_open: bool,
 }
 
 impl RustQApp {
@@ -547,6 +578,20 @@ impl RustQApp {
             settings_cpu_input,
             settings_ram_input,
             settings_disk_input,
+            settings_tab: SettingsTab::General,
+            log_filter: LogFilter::All,
+            engine_alt_install_open: false,
+            engine_tech_details_open: false,
+            storage_expand_open: false,
+            storage_add_disk_open: false,
+            snapshots_new_open: false,
+            net_add_rule_open: false,
+            adv_cpu_dropdown_open: false,
+            net_nic_dropdown_open: false,
+            settings_res_dropdown_open: false,
+            settings_accel_dropdown_open: false,
+            create_res_dropdown_open: false,
+            create_accel_dropdown_open: false,
         };
 
         app.trigger_qemu_scan(cx);
@@ -636,6 +681,12 @@ impl RustQApp {
             self.show_vm_command = false;
             self.compat_popover_open = false;
             self.quick_specs_popover_open = false;
+            self.storage_expand_open = false;
+            self.storage_add_disk_open = false;
+            self.snapshots_new_open = false;
+            self.net_add_rule_open = false;
+            self.adv_cpu_dropdown_open = false;
+            self.net_nic_dropdown_open = false;
             self.dashboard_notice = None;
             self.selected_disk_info = None;
             self.selected_snapshots.clear();
@@ -662,6 +713,12 @@ impl RustQApp {
     pub fn set_vm_tab(&mut self, tab: VmDetailTab, cx: &mut Context<Self>) {
         self.active_vm_tab = tab;
         self.confirm_delete_vm_id = None;
+        self.storage_expand_open = false;
+        self.storage_add_disk_open = false;
+        self.snapshots_new_open = false;
+        self.net_add_rule_open = false;
+        self.adv_cpu_dropdown_open = false;
+        self.net_nic_dropdown_open = false;
         if matches!(tab, VmDetailTab::Hardware | VmDetailTab::Storage) {
             self.ensure_editing_selected_vm();
             self.sync_edit_vm_inputs(cx);
@@ -744,11 +801,107 @@ impl RustQApp {
     }
 
     pub fn close_popovers(&mut self, cx: &mut Context<Self>) {
-        if self.compat_popover_open || self.quick_specs_popover_open {
+        let any_open = self.compat_popover_open
+            || self.quick_specs_popover_open
+            || self.adv_cpu_dropdown_open
+            || self.net_nic_dropdown_open
+            || self.settings_res_dropdown_open
+            || self.settings_accel_dropdown_open
+            || self.create_res_dropdown_open
+            || self.create_accel_dropdown_open;
+        if any_open {
             self.compat_popover_open = false;
             self.quick_specs_popover_open = false;
+            self.adv_cpu_dropdown_open = false;
+            self.net_nic_dropdown_open = false;
+            self.settings_res_dropdown_open = false;
+            self.settings_accel_dropdown_open = false;
+            self.create_res_dropdown_open = false;
+            self.create_accel_dropdown_open = false;
             cx.notify();
         }
+    }
+
+    pub fn set_settings_tab(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
+        self.settings_tab = tab;
+        self.settings_res_dropdown_open = false;
+        self.settings_accel_dropdown_open = false;
+        cx.notify();
+    }
+
+    pub fn set_log_filter(&mut self, filter: LogFilter, cx: &mut Context<Self>) {
+        self.log_filter = filter;
+        cx.notify();
+    }
+
+    pub fn toggle_engine_alt_install(&mut self, cx: &mut Context<Self>) {
+        self.engine_alt_install_open = !self.engine_alt_install_open;
+        cx.notify();
+    }
+
+    pub fn toggle_engine_tech_details(&mut self, cx: &mut Context<Self>) {
+        self.engine_tech_details_open = !self.engine_tech_details_open;
+        cx.notify();
+    }
+
+    pub fn toggle_storage_expand(&mut self, cx: &mut Context<Self>) {
+        self.storage_expand_open = !self.storage_expand_open;
+        if self.storage_expand_open {
+            self.storage_add_disk_open = false;
+        }
+        cx.notify();
+    }
+
+    pub fn toggle_storage_add_disk(&mut self, cx: &mut Context<Self>) {
+        self.storage_add_disk_open = !self.storage_add_disk_open;
+        if self.storage_add_disk_open {
+            self.storage_expand_open = false;
+        }
+        cx.notify();
+    }
+
+    pub fn toggle_snapshots_new(&mut self, cx: &mut Context<Self>) {
+        self.snapshots_new_open = !self.snapshots_new_open;
+        cx.notify();
+    }
+
+    pub fn toggle_net_add_rule(&mut self, cx: &mut Context<Self>) {
+        self.net_add_rule_open = !self.net_add_rule_open;
+        cx.notify();
+    }
+
+    pub fn toggle_adv_cpu_dropdown(&mut self, cx: &mut Context<Self>) {
+        self.adv_cpu_dropdown_open = !self.adv_cpu_dropdown_open;
+        cx.notify();
+    }
+
+    pub fn toggle_net_nic_dropdown(&mut self, cx: &mut Context<Self>) {
+        self.net_nic_dropdown_open = !self.net_nic_dropdown_open;
+        cx.notify();
+    }
+
+    pub fn toggle_settings_res_dropdown(&mut self, cx: &mut Context<Self>) {
+        self.settings_res_dropdown_open = !self.settings_res_dropdown_open;
+        self.settings_accel_dropdown_open = false;
+        cx.notify();
+    }
+
+    pub fn toggle_settings_accel_dropdown(&mut self, cx: &mut Context<Self>) {
+        self.settings_accel_dropdown_open = !self.settings_accel_dropdown_open;
+        self.settings_res_dropdown_open = false;
+        cx.notify();
+    }
+
+    pub fn toggle_create_res_dropdown(&mut self, cx: &mut Context<Self>) {
+        self.create_res_dropdown_open = !self.create_res_dropdown_open;
+        self.create_accel_dropdown_open = false;
+        cx.notify();
+    }
+
+    pub fn toggle_create_accel_dropdown(&mut self, cx: &mut Context<Self>) {
+        self.create_accel_dropdown_open = !self.create_accel_dropdown_open;
+        self.create_res_dropdown_open = false;
+        cx.notify();
     }
 
     /// Returns whether the active hardware draft differs from the persisted VM spec.
@@ -2183,39 +2336,49 @@ impl Render for RustQApp {
                     .pb(Tokens::WINDOW_PADDING)
                     .gap(Tokens::WORKSPACE_GAP)
                     .child(views::sidebar::render_sidebar(self, &theme, cx))
-                    .child(if self.route == NavRoute::Dashboard {
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .min_h_0()
-                            .flex()
-                            .flex_col()
-                            .child(views::dashboard::render_dashboard(self, &theme, cx))
-                            .into_any_element()
-                    } else {
-                        div()
-                            .id("main-content-scroll")
-                            .flex_1()
-                            .min_w_0()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .child(match self.route {
-                                NavRoute::CreateVm => {
-                                    views::create_vm::render_create_vm(self, &theme, cx)
-                                        .into_any_element()
-                                }
-                                NavRoute::Downloads => {
-                                    views::downloads::render_downloads(self, &theme, cx)
-                                        .into_any_element()
-                                }
-                                NavRoute::Settings => {
-                                    views::settings::render_settings(self, &theme, cx)
-                                        .into_any_element()
-                                }
-                                NavRoute::Dashboard => div().into_any_element(),
-                            })
-                            .into_any_element()
-                    }),
+                    .child(
+                        if matches!(self.route, NavRoute::Dashboard | NavRoute::CreateVm) {
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .min_h_0()
+                                .flex()
+                                .flex_col()
+                                .child(match self.route {
+                                    NavRoute::Dashboard => {
+                                        views::dashboard::render_dashboard(self, &theme, cx)
+                                            .into_any_element()
+                                    }
+                                    NavRoute::CreateVm => {
+                                        views::create_vm::render_create_vm(self, &theme, cx)
+                                            .into_any_element()
+                                    }
+                                    _ => div().into_any_element(),
+                                })
+                                .into_any_element()
+                        } else {
+                            div()
+                                .id("main-content-scroll")
+                                .flex_1()
+                                .min_w_0()
+                                .min_h_0()
+                                .overflow_y_scroll()
+                                .child(match self.route {
+                                    NavRoute::Downloads => {
+                                        views::downloads::render_downloads(self, &theme, cx)
+                                            .into_any_element()
+                                    }
+                                    NavRoute::Settings => {
+                                        views::settings::render_settings(self, &theme, cx)
+                                            .into_any_element()
+                                    }
+                                    NavRoute::Dashboard | NavRoute::CreateVm => {
+                                        div().into_any_element()
+                                    }
+                                })
+                                .into_any_element()
+                        },
+                    ),
             )
     }
 }

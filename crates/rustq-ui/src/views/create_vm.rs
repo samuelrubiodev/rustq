@@ -1283,13 +1283,7 @@ pub fn render_create_vm(
                                                                 .to_string(),
                                                         ),
                                                 )
-                                            })
-                                            .child(
-                                                div()
-                                                    .text_size(px(10.0))
-                                                    .text_color(theme.text_muted)
-                                                    .child(t.t("compat.qmp_dynamic_note").to_string()),
-                                            ),
+                                            }),
                                     )
                                 })
                                 .child(

@@ -42,20 +42,28 @@ pub fn render_storage_tab(
         .and_then(|d| d.backing_filename.clone());
 
     let (usage_summary, bar_ratio) = if let Some(info) = app.selected_disk_info.as_ref() {
-        let actual_gib = info.actual_size_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
         let virtual_gib = (info.virtual_size_bytes as f64 / (1024.0 * 1024.0 * 1024.0)).max(1.0);
         let ratio = (info.actual_size_bytes as f64 / info.virtual_size_bytes.max(1) as f64)
             .clamp(0.0, 1.0) as f32;
         let pct = (ratio * 100.0).round() as u32;
+        let actual_label = if info.actual_size_bytes < 100 * 1024 * 1024 {
+            let actual_mib = info.actual_size_bytes as f64 / (1024.0 * 1024.0);
+            format!("{actual_mib:.1} MiB")
+        } else {
+            let actual_gib = info.actual_size_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+            format!("{actual_gib:.2} GiB")
+        };
+        let fill = if info.actual_size_bytes == 0 {
+            0.0
+        } else {
+            ratio.max(0.015)
+        };
         (
-            format!(
-                "{actual_gib:.2} GiB / {:.0} GiB ({pct}%)",
-                virtual_gib.round()
-            ),
-            ratio.max(0.04),
+            format!("{actual_label} / {:.0} GiB ({pct}%)", virtual_gib.round()),
+            fill,
         )
     } else {
-        (format!("— / {} GiB", vm.disk_size_gib), 0.04)
+        (format!("— / {} GiB", vm.disk_size_gib), 0.0)
     };
 
     let disk_path_str = vm.disk_path.display().to_string();
@@ -327,7 +335,7 @@ pub fn render_storage_tab(
                                         .gap(px(8.0))
                                         .flex_shrink_0()
                                         .child(
-                                            div().w(px(76.0)).child(app.resize_disk_input.clone()),
+                                            div().w(px(96.0)).child(app.resize_disk_input.clone()),
                                         )
                                         .child(compact_button(
                                             "storage-resize-disk",

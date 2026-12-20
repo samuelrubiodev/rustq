@@ -73,3 +73,12 @@ Para evitar que las vistas secundarias hereden muros de texto clave-valor o tarj
 2. **Acordeones de detalle (`DisclosureRow`):** rutas largas, digests SHA-256, `runtime-manifest.toml` y comandos de gestores nativos (`WinGet` / `Scoop` / `Homebrew` / `apt`) permanecen colapsados por defecto cuando el estado ya está resuelto.
 3. **Cajones inline (`InlineDrawer`):** acciones puntuales como *Ampliar capacidad* o *Añadir disco secundario* se despliegan en línea dentro de su bloque (`theme.control_bg`) solo al pulsar su botón, sin banners de alerta permanentes ni formularios siempre abiertos.
 4. **Cromo de ventana limpio:** el título izquierdo de la barra superior es siempre **`RustQ`** (la versión del motor QEMU vive en el badge discreto del sidebar `Motor QEMU · ● 11.1.0`).
+
+---
+
+## 5. Patrones de Vistas Restantes (Tanda 2 — v4)
+
+1. **Un único CTA terracota por pantalla:** en vistas dentro de una VM (`Logs`, `Snapshots`, `Red`, `Almacenamiento`), el botón de cabecera (`Iniciar` / `Abrir pantalla`) conserva el único relleno terracota sólido; las acciones secundarias destacadas como `Analizar diagnóstico` usan `accent_soft` + `accent_border`.
+2. **Ajustes por categorías (`SettingsTab`):** `Ajustes` se divide en 4 pestañas (`General`, `Motor y rutas`, `Compatibilidad`, `Valores por defecto`) usando la misma barra segmentada `adv-tabs`, eliminando el scroll largo.
+3. **Asistente 62/38 (`Nueva máquina`):** presets compactos + `SettingsList` con `TactileSlider` a la izquierda y tarjeta de `Resumen` fija a la derecha con un único CTA `Crear máquina virtual`.
+4. **Línea temporal y terminal (`Snapshots` y `Logs`):** `Snapshots` usa puntos de timeline + cajón inline para creación; `Logs` usa barra de filtros `SegInline` + terminal virtualizada `flex_1().min_h_0()`.

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>RustQ — Prototipo UI v3 (Tanda 1: Motor QEMU · Avanzado · Almacenamiento)</title>
+<title>RustQ — Prototipo UI v4 (Completo: Tanda 1 + Tanda 2)</title>
 <style>
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -1347,6 +1347,114 @@
     color: var(--text-muted);
   }
 
+  /* ===== V4 TANDA 2: TIMELINE SNAPSHOTS, LOGS TOOLBAR, CREATE VM 2-COL ===== */
+  .timeline-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 99px;
+    border: 2px solid var(--accent);
+    background: var(--sidebar-bg);
+    flex-shrink: 0;
+  }
+  .timeline-dot.head { background: var(--accent); }
+  .logs-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .log-terminal {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    border-radius: var(--radius-panel);
+    background: var(--terminal-bg);
+    border: 1px solid var(--border);
+    padding: 12px 14px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    line-height: 1.65;
+    color: var(--terminal-fg);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .log-line { display: flex; gap: 10px; }
+  .log-ts { color: var(--terminal-muted); flex-shrink: 0; }
+  .log-lvl-warn { color: var(--warn); }
+  .log-lvl-err { color: var(--danger); }
+  .log-lvl-ok { color: var(--ok); }
+
+  .create-split {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    gap: 16px;
+  }
+  .create-left {
+    width: 62%;
+    min-width: 0;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding-right: 2px;
+  }
+  .create-right {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .summary-card {
+    background: var(--sidebar-bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-panel);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .preset-row {
+    display: flex;
+    gap: 8px;
+  }
+  .preset-card {
+    flex: 1;
+    min-width: 0;
+    padding: 10px 10px;
+    border-radius: 9px;
+    background: var(--sidebar-bg);
+    border: 1px solid var(--border);
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    transition: border-color 100ms var(--ease), background 100ms var(--ease);
+  }
+  .preset-card:hover { border-color: var(--border-strong); }
+  .preset-card.active {
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+  }
+  .preset-card strong { font-size: 12.5px; font-weight: 600; color: var(--text-primary); }
+  .preset-card span { font-size: 10.5px; color: var(--text-muted); }
+  .danger-ghost {
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--danger);
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 500;
+    padding: 3px 8px;
+    border-radius: 5px;
+    cursor: pointer;
+  }
+  .danger-ghost:hover { background: var(--danger-soft); }
+
   svg.ic { width: 14.5px; height: 14.5px; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
 </style>
 </head>
@@ -1613,9 +1721,35 @@ let state = {
   newDiskGb: 20,
   // Engine screen states
   engineInstalled: true,
-  engineOrigin: "portable", // portable | manual | system
+  engineOrigin: "portable", // portable | manual
   engineDetailsOpen: false,
-  engineAltOpen: false
+  engineAltOpen: false,
+  // Tanda 2 states
+  snapNewOpen: false,
+  snapshots: [
+    { id: "s1", name: "instalacion-limpia", date: "2026-12-19 18:42", size: "1.4 GiB", head: false },
+    { id: "s2", name: "antes-kernel-6.12", date: "2026-12-20 14:15", size: "620 MiB", head: true }
+  ],
+  netMode: "nat", // nat | isolated
+  netModel: "virtio-net-pci",
+  netAddOpen: false,
+  portForwards: [
+    { id: "pf1", proto: "TCP", hostPort: 2222, guestPort: 22, label: "SSH" },
+    { id: "pf2", proto: "TCP", hostPort: 8080, guestPort: 80, label: "HTTP" }
+  ],
+  logFilter: "all", // all | errors | system
+  settingsTab: "general", // general | engine | compat | defaults
+  settingsLang: "es",
+  settingsAutoDetect: true,
+  settingsStrictPolicy: false,
+  settingsDirty: false,
+  createPreset: "ubuntu", // win11 | ubuntu | arch | custom
+  createName: "Ubuntu 24.04 Dev",
+  createIso: "ubuntu-24.04.2-desktop-amd64.iso",
+  createCpuIdx: 2,
+  createRamIdx: 2,
+  createDiskGb: 64,
+  createAdvOpen: false
 };
 
 function currentVm() { return VMS.find(v => v.id === state.selectedId) || VMS[0]; }
@@ -2022,17 +2156,152 @@ function renderVmAdvanced(vm) {
           </div>
         </div>
       </div>`;
-  } else if (state.advTab === "logs") {
+  } else if (state.advTab === "snapshots") {
     bodyHtml = `
       <div class="subview-scroll">
-        <div class="cmd-card" style="flex:1;">
-          <div class="cmd-card-head"><span>Logs QEMU · QMP Stream</span><span class="mono" style="font-size:10.5px;">Conectado · 11 ms</span></div>
-          <div class="cmd-line-row" style="align-items:flex-start;flex:1;">
-            <code class="cmd-code expanded">[22:56:01] rustq-compat: HostFacts probed (WHPX available, 16 logical CPUs)
-[22:56:01] solver: selected rank #1 (q35 + whpx + OVMF_secboot + swtpm 2.0)
-[22:56:03] QMP connected on \\\\.\\pipe\\rustq-${vm.id}</code>
+        <div style="display:flex;align-items:center;justify-content:space-between;padding:2px 2px 0;">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span class="section-kicker" style="padding:0;">Puntos de restauración (qcow2)</span>
+            <span class="tag num">${state.snapshots.length}</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <button class="btn btn-secondary" id="btn-toggle-new-snap" style="height:28px;padding:0 10px;font-size:12px;">${state.snapNewOpen ? "Cancelar" : "+ Nuevo snapshot"}</button>
+            <button class="icon-btn" style="width:28px;height:28px;" title="Actualizar snapshots">
+              <svg class="ic" style="width:13px;height:13px;" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+            </button>
           </div>
         </div>
+
+        <div class="settings-list">
+          ${state.snapNewOpen ? `
+            <div class="settings-row" style="background:var(--control-bg);">
+              <div class="row-meta">
+                <div class="row-title" style="font-size:12.5px;">Crear snapshot interno</div>
+                <span class="row-desc">Guarda el estado actual del disco qcow2 (la máquina debe estar detenida).</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+                <input type="text" class="mono-input" id="inp-snap-name" style="width:200px;height:30px;" placeholder="antes-de-actualizar" />
+                <button class="btn btn-primary" id="btn-create-snap" style="height:30px;padding:0 12px;font-size:12px;">Crear</button>
+              </div>
+            </div>
+          ` : ""}
+
+          ${state.snapshots.length === 0 ? `
+            <div class="settings-row">
+              <div class="row-meta"><span class="row-desc">Aún no hay snapshots. Crea uno antes de hacer cambios importantes en el sistema.</span></div>
+            </div>
+          ` : state.snapshots.map(s => `
+            <div class="settings-row">
+              <div style="display:flex;align-items:center;gap:12px;min-width:0;flex:1;">
+                <span class="timeline-dot ${s.head ? 'head' : ''}"></span>
+                <div class="row-meta">
+                  <div class="row-title">
+                    <span class="mono" style="font-size:12.5px;">${s.name}</span>
+                    ${s.head ? `<span class="tag accent">Último</span>` : ""}
+                  </div>
+                  <span class="row-desc num">${s.date} · ${s.size}</span>
+                </div>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+                <button class="btn btn-secondary" style="height:28px;padding:0 10px;font-size:11.5px;">Restaurar</button>
+                <button class="danger-ghost" data-del-snap="${s.id}">Eliminar</button>
+              </div>
+            </div>
+          `).join("")}
+        </div>
+      </div>`;
+  } else if (state.advTab === "network") {
+    const isolated = state.netMode === "isolated";
+    bodyHtml = `
+      <div class="subview-scroll">
+        <span class="section-kicker">Interfaz de red</span>
+        <div class="settings-list">
+          <div class="settings-row">
+            <div class="row-meta">
+              <div class="row-title"><span>Modo de red</span></div>
+              <span class="row-desc">${isolated ? "La máquina queda aislada sin acceso a Internet ni a la red local." : "NAT de usuario: acceso a Internet sin configurar puentes en el sistema."}</span>
+            </div>
+            <div class="seg-inline">
+              <button class="seg-opt ${!isolated ? 'active' : ''}" data-netmode="nat">NAT (Internet)</button>
+              <button class="seg-opt ${isolated ? 'active' : ''}" data-netmode="isolated">Aislada</button>
+            </div>
+          </div>
+
+          <div class="settings-row ${isolated ? 'dimmed' : ''}">
+            <div class="row-meta">
+              <div class="row-title"><span>Adaptador de red</span></div>
+              <span class="row-desc">VirtIO ofrece el mejor rendimiento; usa e1000 si el sistema antiguo no incluye drivers.</span>
+            </div>
+            <select class="native-select" id="sel-net-model" ${isolated ? 'disabled' : ''}>
+              <option value="virtio-net-pci" ${state.netModel === 'virtio-net-pci' ? 'selected' : ''}>VirtIO (recomendado)</option>
+              <option value="e1000" ${state.netModel === 'e1000' ? 'selected' : ''}>Intel e1000</option>
+              <option value="rtl8139" ${state.netModel === 'rtl8139' ? 'selected' : ''}>Realtek rtl8139</option>
+            </select>
+          </div>
+        </div>
+
+        ${!isolated ? `
+          <div style="display:flex;align-items:center;justify-content:space-between;padding:4px 2px 0;">
+            <span class="section-kicker" style="padding:0;">Redirección de puertos (Host → Invitado)</span>
+            <button class="mini-btn" id="btn-toggle-add-pf">${state.netAddOpen ? "Cancelar" : "+ Añadir regla"}</button>
+          </div>
+
+          <div class="settings-list">
+            ${state.netAddOpen ? `
+              <div class="settings-row" style="background:var(--control-bg);">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <select class="native-select" id="pf-proto" style="height:30px;"><option>TCP</option><option>UDP</option></select>
+                  <span style="font-size:11.5px;color:var(--text-muted);">Host</span>
+                  <input type="number" class="num-input num" id="pf-host" value="3000" />
+                  <span style="font-size:12px;color:var(--text-muted);">→ Invitado</span>
+                  <input type="number" class="num-input num" id="pf-guest" value="3000" />
+                </div>
+                <button class="btn btn-primary" id="btn-add-pf" style="height:30px;padding:0 12px;font-size:12px;">Añadir</button>
+              </div>
+            ` : ""}
+            ${state.portForwards.map(pf => `
+              <div class="settings-row">
+                <div style="display:flex;align-items:center;gap:10px;">
+                  <span class="tag mono">${pf.proto}</span>
+                  <span class="mono num" style="font-size:12.5px;color:var(--text-primary);">127.0.0.1:${pf.hostPort} → :${pf.guestPort}</span>
+                  ${pf.label ? `<span style="font-size:11.5px;color:var(--text-muted);">${pf.label}</span>` : ""}
+                </div>
+                <button class="danger-ghost" data-del-pf="${pf.id}">Quitar</button>
+              </div>
+            `).join("")}
+          </div>
+        ` : ""}
+      </div>`;
+  } else if (state.advTab === "logs") {
+    const allLogs = [
+      { ts: "21:14:01", lvl: "sys", msg: "rustq-compat: HostFacts probed (Windows 11 x86_64 · WHPX available · 16 vCPU)" },
+      { ts: "21:14:01", lvl: "ok",  msg: "solver: selected rank #1 (q35 + whpx + -cpu Westmere + OVMF)" },
+      { ts: "21:14:02", lvl: "sys", msg: "qemu-system-x86_64 started (pid 14820)" },
+      { ts: "21:14:04", lvl: "warn", msg: "whpx: hybrid CPU topology detected; pinning Westmere profile" },
+      { ts: "21:14:06", lvl: "ok",  msg: "guest firmware UEFI OVMF initialized · VirtIO-Block ready" }
+    ];
+    const shownLogs = allLogs.filter(l => state.logFilter === "all" || (state.logFilter === "errors" ? l.lvl === "warn" || l.lvl === "err" : l.lvl === "sys" || l.lvl === "ok"));
+    bodyHtml = `
+      <div class="logs-toolbar">
+        <div class="seg-inline">
+          <button class="seg-opt ${state.logFilter === 'all' ? 'active' : ''}" data-logf="all">Todos</button>
+          <button class="seg-opt ${state.logFilter === 'errors' ? 'active' : ''}" data-logf="errors">Avisos y errores</button>
+          <button class="seg-opt ${state.logFilter === 'system' ? 'active' : ''}" data-logf="system">Sistema</button>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <button class="mini-btn" style="height:28px;padding:0 10px;background:var(--accent-soft);border-color:var(--accent-border);color:var(--text-primary);">Analizar diagnóstico</button>
+          <button class="mini-btn" style="height:28px;padding:0 10px;">Copiar</button>
+          <button class="mini-btn" style="height:28px;padding:0 10px;">Exportar</button>
+          <button class="mini-btn" style="height:28px;padding:0 10px;">Limpiar</button>
+        </div>
+      </div>
+      <div class="log-terminal num">
+        ${shownLogs.map(l => `
+          <div class="log-line">
+            <span class="log-ts">[${l.ts}]</span>
+            <span class="${l.lvl === 'warn' ? 'log-lvl-warn' : l.lvl === 'ok' ? 'log-lvl-ok' : ''}">${l.msg}</span>
+          </div>
+        `).join("")}
       </div>`;
   } else {
     bodyHtml = `
@@ -2155,23 +2424,113 @@ function renderVmAdvanced(vm) {
 
 function renderSecondary(route) {
   if (route === "create") {
+    const presets = [
+      { id: "win11", name: "Windows 11", sub: "UEFI · TPM 2.0", cpuIdx: 3, ramIdx: 2, disk: 80, badge: "WHPX · SecureBoot · TPM 2.0" },
+      { id: "ubuntu", name: "Ubuntu / Linux", sub: "UEFI · VirtIO", cpuIdx: 2, ramIdx: 2, disk: 64, badge: "WHPX · OVMF · VirtIO" },
+      { id: "arch", name: "Arch Linux", sub: "Ligera · OVMF", cpuIdx: 2, ramIdx: 1, disk: 40, badge: "WHPX · OVMF · VirtIO" },
+      { id: "custom", name: "Otro SO", sub: "Manual", cpuIdx: 1, ramIdx: 1, disk: 32, badge: "Perfil estándar" }
+    ];
+    const p = presets.find(x => x.id === state.createPreset) || presets[1];
+    const cCpu = CPU_STOPS[state.createCpuIdx];
+    const cRam = RAM_STOPS[state.createRamIdx];
+    const cpuPct = Math.round((state.createCpuIdx / (CPU_STOPS.length - 1)) * 100);
+    const ramPct = Math.round((state.createRamIdx / (RAM_STOPS.length - 1)) * 100);
     return `
       <header class="stage-header">
         <div class="stage-title-col">
           <h1 class="stage-h1">Nueva máquina virtual</h1>
-          <div class="stage-sub">Detecta automáticamente el SO y resuelve el LaunchPlan con rustq-compat.</div>
+          <div class="stage-sub">Elige un perfil y una ISO; RustQ configura firmware, aceleración y compatibilidad automáticamente.</div>
         </div>
-        <button class="btn btn-primary">Crear máquina</button>
       </header>
-      <div class="subview-scroll">
-        <div class="soft-panel">
-          <div class="field-row">
-            <div class="field-label"><strong>Win11_24H2_Spanish_x64.iso</strong><span>Detectado: Windows 11 (24H2) · UEFI SecureBoot + TPM 2.0 + VirtIO</span></div>
-            <span class="compat-pill ok"><span class="compat-badge-dot">✓</span>Perfil listo</span>
+
+      <div class="create-split">
+        <div class="create-left">
+          <div class="preset-row">
+            ${presets.map(pr => `
+              <div class="preset-card ${state.createPreset === pr.id ? 'active' : ''}" data-preset="${pr.id}">
+                <strong>${pr.name}</strong>
+                <span>${pr.sub}</span>
+              </div>
+            `).join("")}
           </div>
-          <div class="field-row">
-            <div class="field-label"><strong>Recursos iniciales</strong><span>Ajustables después</span></div>
-            <span class="num" style="font-size:12.5px;">6 vCPU · 8 GB RAM · 80 GB qcow2</span>
+
+          <div class="settings-list">
+            <div class="settings-row">
+              <div class="row-meta">
+                <div class="row-title"><span>Nombre</span></div>
+                <span class="row-desc">Se usará también para la carpeta del disco.</span>
+              </div>
+              <input type="text" class="mono-input" style="width:220px;font-family:inherit;font-size:12.5px;" value="${state.createName}" />
+            </div>
+
+            <div class="settings-row">
+              <div class="row-meta">
+                <div class="row-title"><span>Imagen ISO de instalación</span></div>
+                <span class="row-desc mono">${state.createIso || "Ninguna seleccionada"}</span>
+              </div>
+              <button class="btn btn-secondary" style="height:30px;padding:0 11px;font-size:12px;">Cambiar ISO…</button>
+            </div>
+
+            <div class="settings-row col-layout">
+              <div class="tactile-row-top">
+                <span class="row-title">Núcleos de CPU</span>
+                <span class="num" style="font-size:13px;font-weight:600;">${cCpu} vCPU <span style="font-weight:400;color:var(--text-muted);font-size:11.5px;">(${Math.round(cCpu/16*100)}% del host)</span></span>
+              </div>
+              <input class="tactile-slider" id="cr-cpu" type="range" min="0" max="${CPU_STOPS.length - 1}" step="1" value="${state.createCpuIdx}" style="--pct:${cpuPct}%" />
+            </div>
+
+            <div class="settings-row col-layout">
+              <div class="tactile-row-top">
+                <span class="row-title">Memoria RAM</span>
+                <span class="num" style="font-size:13px;font-weight:600;">${cRam} GB <span style="font-weight:400;color:var(--text-muted);font-size:11.5px;">(de 32 GB host)</span></span>
+              </div>
+              <input class="tactile-slider" id="cr-ram" type="range" min="0" max="${RAM_STOPS.length - 1}" step="1" value="${state.createRamIdx}" style="--pct:${ramPct}%" />
+            </div>
+
+            <div class="settings-row">
+              <div class="row-meta">
+                <div class="row-title"><span>Disco virtual (qcow2)</span></div>
+                <span class="row-desc">Crece bajo demanda según los datos reales del sistema.</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <input type="number" class="num-input num" value="${state.createDiskGb}" />
+                <span style="font-size:11.5px;color:var(--text-muted);">GiB</span>
+              </div>
+            </div>
+
+            <div style="border-top:1px solid var(--border-subtle);">
+              <div class="disclosure-head" id="btn-cr-adv">
+                <div class="row-meta">
+                  <div class="row-title"><span>Opciones avanzadas (Firmware, TPM, Acelerador)</span></div>
+                  <span class="row-desc">Automático según el perfil elegido; abre solo si necesitas ajustarlo.</span>
+                </div>
+                <span style="font-size:12px;color:var(--text-muted);">${state.createAdvOpen ? "▾" : "▸"}</span>
+              </div>
+              ${state.createAdvOpen ? `
+                <div class="disclosure-body">
+                  <div class="kv-line"><span class="k">Firmware</span><span class="v">UEFI (OVMF)</span></div>
+                  <div class="kv-line"><span class="k">Acelerador</span><span class="v">Automático (WHPX)</span></div>
+                  <div class="kv-line"><span class="k">Resolución inicial</span><span class="v">1280 × 800</span></div>
+                </div>
+              ` : ""}
+            </div>
+          </div>
+        </div>
+
+        <div class="create-right">
+          <div class="summary-card">
+            <div style="display:flex;align-items:center;justify-content:space-between;">
+              <strong style="font-size:14px;font-weight:600;">Resumen</strong>
+              <span class="tag ok">${p.badge}</span>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:8px;padding:6px 0;border-top:1px solid var(--border-subtle);border-bottom:1px solid var(--border-subtle);">
+              <div class="kv-line"><span class="k">Sistema</span><span class="v" style="font-family:inherit;color:var(--text-primary);">${p.name}</span></div>
+              <div class="kv-line"><span class="k">Recursos</span><span class="v num">${cCpu} vCPU · ${cRam} GB RAM</span></div>
+              <div class="kv-line"><span class="k">Disco</span><span class="v num">${state.createDiskGb} GiB qcow2</span></div>
+              <div class="kv-line"><span class="k">Red y pantalla</span><span class="v">NAT VirtIO · VirtIO-GPU</span></div>
+            </div>
+            <span style="font-size:11px;color:var(--text-muted);">Se guardará en <code class="mono">…\\RustQ\\machines\\</code></span>
+            <button class="btn btn-primary" style="width:100%;justify-content:center;height:36px;">Crear máquina virtual</button>
           </div>
         </div>
       </div>`;
@@ -2333,24 +2692,138 @@ function renderSecondary(route) {
         </div>
       </div>`;
   }
+  const sTabs = [
+    ["general", "General"],
+    ["engine", "Motor y rutas"],
+    ["compat", "Compatibilidad"],
+    ["defaults", "Valores por defecto"]
+  ];
+  let sBody = "";
+  if (state.settingsTab === "general") {
+    sBody = `
+      <div class="settings-list">
+        <div class="settings-row">
+          <div class="row-meta">
+            <div class="row-title"><span>Idioma</span></div>
+            <span class="row-desc">Idioma de la interfaz de RustQ.</span>
+          </div>
+          <div class="seg-inline">
+            <button class="seg-opt ${state.settingsLang === 'es' ? 'active' : ''}" data-slang="es">Español</button>
+            <button class="seg-opt ${state.settingsLang === 'en' ? 'active' : ''}" data-slang="en">English</button>
+          </div>
+        </div>
+        <div class="settings-row">
+          <div class="row-meta">
+            <div class="row-title"><span>Tema de interfaz</span></div>
+            <span class="row-desc">Sigue el sistema operativo o fija Oscuro / Claro.</span>
+          </div>
+          <div class="seg-inline">
+            <button class="seg-opt" data-stheme="auto">Sistema</button>
+            <button class="seg-opt ${state.theme === 'dark' ? 'active' : ''}" data-stheme="dark">Oscuro</button>
+            <button class="seg-opt ${state.theme === 'light' ? 'active' : ''}" data-stheme="light">Claro</button>
+          </div>
+        </div>
+        <div class="settings-row">
+          <div class="row-meta">
+            <div class="row-title"><span>Modo avanzado por defecto</span></div>
+            <span class="row-desc">Muestra pestañas de hardware, almacenamiento, red y parámetros QEMU al abrir.</span>
+          </div>
+          <div class="sw-track ${state.mode === 'advanced' ? 'on' : ''}" id="sw-set-adv" style="cursor:pointer;"><div class="sw-knob"></div></div>
+        </div>
+        <div class="settings-row">
+          <div class="row-meta">
+            <div class="row-title"><span>Resolución inicial del invitado</span></div>
+            <span class="row-desc">Tamaño de pantalla por defecto para nuevas máquinas.</span>
+          </div>
+          <select class="native-select"><option>1280 × 800 (16:10)</option><option>1920 × 1080 (Full HD)</option><option>1440 × 900</option></select>
+        </div>
+      </div>`;
+  } else if (state.settingsTab === "engine") {
+    sBody = `
+      <div class="settings-list">
+        <div class="settings-row">
+          <div class="row-meta">
+            <div class="row-title"><span>Detección automática de QEMU</span></div>
+            <span class="row-desc">Busca automáticamente en el runtime local de RustQ y en el PATH del sistema.</span>
+          </div>
+          <div class="sw-track ${state.settingsAutoDetect ? 'on' : ''}" id="sw-auto-det" style="cursor:pointer;"><div class="sw-knob"></div></div>
+        </div>
+        <div class="settings-row">
+          <div class="row-meta">
+            <div class="row-title"><span>Ruta manual de QEMU</span></div>
+            <span class="row-desc">Sin ruta manual (usando detección automática).</span>
+          </div>
+          <button class="btn btn-secondary" style="height:30px;padding:0 11px;font-size:12px;">Elegir carpeta…</button>
+        </div>
+        <div class="settings-row">
+          <div class="row-meta">
+            <div class="row-title"><span>Carpeta de máquinas virtuales</span></div>
+            <span class="row-desc mono">…\\AppData\\Local\\RustQ\\machines</span>
+          </div>
+          <button class="btn btn-secondary" style="height:30px;padding:0 11px;font-size:12px;">Cambiar carpeta…</button>
+        </div>
+      </div>`;
+  } else if (state.settingsTab === "compat") {
+    sBody = `
+      <div class="settings-list">
+        <div class="settings-row">
+          <div class="row-meta">
+            <div class="row-title"><span>Política estricta de compatibilidad</span></div>
+            <span class="row-desc">Bloquea el arranque si falta aceleración nativa en lugar de degradar a emulación software.</span>
+          </div>
+          <div class="sw-track ${state.settingsStrictPolicy ? 'on' : ''}" id="sw-strict" style="cursor:pointer;"><div class="sw-knob"></div></div>
+        </div>
+        <div class="settings-row">
+          <div class="row-meta">
+            <div class="row-title">
+              <span>Base de conocimiento (rustq-compat)</span>
+              <span class="tag ok">Al día</span>
+            </div>
+            <span class="row-desc num">Esquema v1 · 42 reglas activas · Capas: integrada + local</span>
+          </div>
+          <button class="btn btn-secondary" style="height:30px;padding:0 11px;font-size:12px;">Sincronizar ahora</button>
+        </div>
+      </div>`;
+  } else {
+    sBody = `
+      <div class="settings-list">
+        <div class="settings-row">
+          <div class="row-meta"><div class="row-title"><span>Núcleos CPU por defecto</span></div><span class="row-desc">Aplicado al crear una nueva máquina.</span></div>
+          <span class="tag num" style="font-size:12.5px;padding:4px 10px;">4 vCPU</span>
+        </div>
+        <div class="settings-row">
+          <div class="row-meta"><div class="row-title"><span>Memoria RAM por defecto</span></div><span class="row-desc">Asignación inicial recomendada.</span></div>
+          <span class="tag num" style="font-size:12.5px;padding:4px 10px;">8 GB</span>
+        </div>
+        <div class="settings-row">
+          <div class="row-meta"><div class="row-title"><span>Formato de disco</span></div><span class="row-desc">qcow2 soporta snapshots y crecimiento dinámico.</span></div>
+          <div class="seg-inline">
+            <button class="seg-opt active">qcow2</button>
+            <button class="seg-opt">raw</button>
+          </div>
+        </div>
+        <div class="settings-row">
+          <div class="row-meta"><div class="row-title"><span>Acelerador preferido</span></div><span class="row-desc">Automático elige WHPX, KVM o HVF según el host.</span></div>
+          <select class="native-select"><option>Automático</option><option>WHPX</option><option>TCG (software)</option></select>
+        </div>
+      </div>`;
+  }
+
   return `
     <header class="stage-header">
       <div class="stage-title-col">
         <h1 class="stage-h1">Ajustes</h1>
-        <div class="stage-sub">Apariencia, rutas locales y preferencias generales.</div>
+        <div class="stage-sub">Apariencia, rutas locales, compatibilidad y valores por defecto.</div>
+      </div>
+      <div class="header-actions">
+        <button class="mini-btn" style="height:30px;padding:0 10px;">Restablecer</button>
+        <button class="btn btn-primary" style="height:30px;padding:0 12px;font-size:12px;${state.settingsDirty ? '' : 'opacity:0.55;'}">Guardar cambios</button>
       </div>
     </header>
-    <div class="subview-scroll">
-      <div class="settings-list">
-        <div class="settings-row">
-          <div class="row-meta">
-            <div class="row-title"><span>Tema de interfaz</span></div>
-            <span class="row-desc">Sigue el sistema o elige Oscuro / Claro</span>
-          </div>
-          <button class="btn btn-secondary" id="settings-theme-btn">${state.theme === 'dark' ? 'Cambiar a Claro' : 'Cambiar a Oscuro'}</button>
-        </div>
-      </div>
-    </div>`;
+    <div class="adv-tabs">
+      ${sTabs.map(([id, label]) => `<button class="adv-tab ${state.settingsTab === id ? 'active' : ''}" data-stab="${id}">${label}</button>`).join("")}
+    </div>
+    <div class="subview-scroll">${sBody}</div>`;
 }
 
 function renderMain() {
@@ -2470,6 +2943,71 @@ function renderMain() {
   if (btnAlt) btnAlt.addEventListener("click", () => { state.engineAltOpen = !state.engineAltOpen; renderMain(); });
   const btnDet = document.getElementById("btn-toggle-details");
   if (btnDet) btnDet.addEventListener("click", () => { state.engineDetailsOpen = !state.engineDetailsOpen; renderMain(); });
+
+  // V4 Tanda 2 events
+  const btnNewSnap = document.getElementById("btn-toggle-new-snap");
+  if (btnNewSnap) btnNewSnap.addEventListener("click", () => { state.snapNewOpen = !state.snapNewOpen; renderMain(); });
+  const btnCreateSnap = document.getElementById("btn-create-snap");
+  if (btnCreateSnap) btnCreateSnap.addEventListener("click", () => {
+    const nm = (document.getElementById("inp-snap-name")?.value || "").trim() || `snap-${state.snapshots.length + 1}`;
+    state.snapshots.forEach(s => s.head = false);
+    state.snapshots.push({ id: "s" + Date.now(), name: nm, date: "2026-12-20 21:45", size: "12 MiB", head: true });
+    state.snapNewOpen = false;
+    renderMain();
+  });
+  main.querySelectorAll("[data-del-snap]").forEach(btn => {
+    btn.addEventListener("click", () => { state.snapshots = state.snapshots.filter(s => s.id !== btn.dataset.delSnap); renderMain(); });
+  });
+  main.querySelectorAll("[data-netmode]").forEach(btn => {
+    btn.addEventListener("click", () => { state.netMode = btn.dataset.netmode; renderMain(); });
+  });
+  const selNet = document.getElementById("sel-net-model");
+  if (selNet) selNet.addEventListener("change", e => { state.netModel = e.target.value; });
+  const btnAddPf = document.getElementById("btn-toggle-add-pf");
+  if (btnAddPf) btnAddPf.addEventListener("click", () => { state.netAddOpen = !state.netAddOpen; renderMain(); });
+  const btnDoPf = document.getElementById("btn-add-pf");
+  if (btnDoPf) btnDoPf.addEventListener("click", () => {
+    state.portForwards.push({
+      id: "pf" + Date.now(),
+      proto: document.getElementById("pf-proto")?.value || "TCP",
+      hostPort: Number(document.getElementById("pf-host")?.value || 3000),
+      guestPort: Number(document.getElementById("pf-guest")?.value || 3000),
+      label: ""
+    });
+    state.netAddOpen = false;
+    renderMain();
+  });
+  main.querySelectorAll("[data-del-pf]").forEach(btn => {
+    btn.addEventListener("click", () => { state.portForwards = state.portForwards.filter(p => p.id !== btn.dataset.delPf); renderMain(); });
+  });
+  main.querySelectorAll("[data-logf]").forEach(btn => {
+    btn.addEventListener("click", () => { state.logFilter = btn.dataset.logf; renderMain(); });
+  });
+  main.querySelectorAll("[data-stab]").forEach(btn => {
+    btn.addEventListener("click", () => { state.settingsTab = btn.dataset.stab; renderMain(); });
+  });
+  main.querySelectorAll("[data-slang]").forEach(btn => {
+    btn.addEventListener("click", () => { state.settingsLang = btn.dataset.slang; state.settingsDirty = true; renderMain(); });
+  });
+  main.querySelectorAll("[data-stheme]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const th = btn.dataset.stheme === "light" ? "light" : "dark";
+      state.theme = th; document.body.dataset.theme = th; state.settingsDirty = true; renderAll();
+    });
+  });
+  const swAutoDet = document.getElementById("sw-auto-det");
+  if (swAutoDet) swAutoDet.addEventListener("click", () => { state.settingsAutoDetect = !state.settingsAutoDetect; state.settingsDirty = true; renderMain(); });
+  const swStrict = document.getElementById("sw-strict");
+  if (swStrict) swStrict.addEventListener("click", () => { state.settingsStrictPolicy = !state.settingsStrictPolicy; state.settingsDirty = true; renderMain(); });
+  main.querySelectorAll("[data-preset]").forEach(card => {
+    card.addEventListener("click", () => { state.createPreset = card.dataset.preset; renderMain(); });
+  });
+  const crCpu = document.getElementById("cr-cpu");
+  if (crCpu) crCpu.addEventListener("input", e => { state.createCpuIdx = Number(e.target.value); renderMain(); });
+  const crRam = document.getElementById("cr-ram");
+  if (crRam) crRam.addEventListener("input", e => { state.createRamIdx = Number(e.target.value); renderMain(); });
+  const btnCrAdv = document.getElementById("btn-cr-adv");
+  if (btnCrAdv) btnCrAdv.addEventListener("click", () => { state.createAdvOpen = !state.createAdvOpen; renderMain(); });
 }
 
 function updateSidebarEngineBadge() {

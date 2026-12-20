@@ -256,6 +256,7 @@ pub struct RustQApp {
     pub settings_accel_dropdown_open: bool,
     pub create_res_dropdown_open: bool,
     pub create_accel_dropdown_open: bool,
+    pub show_create_cmd_preview: bool,
 }
 
 impl RustQApp {
@@ -592,6 +593,7 @@ impl RustQApp {
             settings_accel_dropdown_open: false,
             create_res_dropdown_open: false,
             create_accel_dropdown_open: false,
+            show_create_cmd_preview: false,
         };
 
         app.trigger_qemu_scan(cx);
@@ -901,6 +903,11 @@ impl RustQApp {
     pub fn toggle_create_accel_dropdown(&mut self, cx: &mut Context<Self>) {
         self.create_accel_dropdown_open = !self.create_accel_dropdown_open;
         self.create_res_dropdown_open = false;
+        cx.notify();
+    }
+
+    pub fn toggle_create_cmd_preview(&mut self, cx: &mut Context<Self>) {
+        self.show_create_cmd_preview = !self.show_create_cmd_preview;
         cx.notify();
     }
 

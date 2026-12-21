@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use rustq_core::{
     AppSettings, PlatformProvider, QemuDetectionReport, QemuDetector, QemuInstallation, QemuSource,
+    RuntimeInstallLocation,
 };
 use tracing::debug;
 
@@ -95,10 +96,20 @@ impl QemuDetector for DefaultQemuDetector {
             candidates.push((QemuSource::Manual, manual_dir.clone()));
         }
 
-        // 2. Portable / managed runtime directory
-        let runtime_dir = self.platform.directories().runtime_dir.clone();
-        candidates.push((QemuSource::Portable, runtime_dir.clone()));
-        candidates.push((QemuSource::Portable, runtime_dir.join("bin")));
+        // 2. Managed runtime directories (preferred location first, then fallback location)
+        let preferred = settings.runtime_install_location;
+        let secondary = match preferred {
+            RuntimeInstallLocation::Persistent => RuntimeInstallLocation::Portable,
+            RuntimeInstallLocation::Portable => RuntimeInstallLocation::Persistent,
+        };
+        for runtime_dir in [
+            self.platform.runtime_dir_for(preferred),
+            self.platform.runtime_dir_for(secondary),
+            self.platform.directories().runtime_dir.clone(),
+        ] {
+            candidates.push((QemuSource::Portable, runtime_dir.clone()));
+            candidates.push((QemuSource::Portable, runtime_dir.join("bin")));
+        }
 
         // 3 & 4. Well-known OS paths and PATH (when auto-detection is enabled)
         if settings.auto_detect_qemu {

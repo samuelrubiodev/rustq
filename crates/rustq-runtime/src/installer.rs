@@ -346,6 +346,15 @@ impl RuntimeManager for DefaultRuntimeManager {
         &self,
         on_progress: &(dyn Fn(RuntimeInstallStage) + Send + Sync),
     ) -> CoreResult<PathBuf> {
+        let destination_dir = self.platform.directories().runtime_dir.clone();
+        self.install_runtime_to(&destination_dir, on_progress)
+    }
+
+    fn install_runtime_to(
+        &self,
+        destination_dir: &Path,
+        on_progress: &(dyn Fn(RuntimeInstallStage) + Send + Sync),
+    ) -> CoreResult<PathBuf> {
         let mut artifact = self.resolve_artifact()?;
 
         if !artifact.published {
@@ -369,7 +378,7 @@ impl RuntimeManager for DefaultRuntimeManager {
             )));
         }
 
-        let destination_dir = self.platform.directories().runtime_dir.clone();
+        let destination_dir = destination_dir.to_path_buf();
         fs::create_dir_all(&destination_dir).map_err(|err| {
             CoreError::Runtime(format!(
                 "failed to create runtime directory '{}': {err}",
@@ -446,6 +455,22 @@ impl RuntimeManager for DefaultRuntimeManager {
         expected_sha256: Option<&str>,
         on_progress: &(dyn Fn(RuntimeInstallStage) + Send + Sync),
     ) -> CoreResult<PathBuf> {
+        let destination_dir = self.platform.directories().runtime_dir.clone();
+        self.install_from_local_archive_to(
+            archive_path,
+            &destination_dir,
+            expected_sha256,
+            on_progress,
+        )
+    }
+
+    fn install_from_local_archive_to(
+        &self,
+        archive_path: &Path,
+        destination_dir: &Path,
+        expected_sha256: Option<&str>,
+        on_progress: &(dyn Fn(RuntimeInstallStage) + Send + Sync),
+    ) -> CoreResult<PathBuf> {
         if !archive_path.is_file() {
             return Err(CoreError::Runtime(format!(
                 "archive file '{}' does not exist",
@@ -465,7 +490,7 @@ impl RuntimeManager for DefaultRuntimeManager {
             );
         }
 
-        let destination_dir = self.platform.directories().runtime_dir.clone();
+        let destination_dir = destination_dir.to_path_buf();
         on_progress(RuntimeInstallStage::Extracting);
         extract_zip_safely(archive_path, &destination_dir)?;
         self.verify_required_binaries(&destination_dir)?;

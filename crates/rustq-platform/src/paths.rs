@@ -61,3 +61,24 @@ pub fn ensure_directories(dirs: &AppDirectories) -> CoreResult<()> {
     }
     Ok(())
 }
+
+/// Resolves the persistent per-user QEMU runtime directory (e.g. `%LOCALAPPDATA%\RustQ\runtime\qemu`).
+pub fn resolve_persistent_runtime_dir(
+    exe_dir: &Path,
+    standard_data_root: Option<PathBuf>,
+) -> PathBuf {
+    let data_root = standard_data_root
+        .or_else(dirs::data_local_dir)
+        .unwrap_or_else(|| exe_dir.join("data"));
+    data_root.join("RustQ").join("runtime").join("qemu")
+}
+
+/// Resolves the portable QEMU runtime directory next to the RustQ executable.
+/// Uses `<exe_dir>/data/runtime/qemu` when `portable.flag` is present, otherwise `<exe_dir>/runtime/qemu`.
+pub fn resolve_portable_runtime_dir(exe_dir: &Path) -> PathBuf {
+    if exe_dir.join(PORTABLE_FLAG_FILE).is_file() {
+        exe_dir.join("data").join("runtime").join("qemu")
+    } else {
+        exe_dir.join("runtime").join("qemu")
+    }
+}

@@ -348,10 +348,10 @@ pub fn render_advanced_tab(
                                 .child(tactile_switch(
                                     "adv-toggle-hyperv",
                                     tuning.hyperv_enlightenments,
-                                    is_running,
+                                    is_running || !is_windows,
                                     theme,
                                     on_app(cx, move |this, cx| {
-                                        if !is_running {
+                                        if !is_running && is_windows {
                                             this.toggle_vm_hyperv(cx);
                                         }
                                     }),

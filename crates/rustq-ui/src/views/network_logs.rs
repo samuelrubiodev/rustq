@@ -140,6 +140,7 @@ pub fn render_network_tab(
                                     theme,
                                     on_app(cx, move |this, cx| {
                                         if !is_running {
+                                            this.net_nic_dropdown_open = false;
                                             this.set_vm_network_mode(NetworkMode::Isolated, cx);
                                         }
                                     }),

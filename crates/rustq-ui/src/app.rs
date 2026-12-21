@@ -1007,20 +1007,18 @@ impl RustQApp {
     }
 
     pub fn open_vm_folder(&mut self, vm_disk_path: PathBuf, cx: &mut Context<Self>) {
-        let folder = vm_disk_path
-            .parent()
-            .map(PathBuf::from)
-            .unwrap_or(vm_disk_path);
-        let folder_str = folder.display().to_string();
-        cx.write_to_clipboard(ClipboardItem::new_string(folder_str.clone()));
-        self.dashboard_notice = Some(FeedbackNotice {
-            message: format!(
-                "{}: {folder_str}",
-                self.translator.t("dashboard.folder_copied_notice")
-            ),
-            tone: Tone::Info,
-        });
-        cx.notify();
+        if let Err(err) = self.services.platform.open_in_file_manager(&vm_disk_path) {
+            let notice = Some(FeedbackNotice {
+                message: err.to_string(),
+                tone: Tone::Danger,
+            });
+            if self.route == NavRoute::Downloads {
+                self.manifest_notice = notice;
+            } else {
+                self.dashboard_notice = notice;
+            }
+            cx.notify();
+        }
     }
 
     pub fn navigate(&mut self, route: NavRoute, cx: &mut Context<Self>) {

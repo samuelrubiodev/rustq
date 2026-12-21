@@ -8,9 +8,9 @@ pub use domain::{
     CpuModelPreset, CreateVmRequest, DiskFormat, DiskInfo, ExtraDiskSpec, FirmwareMode,
     GUEST_RESOLUTION_PRESETS, GuestOsProfile, HostCapabilities, NetworkConfig, NetworkMode,
     NicModel, OvmfFirmwarePaths, PortForwardRule, PortProtocol, QemuDetectionReport,
-    QemuInstallation, QemuSource, QemuTuningConfig, Resolution, RuntimeInstallPlan,
-    RuntimeInstallStage, SecurityConfig, StorageMode, ThemeMode, TpmModel, VmPreset,
-    VmPresetValues, VmProcessInfo, VmRunState, VmSnapshot, VmSpec, VmStatus,
+    QemuInstallation, QemuSource, QemuTuningConfig, Resolution, RuntimeInstallLocation,
+    RuntimeInstallPlan, RuntimeInstallStage, SecurityConfig, StorageMode, ThemeMode, TpmModel,
+    VmPreset, VmPresetValues, VmProcessInfo, VmRunState, VmSnapshot, VmSpec, VmStatus,
     WINDOW_RESOLUTION_PRESETS, WhpxIrqchipMode, format_bytes_human, slugify_vm_id, split_qemu_args,
 };
 pub use error::{CoreError, CoreResult};

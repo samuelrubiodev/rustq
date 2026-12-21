@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use crate::domain::{
     AcceleratorKind, AppDirectories, DiskFormat, DiskInfo, HostCapabilities, QemuDetectionReport,
-    QemuInstallation, RuntimeInstallPlan, RuntimeInstallStage, VmProcessInfo, VmRunState,
-    VmSnapshot, VmSpec,
+    QemuInstallation, RuntimeInstallLocation, RuntimeInstallPlan, RuntimeInstallStage,
+    VmProcessInfo, VmRunState, VmSnapshot, VmSpec,
 };
 use crate::error::CoreResult;
 use crate::settings::AppSettings;
@@ -16,6 +16,21 @@ pub trait PlatformProvider: Send + Sync {
     fn executable_name(&self, stem: &str) -> String;
     fn well_known_qemu_dirs(&self) -> Vec<PathBuf>;
     fn system_path_dirs(&self) -> Vec<PathBuf>;
+    /// Persistent per-user runtime directory (e.g. `%LOCALAPPDATA%\RustQ\runtime\qemu`).
+    fn persistent_runtime_dir(&self) -> PathBuf {
+        self.directories().runtime_dir.clone()
+    }
+    /// Portable runtime directory next to the RustQ executable (e.g. `<exe_dir>\runtime\qemu`).
+    fn portable_runtime_dir(&self) -> PathBuf {
+        self.directories().runtime_dir.clone()
+    }
+    /// Resolves the managed QEMU runtime directory for the selected install location.
+    fn runtime_dir_for(&self, location: RuntimeInstallLocation) -> PathBuf {
+        match location {
+            RuntimeInstallLocation::Persistent => self.persistent_runtime_dir(),
+            RuntimeInstallLocation::Portable => self.portable_runtime_dir(),
+        }
+    }
     /// Opens the given directory (or the parent directory of a file) in the host OS file manager.
     fn open_in_file_manager(&self, _path: &Path) -> CoreResult<()> {
         Err(crate::CoreError::Platform(
@@ -51,6 +66,24 @@ pub trait RuntimeManager: Send + Sync {
         expected_sha256: Option<&str>,
         on_progress: &(dyn Fn(RuntimeInstallStage) + Send + Sync),
     ) -> CoreResult<PathBuf>;
+    /// Installs the published portable runtime into an explicit target directory.
+    fn install_runtime_to(
+        &self,
+        _destination_dir: &Path,
+        on_progress: &(dyn Fn(RuntimeInstallStage) + Send + Sync),
+    ) -> CoreResult<PathBuf> {
+        self.install_runtime(on_progress)
+    }
+    /// Extracts and verifies a local portable QEMU archive into an explicit target directory.
+    fn install_from_local_archive_to(
+        &self,
+        archive_path: &Path,
+        _destination_dir: &Path,
+        expected_sha256: Option<&str>,
+        on_progress: &(dyn Fn(RuntimeInstallStage) + Send + Sync),
+    ) -> CoreResult<PathBuf> {
+        self.install_from_local_archive(archive_path, expected_sha256, on_progress)
+    }
 }
 
 /// Persistent catalog of configured virtual machines stored under the active machines directory.

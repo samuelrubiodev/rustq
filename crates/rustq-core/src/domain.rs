@@ -937,6 +937,17 @@ pub enum StorageMode {
     Standard,
 }
 
+/// Target location where RustQ downloads and stores the managed portable QEMU runtime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum RuntimeInstallLocation {
+    /// Persistent per-user OS data directory (e.g. `%LOCALAPPDATA%\RustQ\runtime\qemu`).
+    #[default]
+    Persistent,
+    /// Portable directory next to the RustQ executable (e.g. `<exe_dir>\runtime\qemu`).
+    Portable,
+}
+
 /// Concrete directories resolved by the platform layer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppDirectories {

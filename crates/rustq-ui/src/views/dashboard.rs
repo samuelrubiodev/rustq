@@ -1,5 +1,6 @@
 use gpui::{
-    Context, IntoElement, MouseButton, SharedString, div, prelude::*, px, relative, rgb, rgba,
+    Context, IntoElement, MouseButton, ObjectFit, SharedString, div, img, prelude::*, px, relative,
+    rgb, rgba,
 };
 use rustq_compat::{CompatResolution, LaunchReadiness};
 use rustq_core::{AcceleratorKind, BootOrder, FirmwareMode, GuestOsProfile, NetworkMode, VmSpec};
@@ -74,16 +75,14 @@ fn render_empty_workspace(
         .gap(px(14.0))
         .p(px(32.0))
         .child(
-            div()
-                .size(px(52.0))
-                .rounded(px(14.0))
-                .bg(theme.sidebar_bg)
-                .border_1()
-                .border_color(theme.border)
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon("icons/logo.svg", px(26.0), theme.text_secondary)),
+            img(if theme.is_dark {
+                "icons/rustq/icon-dark-256.png"
+            } else {
+                "icons/rustq/icon-light-256.png"
+            })
+            .size(px(52.0))
+            .object_fit(ObjectFit::Contain)
+            .flex_shrink_0(),
         )
         .child(
             div()

@@ -206,6 +206,14 @@ const BRAND_ENTRIES: &[(&str, &[u8])] = &[
         "icons/rustq/wordmark-light.png",
         include_bytes!("../../../resources/icons/rustq/png/wordmark/rustq-wordmark-light-1024.png"),
     ),
+    (
+        "icons/rustq/icon-dark-256.png",
+        include_bytes!("../../../resources/icons/rustq/png/icons/rustq-icon-256.png"),
+    ),
+    (
+        "icons/rustq/icon-light-256.png",
+        include_bytes!("../../../resources/icons/rustq/png/icons/rustq-icon-light-256.png"),
+    ),
 ];
 
 impl EmbeddedAssets {

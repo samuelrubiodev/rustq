@@ -1453,6 +1453,14 @@ impl RustQApp {
         let Some(spec) = self.editing_vm.clone() else {
             return;
         };
+        if spec.name.trim().is_empty() {
+            self.dashboard_notice = Some(FeedbackNotice {
+                message: self.translator.t("create_vm.name_empty_error").to_string(),
+                tone: Tone::Danger,
+            });
+            cx.notify();
+            return;
+        }
         if let Err(err) = spec.validate() {
             self.dashboard_notice = Some(FeedbackNotice {
                 message: err.to_string(),
@@ -1591,6 +1599,14 @@ impl RustQApp {
         };
 
         let request = self.build_create_vm_request(cx);
+        if request.name.trim().is_empty() {
+            self.create_vm_notice = Some(FeedbackNotice {
+                message: self.translator.t("create_vm.name_empty_error").to_string(),
+                tone: Tone::Danger,
+            });
+            cx.notify();
+            return;
+        }
         let spec = match request.into_spec() {
             Ok(spec) => spec,
             Err(err) => {

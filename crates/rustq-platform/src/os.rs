@@ -1,6 +1,7 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
 
-use rustq_core::AcceleratorKind;
+use rustq_core::{AcceleratorKind, CoreError, CoreResult};
 
 #[cfg(target_os = "windows")]
 pub fn executable_name(stem: &str) -> String {
@@ -295,9 +296,77 @@ pub fn host_cpu_model() -> Option<String> {
     None
 }
 
+pub(crate) fn resolve_folder_target(path: &Path) -> PathBuf {
+    if path.is_dir() {
+        path.to_path_buf()
+    } else {
+        path.parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| path.to_path_buf())
+    }
+}
+
+/// Opens a directory (or the parent directory of a file path) in the host OS file manager
+/// (Explorer on Windows, Finder on macOS, `xdg-open` on Linux/Unix).
+pub fn open_in_file_manager(path: &Path) -> CoreResult<()> {
+    let target = resolve_folder_target(path);
+    if !target.exists() {
+        return Err(CoreError::Platform(format!(
+            "folder does not exist: {}",
+            target.display()
+        )));
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer")
+            .arg(&target)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|err| CoreError::Platform(format!("failed to open Explorer: {err}")))?;
+        Ok(())
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&target)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|err| CoreError::Platform(format!("failed to open Finder: {err}")))?;
+        Ok(())
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&target)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|err| {
+                CoreError::Platform(format!("failed to open file manager (xdg-open): {err}"))
+            })?;
+        Ok(())
+    }
+
+    #[cfg(not(any(target_os = "windows", unix)))]
+    {
+        Err(CoreError::Platform(
+            "opening file manager is not supported on this platform".into(),
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::parse_reg_query_sz;
+    use super::{open_in_file_manager, parse_reg_query_sz, resolve_folder_target};
 
     #[test]
     fn parses_windows_reg_query_processor_name() {
@@ -306,5 +375,22 @@ mod tests {
             parse_reg_query_sz(sample).as_deref(),
             Some("13th Gen Intel(R) Core(TM) i7-13620H")
         );
+    }
+
+    #[test]
+    fn resolves_folder_target_for_directories_and_files() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("disk.qcow2");
+        std::fs::write(&file, b"").expect("create file");
+
+        assert_eq!(resolve_folder_target(dir.path()), dir.path());
+        assert_eq!(resolve_folder_target(&file), dir.path());
+    }
+
+    #[test]
+    fn open_in_file_manager_errors_for_missing_folder() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let missing = dir.path().join("does-not-exist").join("disk.qcow2");
+        assert!(open_in_file_manager(&missing).is_err());
     }
 }

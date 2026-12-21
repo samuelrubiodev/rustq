@@ -4,7 +4,7 @@ pub mod os;
 pub mod paths;
 pub mod storage;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use rustq_compat::{HostFacts, HostFactsProvider};
@@ -91,6 +91,10 @@ impl PlatformProvider for HostPlatform {
         std::env::var_os("PATH")
             .map(|val| std::env::split_paths(&val).collect())
             .unwrap_or_default()
+    }
+
+    fn open_in_file_manager(&self, path: &Path) -> CoreResult<()> {
+        os::open_in_file_manager(path)
     }
 }
 

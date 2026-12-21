@@ -16,6 +16,12 @@ pub trait PlatformProvider: Send + Sync {
     fn executable_name(&self, stem: &str) -> String;
     fn well_known_qemu_dirs(&self) -> Vec<PathBuf>;
     fn system_path_dirs(&self) -> Vec<PathBuf>;
+    /// Opens the given directory (or the parent directory of a file) in the host OS file manager.
+    fn open_in_file_manager(&self, _path: &Path) -> CoreResult<()> {
+        Err(crate::CoreError::Platform(
+            "opening file manager is not supported on this platform".into(),
+        ))
+    }
 }
 
 /// Persistence port for loading and saving application settings.

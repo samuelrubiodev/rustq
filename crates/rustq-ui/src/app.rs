@@ -600,6 +600,7 @@ impl RustQApp {
         app.refresh_machines(cx);
         app.start_process_monitor(cx);
         app.trigger_kb_sync(true, cx);
+        app.refresh_runtime_manifest_silent(cx);
         app
     }
 
@@ -2055,6 +2056,9 @@ impl RustQApp {
             }
 
             let _ = this.update(cx, |app, cx| {
+                if let Ok(plan) = app.services.runtime_manager.current_install_plan() {
+                    app.install_plan = Some(plan);
+                }
                 match result {
                     Ok(dir) => {
                         app.runtime_state = RuntimeActionState::Succeeded(dir);
@@ -2079,6 +2083,26 @@ impl RustQApp {
             tone: Tone::Info,
         });
         cx.notify();
+    }
+
+    /// Silently fetches the remote runtime manifest on startup so the UI reflects
+    /// the real published QEMU version without showing a noisy startup banner.
+    pub fn refresh_runtime_manifest_silent(&mut self, cx: &mut Context<Self>) {
+        let runtime_manager = self.services.runtime_manager.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { runtime_manager.refresh_remote_manifest() })
+                .await;
+
+            if let Ok(plan) = result {
+                let _ = this.update(cx, |app, cx| {
+                    app.install_plan = Some(plan);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     pub fn trigger_refresh_runtime_manifest(&mut self, cx: &mut Context<Self>) {

@@ -351,6 +351,7 @@ preset_windows = "Windows"
 preset_light_lab = "Light Lab"
 custom_profile = "Custom"
 field_firmware = "Firmware"
+name_empty_error = "Enter a name for the virtual machine."
 
 [downloads]
 title = "Downloads & QEMU Engine"
@@ -803,3 +804,5 @@ create_kv_disk = "Disk"
 create_kv_net_display = "Network & display"
 create_cmd_preview = "Planned command"
 create_cta = "Create virtual machine"
+compat_pill_ready = "Ready"
+compat_pill_blocked = "Blocked"

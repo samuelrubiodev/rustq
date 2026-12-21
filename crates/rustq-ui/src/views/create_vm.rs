@@ -73,11 +73,16 @@ fn compat_pill_summary(
     draft: &crate::app::VmDraft,
     readiness: LaunchReadiness,
     accel_flag: &str,
+    t: &crate::i18n::Translator,
 ) -> String {
     let mut parts = Vec::new();
     match readiness {
         LaunchReadiness::Ready | LaunchReadiness::ReadyWithAdaptations => {
-            parts.push(format!("{} Ready", accel_flag.to_uppercase()));
+            parts.push(format!(
+                "{} {}",
+                accel_flag.to_uppercase(),
+                t.t("ui.compat_pill_ready")
+            ));
         }
         LaunchReadiness::ReadyWithWarnings => {
             parts.push(format!(
@@ -87,7 +92,11 @@ fn compat_pill_summary(
             ));
         }
         LaunchReadiness::Blocked => {
-            parts.push(format!("{} Blocked", accel_flag.to_uppercase()));
+            parts.push(format!(
+                "{} {}",
+                accel_flag.to_uppercase(),
+                t.t("ui.compat_pill_blocked")
+            ));
         }
     }
     if draft.firmware == FirmwareMode::Uefi && draft.security.secure_boot {
@@ -144,7 +153,7 @@ pub fn render_create_vm(
     let draft_spec = build_draft_spec(app, &display_name, &slug);
     let resolution = app.resolve_compat(&draft_spec);
     let accel_flag = resolution.plan.accelerator.qemu_flag().unwrap_or("tcg");
-    let pill_label = compat_pill_summary(draft, resolution.readiness, accel_flag);
+    let pill_label = compat_pill_summary(draft, resolution.readiness, accel_flag, t);
 
     let iso_facts = draft
         .iso_path
@@ -466,7 +475,8 @@ pub fn render_create_vm(
                                                 GuestOsProfile::LinuxModern => "Linux",
                                                 GuestOsProfile::LinuxLegacy => "Linux Legacy",
                                                 GuestOsProfile::Bsd => "BSD",
-                                                GuestOsProfile::Generic => "Generic",
+                                                GuestOsProfile::Generic =>
+                                                    t.t("create_vm.custom_profile"),
                                             },
                                             draft.architecture.label()
                                         ),

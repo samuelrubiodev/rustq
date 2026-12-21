@@ -351,6 +351,7 @@ preset_windows = "Windows"
 preset_light_lab = "Laboratorio ligero"
 custom_profile = "Personalizado"
 field_firmware = "Firmware"
+name_empty_error = "Introduce un nombre para la máquina virtual."
 
 [downloads]
 title = "Descargas y motor QEMU"
@@ -803,3 +804,5 @@ create_kv_disk = "Disco"
 create_kv_net_display = "Red y pantalla"
 create_cmd_preview = "Comando previsto"
 create_cta = "Crear máquina virtual"
+compat_pill_ready = "Listo"
+compat_pill_blocked = "Bloqueado"

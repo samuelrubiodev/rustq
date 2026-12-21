@@ -701,6 +701,30 @@ pub fn render_downloads(
                                 ))
                             })
                         })
+                        .when_some(
+                            match &app.engine_state {
+                                EngineScanState::Completed(QemuDetectionReport::Missing {
+                                    searched_locations,
+                                }) => Some(searched_locations.clone()),
+                                _ => None,
+                            },
+                            |el, locs| {
+                                let summary = if locs.is_empty() {
+                                    t.t("downloads.searched_empty").to_string()
+                                } else {
+                                    locs.iter()
+                                        .take(8)
+                                        .map(|p| p.display().to_string())
+                                        .collect::<Vec<_>>()
+                                        .join(" · ")
+                                };
+                                el.child(kv_line(
+                                    t.t("downloads.searched_title").to_string(),
+                                    summary,
+                                    theme,
+                                ))
+                            },
+                        )
                         .child(
                             div()
                                 .w_full()
@@ -728,7 +752,7 @@ pub fn render_downloads(
                                         },
                                     ))
                                 })
-                                .when(app.install_plan.is_some(), |el| {
+                                .when(app.install_plan.is_some() && !is_installing, |el| {
                                     let label = if plan_version.is_empty() {
                                         t.t("ui.engine_reinstall").to_string()
                                     } else {

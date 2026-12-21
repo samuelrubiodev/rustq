@@ -197,10 +197,22 @@ const ICON_ENTRIES: &[(&str, &[u8])] = &[
     ),
 ];
 
+const BRAND_ENTRIES: &[(&str, &[u8])] = &[
+    (
+        "icons/rustq/wordmark-dark.png",
+        include_bytes!("../../../resources/icons/rustq/png/wordmark/rustq-wordmark-dark-1024.png"),
+    ),
+    (
+        "icons/rustq/wordmark-light.png",
+        include_bytes!("../../../resources/icons/rustq/png/wordmark/rustq-wordmark-light-1024.png"),
+    ),
+];
+
 impl EmbeddedAssets {
     fn lookup(path: &str) -> Option<&'static [u8]> {
         ICON_ENTRIES
             .iter()
+            .chain(BRAND_ENTRIES.iter())
             .find_map(|(name, bytes)| (*name == path).then_some(*bytes))
     }
 }
@@ -240,6 +252,18 @@ mod tests {
                 text.contains("<svg") && text.contains("</svg>"),
                 "invalid SVG in {path}"
             );
+        }
+    }
+
+    #[test]
+    fn all_embedded_brand_pngs_are_valid() {
+        const PNG_MAGIC: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+        for (path, _) in BRAND_ENTRIES {
+            let bytes = EmbeddedAssets
+                .load(path)
+                .expect("load brand asset")
+                .expect("brand asset present");
+            assert!(bytes.starts_with(PNG_MAGIC), "invalid PNG header in {path}");
         }
     }
 }

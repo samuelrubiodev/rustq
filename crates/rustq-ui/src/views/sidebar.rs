@@ -1,4 +1,4 @@
-use gpui::{AnyElement, Context, IntoElement, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, Context, IntoElement, ObjectFit, SharedString, div, img, prelude::*, px};
 use rustq_core::QemuDetectionReport;
 
 use crate::app::{EngineScanState, RustQApp};
@@ -212,7 +212,7 @@ pub fn render_sidebar(
                 .h(px(1.0))
                 .bg(theme.top_specular),
         )
-        // Brand row: chip logo + RustQ + theme toggle
+        // Brand row: full RustQ wordmark (theme-aware) + theme toggle
         .child(
             div()
                 .px(px(4.0))
@@ -221,18 +221,15 @@ pub fn render_sidebar(
                 .justify_between()
                 .flex_shrink_0()
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(9.0))
-                        .child(icon("icons/logo.svg", px(20.0), theme.text_primary))
-                        .child(
-                            div()
-                                .text_size(px(15.5))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(theme.text_primary)
-                                .child(t.t("app.name").to_string()),
-                        ),
+                    img(if theme.is_dark {
+                        "icons/rustq/wordmark-dark.png"
+                    } else {
+                        "icons/rustq/wordmark-light.png"
+                    })
+                    .h(px(24.0))
+                    .w(px(83.3))
+                    .object_fit(ObjectFit::Contain)
+                    .flex_shrink_0(),
                 )
                 .child(
                     div()

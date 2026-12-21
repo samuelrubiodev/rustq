@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=RustQ
+GenericName=QEMU Virtual Machine Manager
+Comment=Manage and run QEMU virtual machines
+Exec=RustQ
+Icon=io.github.samuelrubiodev.rustq
+Terminal=false
+Categories=System;Emulator;Utility;
+StartupNotify=true
+StartupWMClass=io.github.samuelrubiodev.rustq

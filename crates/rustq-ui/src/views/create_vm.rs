@@ -90,7 +90,7 @@ fn compat_pill_summary(
             parts.push(format!("{} Blocked", accel_flag.to_uppercase()));
         }
     }
-    if draft.security.secure_boot {
+    if draft.firmware == FirmwareMode::Uefi && draft.security.secure_boot {
         parts.push("SecureBoot".to_string());
     } else if draft.firmware == FirmwareMode::Uefi {
         parts.push("UEFI".to_string());
@@ -571,7 +571,7 @@ pub fn render_create_vm(
                                                         this.copy_to_clipboard(
                                                             cmd_for_copy.clone(),
                                                             copied_notice.clone(),
-                                                            true,
+                                                            false,
                                                             cx,
                                                         );
                                                     }),
@@ -722,7 +722,13 @@ fn render_create_advanced_body(
                             draft.firmware == FirmwareMode::Bios,
                             theme,
                             on_app(cx, |this, cx| {
-                                this.update_vm_draft(|d| d.firmware = FirmwareMode::Bios, cx);
+                                this.update_vm_draft(
+                                    |d| {
+                                        d.firmware = FirmwareMode::Bios;
+                                        d.security.secure_boot = false;
+                                    },
+                                    cx,
+                                );
                             }),
                         )),
                 ),

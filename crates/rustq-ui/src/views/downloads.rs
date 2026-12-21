@@ -197,8 +197,14 @@ pub fn render_downloads(
     let plan_version = app
         .install_plan
         .as_ref()
+        .filter(|p| p.published)
         .map(|p| p.version.clone())
         .unwrap_or_default();
+    let refresh_label = if app.manifest_refresh_busy {
+        t.t("downloads.action_refreshing_manifest").to_string()
+    } else {
+        t.t("ui.engine_check_updates").to_string()
+    };
 
     let found_inst = match &app.engine_state {
         EngineScanState::Completed(QemuDetectionReport::Found(inst)) => Some(inst.clone()),
@@ -247,7 +253,7 @@ pub fn render_downloads(
     } else if found_inst.is_some() {
         compact_button(
             "dl-refresh-manifest",
-            t.t("ui.engine_check_updates").to_string(),
+            refresh_label,
             Some("icons/refresh-cw.svg"),
             ButtonVariant::Secondary,
             theme,
@@ -267,17 +273,33 @@ pub fn render_downloads(
         } else {
             format!("{} {plan_version}", t.t("ui.engine_download_qemu"))
         };
-        compact_button(
-            "dl-install-runtime",
-            dl_label,
-            Some("icons/download.svg"),
-            ButtonVariant::Primary,
-            theme,
-            move |_, cx| {
-                e_install.update(cx, |this, cx| this.trigger_runtime_install(cx));
-            },
-        )
-        .into_any_element()
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(compact_button(
+                "dl-refresh-manifest",
+                refresh_label,
+                Some("icons/refresh-cw.svg"),
+                ButtonVariant::Secondary,
+                theme,
+                move |_, cx| {
+                    e_refresh.update(cx, |this, cx| {
+                        this.trigger_refresh_runtime_manifest(cx);
+                    });
+                },
+            ))
+            .child(compact_button(
+                "dl-install-runtime",
+                dl_label,
+                Some("icons/download.svg"),
+                ButtonVariant::Primary,
+                theme,
+                move |_, cx| {
+                    e_install.update(cx, |this, cx| this.trigger_runtime_install(cx));
+                },
+            ))
+            .into_any_element()
     } else {
         compact_button(
             "dl-hero-scanning",
@@ -657,11 +679,27 @@ pub fn render_downloads(
                             theme,
                         ))
                         .when_some(app.install_plan.as_ref(), |el, plan| {
+                            let status = if plan.published {
+                                format!("{} ({})", plan.version, plan.platform_id)
+                            } else {
+                                format!(
+                                    "{} ({})",
+                                    t.t("downloads.manifest_status_pending"),
+                                    plan.platform_id
+                                )
+                            };
                             el.child(kv_line(
-                                format!("{} ({})", t.t("ui.engine_path_sha256"), plan.version),
-                                plan.sha256.clone(),
+                                t.t("downloads.manifest_version").to_string(),
+                                status,
                                 theme,
                             ))
+                            .when(plan.published, |el| {
+                                el.child(kv_line(
+                                    format!("{} ({})", t.t("ui.engine_path_sha256"), plan.version),
+                                    plan.sha256.clone(),
+                                    theme,
+                                ))
+                            })
                         })
                         .child(
                             div()

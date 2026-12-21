@@ -346,7 +346,19 @@ impl RuntimeManager for DefaultRuntimeManager {
         &self,
         on_progress: &(dyn Fn(RuntimeInstallStage) + Send + Sync),
     ) -> CoreResult<PathBuf> {
-        let artifact = self.resolve_artifact()?;
+        let mut artifact = self.resolve_artifact()?;
+
+        if !artifact.published {
+            info!(
+                platform = %self.platform_id,
+                "local runtime manifest is unpublished; fetching remote manifest before install"
+            );
+            if let Err(err) = self.refresh_remote_manifest() {
+                warn!("auto-refresh of remote runtime manifest failed: {err}");
+            } else {
+                artifact = self.resolve_artifact()?;
+            }
+        }
 
         if !artifact.published {
             return Err(CoreError::Runtime(format!(

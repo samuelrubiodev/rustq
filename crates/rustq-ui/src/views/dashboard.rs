@@ -568,7 +568,9 @@ fn render_stage_bezel(
                             .child(vm.name.clone()),
                     )
                     .child(div().text_size(px(12.0)).text_color(rgb(0xA1A1AA)).child(
-                        if is_paused {
+                        if is_shutting_down {
+                            t.t("dashboard.status_shutting_down").to_string()
+                        } else if is_paused {
                             t.t("dashboard.stage_paused_hint").to_string()
                         } else {
                             t.t("dashboard.stage_running_hint").to_string()
@@ -826,7 +828,7 @@ fn render_compat_popover(
                     .flex()
                     .flex_col()
                     .gap(px(5.0))
-                    .children(diagnostics.into_iter().take(4).map(|(_severity, msg)| {
+                    .children(diagnostics.into_iter().map(|(_severity, msg)| {
                         div()
                             .text_size(px(11.5))
                             .text_color(theme.text_secondary)
@@ -1407,7 +1409,15 @@ fn render_hardware_split_tab(
             .max(vm.disk_size_gib as f64)
             .max(1.0);
         let pct = (used_gib / total_gib).clamp(0.03, 1.0) as f32;
-        (format!("{used_gib:.0} GB / {total_gib:.0} GB"), pct)
+        let used_label = if info.actual_size_bytes < 1024 * 1024 * 1024 {
+            format!(
+                "{:.1} MB",
+                (info.actual_size_bytes as f64) / (1024.0 * 1024.0)
+            )
+        } else {
+            format!("{used_gib:.2} GB")
+        };
+        (format!("{used_label} / {total_gib:.0} GB"), pct)
     } else {
         (format!("{} GB", vm.disk_size_gib), 0.12)
     };
@@ -1634,8 +1644,14 @@ fn render_overview_tab(
 ) -> impl IntoElement {
     let t = &app.translator;
     let is_running = app.running_vm_ids.contains(&vm.id);
+    let dirty = app.hardware_has_pending_changes(vm);
+    let effective = app
+        .editing_vm
+        .as_ref()
+        .filter(|e| e.id == vm.id)
+        .unwrap_or(vm);
     let confirming_delete = app.confirm_delete_vm_id.as_deref() == Some(vm.id.as_str());
-    let iso_display = vm
+    let iso_display = effective
         .iso_path
         .as_ref()
         .and_then(|p| p.file_name())
@@ -1651,6 +1667,9 @@ fn render_overview_tab(
         .flex()
         .flex_col()
         .gap(px(14.0))
+        .when(is_running, |el| {
+            el.child(render_cold_edit_bar(dirty, theme, t, cx))
+        })
         // OS Summary & ISO inspection from compat_ui
         .child(compat_ui::render_os_summary_row(
             "ov-iso",
@@ -1697,7 +1716,7 @@ fn render_overview_tab(
                             theme,
                             on_app(cx, |this, cx| this.pick_edit_iso_file(cx)),
                         ))
-                        .when(vm.iso_path.is_some(), |el| {
+                        .when(effective.iso_path.is_some(), |el| {
                             el.child(button(
                                 "ov-eject-iso",
                                 t.t("dashboard.eject_iso").to_string(),
@@ -1714,10 +1733,10 @@ fn render_overview_tab(
                 ))
                 .child(field_row(
                     t.t("dashboard.field_boot_order").to_string(),
-                    match vm.boot_order {
+                    match effective.boot_order {
                         BootOrder::DiskThenIso => t.t("dashboard.boot_disk_first").to_string(),
                         BootOrder::IsoThenDisk => t.t("dashboard.boot_iso_first").to_string(),
-                        BootOrder::BootMenu => t.t("dashboard.boot_disk_first").to_string(),
+                        BootOrder::BootMenu => t.t("dashboard.boot_menu").to_string(),
                     },
                     div()
                         .flex()
@@ -1729,7 +1748,7 @@ fn render_overview_tab(
                         .child(segmented_option(
                             "boot-disk-iso",
                             t.t("dashboard.boot_disk_first").to_string(),
-                            vm.boot_order == BootOrder::DiskThenIso,
+                            effective.boot_order == BootOrder::DiskThenIso,
                             theme,
                             on_app(cx, |this, cx| {
                                 this.apply_tactile_hardware_edit(
@@ -1741,11 +1760,23 @@ fn render_overview_tab(
                         .child(segmented_option(
                             "boot-iso-disk",
                             t.t("dashboard.boot_iso_first").to_string(),
-                            vm.boot_order == BootOrder::IsoThenDisk,
+                            effective.boot_order == BootOrder::IsoThenDisk,
                             theme,
                             on_app(cx, |this, cx| {
                                 this.apply_tactile_hardware_edit(
                                     |d| d.boot_order = BootOrder::IsoThenDisk,
+                                    cx,
+                                );
+                            }),
+                        ))
+                        .child(segmented_option(
+                            "boot-menu",
+                            t.t("dashboard.boot_menu").to_string(),
+                            effective.boot_order == BootOrder::BootMenu,
+                            theme,
+                            on_app(cx, |this, cx| {
+                                this.apply_tactile_hardware_edit(
+                                    |d| d.boot_order = BootOrder::BootMenu,
                                     cx,
                                 );
                             }),
@@ -1769,34 +1800,35 @@ fn render_overview_tab(
                     div()
                         .flex()
                         .items_center()
+                        .flex_wrap()
                         .gap(px(4.0))
                         .p(px(2.0))
                         .rounded(Tokens::RADIUS_CONTROL)
                         .bg(theme.control_bg)
-                        .child(segmented_option(
-                            "acc-auto",
-                            "Auto",
-                            vm.accelerator == AcceleratorKind::Auto,
-                            theme,
-                            on_app(cx, |this, cx| {
-                                this.apply_tactile_hardware_edit(
-                                    |d| d.accelerator = AcceleratorKind::Auto,
-                                    cx,
-                                );
+                        .children(
+                            [
+                                (AcceleratorKind::Auto, "acc-auto", "Auto"),
+                                (AcceleratorKind::Whpx, "acc-whpx", "WHPX"),
+                                (AcceleratorKind::Kvm, "acc-kvm", "KVM"),
+                                (AcceleratorKind::Hvf, "acc-hvf", "HVF"),
+                                (AcceleratorKind::Tcg, "acc-tcg", "TCG"),
+                            ]
+                            .into_iter()
+                            .map(|(acc, id, label)| {
+                                segmented_option(
+                                    id,
+                                    label,
+                                    effective.accelerator == acc,
+                                    theme,
+                                    on_app(cx, move |this, cx| {
+                                        this.apply_tactile_hardware_edit(
+                                            move |d| d.accelerator = acc,
+                                            cx,
+                                        );
+                                    }),
+                                )
                             }),
-                        ))
-                        .child(segmented_option(
-                            "acc-tcg",
-                            "TCG",
-                            vm.accelerator == AcceleratorKind::Tcg,
-                            theme,
-                            on_app(cx, |this, cx| {
-                                this.apply_tactile_hardware_edit(
-                                    |d| d.accelerator = AcceleratorKind::Tcg,
-                                    cx,
-                                );
-                            }),
-                        )),
+                        ),
                     false,
                     theme,
                 ))

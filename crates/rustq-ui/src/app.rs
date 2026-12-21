@@ -1768,16 +1768,8 @@ impl RustQApp {
         if let Some(launch) = self.active_launches.get_mut(&vm_id) {
             launch.user_stopped = true;
         }
-        self.shutting_down_vm_ids.insert(vm_id.clone());
-        self.dashboard_notice = Some(FeedbackNotice {
-            message: self
-                .translator
-                .t("dashboard.vm_acpi_sent_notice")
-                .to_string(),
-            tone: Tone::Info,
-        });
-        cx.notify();
         let runner = self.services.vm_runner.clone();
+        let vm_id_for_cleanup = vm_id.clone();
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -1785,6 +1777,7 @@ impl RustQApp {
                 .await;
 
             let _ = this.update(cx, |app, cx| {
+                app.shutting_down_vm_ids.remove(&vm_id_for_cleanup);
                 app.sync_running_vms();
                 match result {
                     Ok(()) => {

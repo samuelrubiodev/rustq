@@ -1,10 +1,12 @@
 use gpui::{Context, IntoElement, div, prelude::*, px};
-use rustq_core::{AcceleratorKind, QemuDetectionReport, QemuSource, RuntimeInstallStage};
+use rustq_core::{
+    AcceleratorKind, QemuDetectionReport, QemuSource, RuntimeInstallLocation, RuntimeInstallStage,
+};
 
 use crate::app::{EngineScanState, RuntimeActionState, RustQApp};
 use crate::components::{
     ButtonVariant, TagTone, Tone, banner, compact_button, disclosure_row, icon, inline_drawer,
-    page_header, progress_bar, settings_list, settings_row, tag,
+    page_header, progress_bar, seg_inline, seg_inline_option, settings_list, settings_row, tag,
 };
 use crate::theme::{ThemePalette, Tokens};
 
@@ -181,6 +183,10 @@ pub fn render_downloads(
     let e_toggle_tech = entity.clone();
     let e_open_dir = entity.clone();
     let e_reinstall = entity.clone();
+    let e_loc_persistent = entity.clone();
+    let e_loc_portable = entity.clone();
+    let install_location = app.saved_settings.runtime_install_location;
+    let target_runtime_display = app.target_runtime_dir().display().to_string();
 
     let override_manifest_path = app
         .services
@@ -563,6 +569,41 @@ pub fn render_downloads(
                     theme,
                 ))
                 .child(settings_row(
+                    t.t("ui.engine_storage_title").to_string(),
+                    target_runtime_display,
+                    seg_inline(theme)
+                        .child(seg_inline_option(
+                            "dl-storage-persistent",
+                            t.t("ui.engine_storage_persistent").to_string(),
+                            install_location == RuntimeInstallLocation::Persistent,
+                            theme,
+                            move |_, cx| {
+                                e_loc_persistent.update(cx, |this, cx| {
+                                    this.set_runtime_install_location(
+                                        RuntimeInstallLocation::Persistent,
+                                        cx,
+                                    );
+                                });
+                            },
+                        ))
+                        .child(seg_inline_option(
+                            "dl-storage-portable",
+                            t.t("ui.engine_storage_portable").to_string(),
+                            install_location == RuntimeInstallLocation::Portable,
+                            theme,
+                            move |_, cx| {
+                                e_loc_portable.update(cx, |this, cx| {
+                                    this.set_runtime_install_location(
+                                        RuntimeInstallLocation::Portable,
+                                        cx,
+                                    );
+                                });
+                            },
+                        )),
+                    false,
+                    theme,
+                ))
+                .child(settings_row(
                     t.t("ui.engine_import_zip_title").to_string(),
                     t.t("ui.engine_import_zip_desc").to_string(),
                     compact_button(
@@ -691,6 +732,11 @@ pub fn render_downloads(
                             el.child(kv_line(
                                 t.t("downloads.manifest_version").to_string(),
                                 status,
+                                theme,
+                            ))
+                            .child(kv_line(
+                                t.t("downloads.manifest_destination").to_string(),
+                                plan.destination_dir.display().to_string(),
                                 theme,
                             ))
                             .when(plan.published, |el| {

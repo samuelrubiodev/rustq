@@ -21,7 +21,15 @@ pub struct ProcessBinaryProber;
 
 impl BinaryProber for ProcessBinaryProber {
     fn probe_version(&self, executable: &Path) -> Option<String> {
-        let output = Command::new(executable).arg("--version").output().ok()?;
+        let mut cmd = Command::new(executable);
+        cmd.arg("--version");
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        let output = cmd.output().ok()?;
         if !output.status.success() {
             return None;
         }

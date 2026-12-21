@@ -392,17 +392,22 @@ impl PlannedVmLauncher for LocalVmProcessManager {
             format!("[rustq] launching: {} {}", binary.display(), args.join(" ")),
         );
 
-        let mut child = Command::new(&binary)
-            .args(&args)
+        let mut cmd = Command::new(&binary);
+        cmd.args(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|err| {
-                let msg = format!("failed to launch '{}': {err}", binary.display());
-                Self::append_log(&self.logs, &plan.vm_id, format!("[rustq] error: {msg}"));
-                CoreError::Qemu(msg)
-            })?;
+            .stderr(Stdio::piped());
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        let mut child = cmd.spawn().map_err(|err| {
+            let msg = format!("failed to launch '{}': {err}", binary.display());
+            Self::append_log(&self.logs, &plan.vm_id, format!("[rustq] error: {msg}"));
+            CoreError::Qemu(msg)
+        })?;
 
         if let Some(stdout) = child.stdout.take() {
             Self::spawn_stream_reader(Arc::clone(&self.logs), plan.vm_id.clone(), "stdout", stdout);

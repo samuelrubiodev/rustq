@@ -812,7 +812,7 @@ pub fn render_snapshots_tab(
                                 .map(|(idx, snap)| {
                                     let tag_restore = snap.tag.clone();
                                     let tag_delete = snap.tag.clone();
-                                    let is_latest = idx == 0;
+                                    let is_latest = idx + 1 == snap_count;
                                     let is_last = idx + 1 == snap_count;
                                     div()
                                         .px(px(16.0))

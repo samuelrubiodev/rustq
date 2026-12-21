@@ -16,8 +16,9 @@ use rustq_compat::{
 use rustq_core::{
     AcceleratorKind, AppServices, AppSettings, Architecture, BootOrder, CreateVmRequest,
     DiskFormat, DiskInfo, FirmwareMode, GuestOsProfile, HostCapabilities, NetworkConfig,
-    PortProtocol, QemuDetectionReport, QemuInstallation, Resolution, RuntimeInstallPlan,
-    RuntimeInstallStage, SecurityConfig, ThemeMode, VmPreset, VmRunState, VmSnapshot, VmSpec,
+    PortProtocol, QemuDetectionReport, QemuInstallation, Resolution, RuntimeInstallLocation,
+    RuntimeInstallPlan, RuntimeInstallStage, SecurityConfig, ThemeMode, VmPreset, VmRunState,
+    VmSnapshot, VmSpec,
 };
 use tracing::{error, info};
 
@@ -275,7 +276,12 @@ impl RustQApp {
             )
         });
         let translator = Translator::new(saved_settings.language);
-        let install_plan = services.runtime_manager.current_install_plan().ok();
+        let mut install_plan = services.runtime_manager.current_install_plan().ok();
+        if let Some(ref mut plan) = install_plan {
+            plan.destination_dir = services
+                .platform
+                .runtime_dir_for(saved_settings.runtime_install_location);
+        }
         let vm_draft = VmDraft::from_settings(&saved_settings, capabilities.default_architecture());
         let initial_placeholder = translator.t("create_vm.name_placeholder").to_string();
         let filter_placeholder = translator.t("dashboard.filter_placeholder").to_string();
@@ -2025,6 +2031,30 @@ impl RustQApp {
         .detach();
     }
 
+    pub fn target_runtime_dir(&self) -> PathBuf {
+        self.services
+            .platform
+            .runtime_dir_for(self.saved_settings.runtime_install_location)
+    }
+
+    pub fn set_runtime_install_location(
+        &mut self,
+        location: RuntimeInstallLocation,
+        cx: &mut Context<Self>,
+    ) {
+        if self.saved_settings.runtime_install_location == location {
+            return;
+        }
+        self.saved_settings.runtime_install_location = location;
+        self.draft_settings.runtime_install_location = location;
+        let _ = self.services.settings_repo.save(&self.saved_settings);
+        let dest = self.target_runtime_dir();
+        if let Some(ref mut plan) = self.install_plan {
+            plan.destination_dir = dest;
+        }
+        self.trigger_qemu_scan(cx);
+    }
+
     pub fn trigger_runtime_install(&mut self, cx: &mut Context<Self>) {
         if matches!(self.runtime_state, RuntimeActionState::Running(_)) {
             return;
@@ -2042,6 +2072,7 @@ impl RustQApp {
         let progress_slot = Arc::new(Mutex::new(initial_stage));
         let finished_flag = Arc::new(Mutex::new(false));
         let runtime_manager = self.services.runtime_manager.clone();
+        let target_dir = self.target_runtime_dir();
 
         self.spawn_runtime_progress_poller(progress_slot.clone(), finished_flag.clone(), cx);
 
@@ -2050,7 +2081,7 @@ impl RustQApp {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    runtime_manager.install_runtime(&|stage| {
+                    runtime_manager.install_runtime_to(&target_dir, &|stage| {
                         if let Ok(mut guard) = progress_cb.lock() {
                             *guard = stage;
                         }
@@ -2063,7 +2094,8 @@ impl RustQApp {
             }
 
             let _ = this.update(cx, |app, cx| {
-                if let Ok(plan) = app.services.runtime_manager.current_install_plan() {
+                if let Ok(mut plan) = app.services.runtime_manager.current_install_plan() {
+                    plan.destination_dir = app.target_runtime_dir();
                     app.install_plan = Some(plan);
                 }
                 match result {
@@ -2102,8 +2134,9 @@ impl RustQApp {
                 .spawn(async move { runtime_manager.refresh_remote_manifest() })
                 .await;
 
-            if let Ok(plan) = result {
+            if let Ok(mut plan) = result {
                 let _ = this.update(cx, |app, cx| {
+                    plan.destination_dir = app.target_runtime_dir();
                     app.install_plan = Some(plan);
                     cx.notify();
                 });
@@ -2135,7 +2168,8 @@ impl RustQApp {
             let _ = this.update(cx, |app, cx| {
                 app.manifest_refresh_busy = false;
                 match result {
-                    Ok(plan) => {
+                    Ok(mut plan) => {
+                        plan.destination_dir = app.target_runtime_dir();
                         let msg = if plan.published {
                             format!(
                                 "{} {} ({})",
@@ -2205,6 +2239,7 @@ impl RustQApp {
         let progress_slot = Arc::new(Mutex::new(initial_stage));
         let finished_flag = Arc::new(Mutex::new(false));
         let runtime_manager = self.services.runtime_manager.clone();
+        let target_dir = self.target_runtime_dir();
 
         self.spawn_runtime_progress_poller(progress_slot.clone(), finished_flag.clone(), cx);
 
@@ -2213,11 +2248,16 @@ impl RustQApp {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    runtime_manager.install_from_local_archive(&archive_path, None, &|stage| {
-                        if let Ok(mut guard) = progress_cb.lock() {
-                            *guard = stage;
-                        }
-                    })
+                    runtime_manager.install_from_local_archive_to(
+                        &archive_path,
+                        &target_dir,
+                        None,
+                        &|stage| {
+                            if let Ok(mut guard) = progress_cb.lock() {
+                                *guard = stage;
+                            }
+                        },
+                    )
                 })
                 .await;
 

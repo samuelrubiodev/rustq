@@ -13,7 +13,11 @@ use crate::components::{
 use crate::theme::{ThemePalette, Tokens};
 use crate::views::{NavRoute, advanced, network_logs, storage_snapshots};
 
-fn build_compat_pill_label(vm: &VmSpec, resolution: &CompatResolution) -> String {
+fn build_compat_pill_label(
+    vm: &VmSpec,
+    resolution: &CompatResolution,
+    t: &crate::i18n::Translator,
+) -> String {
     let accel = resolution
         .plan
         .accelerator
@@ -23,13 +27,13 @@ fn build_compat_pill_label(vm: &VmSpec, resolution: &CompatResolution) -> String
     let mut parts = Vec::new();
     match resolution.readiness {
         LaunchReadiness::Ready | LaunchReadiness::ReadyWithAdaptations => {
-            parts.push(format!("{accel} Ready"));
+            parts.push(format!("{accel} {}", t.t("ui.compat_pill_ready")));
         }
         LaunchReadiness::ReadyWithWarnings => {
             parts.push(format!("{} · {accel}", vm.architecture.label()));
         }
         LaunchReadiness::Blocked => {
-            parts.push(format!("{accel} Blocked"));
+            parts.push(format!("{accel} {}", t.t("ui.compat_pill_blocked")));
         }
     }
     if vm.security.secure_boot {
@@ -120,7 +124,7 @@ fn render_vm_header(
     let is_running = app.running_vm_ids.contains(&vm.id);
     let is_paused = app.paused_vm_ids.contains(&vm.id);
     let is_shutting_down = app.shutting_down_vm_ids.contains(&vm.id);
-    let pill_label = build_compat_pill_label(vm, resolution);
+    let pill_label = build_compat_pill_label(vm, resolution, t);
 
     let (dot_color, status_line) = if is_shutting_down {
         (
@@ -238,6 +242,23 @@ fn render_vm_header(
                         theme,
                         on_app(cx, move |this, cx| {
                             this.open_vm_folder(disk_path.clone(), cx)
+                        }),
+                    )
+                })
+                .child({
+                    let vm_id = vm.id.clone();
+                    let confirming = app.confirm_delete_vm_id.as_deref() == Some(vm.id.as_str());
+                    icon_button(
+                        "simple-hdr-delete",
+                        "icons/trash.svg",
+                        None,
+                        theme,
+                        on_app(cx, move |this, cx| {
+                            if confirming {
+                                this.cancel_delete_vm(cx);
+                            } else {
+                                this.request_delete_vm(vm_id.clone(), cx);
+                            }
                         }),
                     )
                 })
@@ -2066,6 +2087,70 @@ pub fn render_dashboard(
         .gap(px(14.0))
         // Shared constant-height VM header
         .child(render_vm_header(app, &vm, &resolution, theme, cx))
+        // Inline delete confirmation bar in Simple Mode
+        .when(
+            !is_advanced && app.confirm_delete_vm_id.as_deref() == Some(vm.id.as_str()),
+            |el| {
+                let t = &app.translator;
+                let vm_id = vm.id.clone();
+                el.child(
+                    div()
+                        .flex_shrink_0()
+                        .px(px(12.0))
+                        .py(px(9.0))
+                        .rounded(Tokens::RADIUS_CONTROL)
+                        .bg(theme.danger_subtle)
+                        .border_1()
+                        .border_color(theme.danger.opacity(0.35))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(12.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .flex_1()
+                                .min_w_0()
+                                .child(icon("icons/trash.svg", px(14.0), theme.danger))
+                                .child(
+                                    div()
+                                        .text_size(px(12.0))
+                                        .text_color(theme.text_primary)
+                                        .truncate()
+                                        .min_w_0()
+                                        .child(t.t("dashboard.delete_vm_hint").to_string()),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .flex_shrink_0()
+                                .child(button(
+                                    "simple-del-confirm",
+                                    t.t("dashboard.confirm_delete").to_string(),
+                                    Some("icons/trash.svg"),
+                                    ButtonVariant::Danger,
+                                    theme,
+                                    on_app(cx, move |this, cx| {
+                                        this.confirm_delete_vm(vm_id.clone(), cx);
+                                    }),
+                                ))
+                                .child(button(
+                                    "simple-del-cancel",
+                                    t.t("dashboard.cancel").to_string(),
+                                    None,
+                                    ButtonVariant::Ghost,
+                                    theme,
+                                    on_app(cx, |this, cx| this.cancel_delete_vm(cx)),
+                                )),
+                        ),
+                )
+            },
+        )
         // Optional transient feedback banner
         .when_some(app.dashboard_notice.as_ref(), |el, notice| {
             let icon_path = match notice.tone {

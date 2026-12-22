@@ -26,9 +26,23 @@ pub fn emit_launch_plan(
 
 /// Pure emitter that translates a resolved [`LaunchPlan`] into deterministic `qemu-system-*` CLI args
 /// using caller-resolved per-VM firmware paths.
+///
+/// Passes `vnc_port: None` so command previews stay free of ephemeral VNC flags.
 pub fn emit_launch_plan_with_paths(
     plan: &LaunchPlan,
     qmp_port: Option<u16>,
+    tpm_socket: Option<&Path>,
+    firmware_paths: EmittedFirmwarePaths<'_>,
+) -> Vec<String> {
+    emit_launch_plan_full(plan, qmp_port, None, tpm_socket, firmware_paths)
+}
+
+/// Pure emitter that translates a resolved [`LaunchPlan`] into deterministic `qemu-system-*` CLI args
+/// using caller-resolved per-VM firmware paths and an optional local loopback VNC port (`>= 5900`).
+pub fn emit_launch_plan_full(
+    plan: &LaunchPlan,
+    qmp_port: Option<u16>,
+    vnc_port: Option<u16>,
     tpm_socket: Option<&Path>,
     firmware_paths: EmittedFirmwarePaths<'_>,
 ) -> Vec<String> {
@@ -238,6 +252,14 @@ pub fn emit_launch_plan_with_paths(
     if let Some(port) = qmp_port {
         args.push("-qmp".to_string());
         args.push(format!("tcp:127.0.0.1:{port},server=on,wait=off"));
+    }
+
+    if let Some(port) = vnc_port
+        && port >= 5900
+    {
+        let display_num = port - 5900;
+        args.push("-vnc".to_string());
+        args.push(format!("127.0.0.1:{display_num},share=force-shared"));
     }
 
     args

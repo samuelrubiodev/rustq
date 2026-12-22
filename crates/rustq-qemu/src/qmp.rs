@@ -171,6 +171,20 @@ fn extract_error_desc(resp: &str) -> Option<String> {
     None
 }
 
+/// Allocates an ephemeral loopback TCP port (`>= 5900`) on `127.0.0.1` for QEMU's local VNC server.
+///
+/// QEMU's `-vnc 127.0.0.1:<N>` listens on TCP port `5900 + N`, so ports below `5900` are rejected.
+pub fn allocate_vnc_port() -> Option<u16> {
+    for _ in 0..8 {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).ok()?;
+        let port = listener.local_addr().ok()?.port();
+        if port >= 5900 {
+            return Some(port);
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use std::thread;

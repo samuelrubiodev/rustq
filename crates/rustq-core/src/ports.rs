@@ -139,6 +139,10 @@ pub trait VmProcessManager: Send + Sync {
     fn last_exit_code(&self, _vm_id: &str) -> Option<i32> {
         None
     }
+    /// Returns the local loopback VNC TCP port (`>= 5900`) for a running VM, if enabled.
+    fn vnc_port(&self, _vm_id: &str) -> Option<u16> {
+        None
+    }
     fn command_preview(
         &self,
         installation: Option<&QemuInstallation>,

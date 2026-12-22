@@ -757,6 +757,11 @@ mod tests {
         });
 
         let mut session = VncDisplaySession::connect_addr(addr, 0, None);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while session.state() != DisplayConnectionState::Connected && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(session.state(), DisplayConnectionState::Connected);
         assert_eq!(session.target_fps(), 0);
         session.set_target_fps(60);
         assert_eq!(session.target_fps(), 60);

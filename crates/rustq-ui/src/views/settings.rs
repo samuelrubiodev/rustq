@@ -472,7 +472,7 @@ fn render_compatibility_tab(
             t.t("ui.settings_auto_apply_desc").to_string(),
             tactile_switch(
                 "settings-strict-policy-switch",
-                draft.strict_compat_policy,
+                !draft.strict_compat_policy,
                 false,
                 theme,
                 on_app(cx, |this, cx| {

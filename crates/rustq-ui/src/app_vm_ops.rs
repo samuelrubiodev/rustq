@@ -56,7 +56,7 @@ impl RustQApp {
                         .await;
 
                     let _ = this.update(cx, |app, cx| {
-                        app.sync_running_vms();
+                        app.sync_running_vms(cx);
                         if exited {
                             app.shutting_down_vm_ids.remove(&vm_id);
                             if app.selected_vm_id.as_deref() == Some(vm_id.as_str()) {

@@ -15,12 +15,14 @@ pub mod win11_assist;
 pub use command::QemuCommandBuilder;
 pub use detector::{BinaryProber, DefaultQemuDetector, ProcessBinaryProber};
 pub use disk::QemuDiskManager;
-pub use emit::{EmittedFirmwarePaths, emit_launch_plan, emit_launch_plan_with_paths};
+pub use emit::{
+    EmittedFirmwarePaths, emit_launch_plan, emit_launch_plan_full, emit_launch_plan_with_paths,
+};
 pub use firmware::OvmfLocator;
 pub use firmware_meta::{discover_firmwares, parse_firmware_json, relocate_firmware_path};
 pub use iso_inspect::DefaultIsoInspector;
 pub use probe::{ProbeMetrics, ProcessQemuFactsProber};
-pub use qmp::QmpClient;
+pub use qmp::{QmpClient, allocate_vnc_port};
 pub use runner::LocalVmProcessManager;
 pub use tpm::{SwtpmLocator, SwtpmProcess};
 pub use version::parse_qemu_version;
@@ -967,5 +969,55 @@ mod tests {
             .expect("should locate aarch64 firmware via parent share/qemu");
         assert_eq!(found.code_path, code);
         assert_eq!(found.vars_template_path.as_deref(), Some(vars.as_path()));
+    }
+
+    #[test]
+    fn emit_launch_plan_full_handles_vnc_port_correctly() {
+        let spec = sample_spec();
+        let res = DefaultCompatEngine::new().resolve(&CompatRequest {
+            host: &sample_linux_host(),
+            qemu: &sample_qemu_facts(Architecture::X86_64, AccelBits::TCG, Vec::new(), false),
+            spec: &spec,
+            iso_facts: None,
+            policy: PolicyMode::Automatic,
+        });
+
+        let args_with_vnc = emit_launch_plan_full(
+            &res.plan,
+            None,
+            Some(5942),
+            None,
+            EmittedFirmwarePaths::default(),
+        );
+        let vnc_idx = args_with_vnc
+            .iter()
+            .position(|a| a == "-vnc")
+            .expect("expected -vnc flag");
+        assert_eq!(
+            args_with_vnc.get(vnc_idx + 1).map(String::as_str),
+            Some("127.0.0.1:42,share=force-shared")
+        );
+
+        let args_without_vnc =
+            emit_launch_plan_full(&res.plan, None, None, None, EmittedFirmwarePaths::default());
+        assert!(!args_without_vnc.iter().any(|a| a == "-vnc"));
+
+        let args_below_base = emit_launch_plan_full(
+            &res.plan,
+            None,
+            Some(5899),
+            None,
+            EmittedFirmwarePaths::default(),
+        );
+        assert!(!args_below_base.iter().any(|a| a == "-vnc"));
+    }
+
+    #[test]
+    fn allocate_vnc_port_returns_loopback_port_at_or_above_5900() {
+        let port = allocate_vnc_port().expect("should allocate ephemeral VNC port");
+        assert!(
+            port >= 5900,
+            "expected VNC TCP port >= 5900 for QEMU display offset, got {port}"
+        );
     }
 }

@@ -15,15 +15,15 @@ use rustq_compat::{
 };
 use rustq_core::{
     AcceleratorKind, AppServices, AppSettings, Architecture, BootOrder, CreateVmRequest,
-    DiskFormat, DiskInfo, FirmwareMode, GuestOsProfile, HostCapabilities, NetworkConfig,
-    PortProtocol, QemuDetectionReport, QemuInstallation, Resolution, RuntimeInstallLocation,
-    RuntimeInstallPlan, RuntimeInstallStage, SecurityConfig, ThemeMode, VmPreset, VmRunState,
-    VmSnapshot, VmSpec,
+    DiskFormat, DiskInfo, DisplayWindowMode, FirmwareMode, GuestOsProfile, HostCapabilities,
+    NetworkConfig, PortProtocol, QemuDetectionReport, QemuInstallation, Resolution,
+    RuntimeInstallLocation, RuntimeInstallPlan, RuntimeInstallStage, SecurityConfig, ThemeMode,
+    VmPreset, VmRunState, VmSnapshot, VmSpec,
 };
 use tracing::{error, info};
 
 use crate::components::Tone;
-use crate::display_view::VmDisplayView;
+use crate::display_view::{DisplayViewEvent, VmDisplayView};
 use crate::i18n::Translator;
 use crate::text_input::TextInput;
 use crate::theme::{ThemePalette, Tokens};
@@ -260,6 +260,7 @@ pub struct RustQApp {
     pub create_accel_dropdown_open: bool,
     pub show_create_cmd_preview: bool,
     pub display_view: Entity<VmDisplayView>,
+    pub display_expanded: bool,
 }
 
 impl RustQApp {
@@ -518,7 +519,18 @@ impl RustQApp {
             })
         };
 
-        let display_view = cx.new(|_| VmDisplayView::new());
+        let display_view = cx.new(VmDisplayView::new);
+        cx.subscribe(
+            &display_view,
+            |this, _view, event: &DisplayViewEvent, cx| match event {
+                DisplayViewEvent::RequestExpand => {
+                    if let Some(vm_id) = this.selected_vm_id.clone() {
+                        this.open_vm_display(vm_id, cx);
+                    }
+                }
+            },
+        )
+        .detach();
 
         let mut app = Self {
             services,
@@ -605,6 +617,7 @@ impl RustQApp {
             create_accel_dropdown_open: false,
             show_create_cmd_preview: false,
             display_view,
+            display_expanded: false,
         };
 
         app.trigger_qemu_scan(cx);
@@ -1574,24 +1587,107 @@ impl RustQApp {
     }
 
     pub fn sync_display_preview(&mut self, cx: &mut Context<Self>) {
-        let target = if self.route == NavRoute::Dashboard {
-            self.selected_vm().and_then(|vm| {
-                let active =
-                    self.running_vm_ids.contains(&vm.id) || self.paused_vm_ids.contains(&vm.id);
-                if active {
-                    self.services
-                        .vm_runner
-                        .vnc_port(&vm.id)
-                        .map(|port| (vm.id.clone(), port))
-                } else {
-                    None
-                }
-            })
+        let hud_active = self
+            .translator
+            .t("dashboard.control_active_hint")
+            .to_string();
+        let hud_cad = self.translator.t("dashboard.send_ctrl_alt_del").to_string();
+
+        let (target, interactive_enabled) = if self.route == NavRoute::Dashboard {
+            self.selected_vm()
+                .and_then(|vm| {
+                    let active =
+                        self.running_vm_ids.contains(&vm.id) || self.paused_vm_ids.contains(&vm.id);
+                    if active {
+                        let interactive = self.services.vm_runner.display_mode(&vm.id)
+                            == DisplayWindowMode::Embedded;
+                        self.services
+                            .vm_runner
+                            .vnc_port(&vm.id)
+                            .map(|port| (Some((vm.id.clone(), port)), interactive))
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or((None, false))
         } else {
-            None
+            (None, false)
         };
-        self.display_view
-            .update(cx, |view, cx| view.sync_target(target, cx));
+        if target.is_none() && self.display_expanded {
+            self.display_expanded = false;
+        }
+        self.display_view.update(cx, |view, cx| {
+            view.set_hud_labels(hud_active, hud_cad);
+            view.sync_target(target, interactive_enabled, cx);
+        });
+    }
+
+    /// Opens the graphical console for a running VM:
+    /// - In `DisplayWindowMode::Embedded`, expands the embedded display to fill the RustQ window
+    ///   and activates 60 FPS interactive control.
+    /// - In `DisplayWindowMode::ExternalQemu`, brings the native QEMU window to the foreground by PID.
+    pub fn open_vm_display(&mut self, vm_id: String, cx: &mut Context<Self>) {
+        let mode = self.services.vm_runner.display_mode(&vm_id);
+        match mode {
+            DisplayWindowMode::Embedded => {
+                self.display_expanded = true;
+                self.sync_display_preview(cx);
+                self.display_view
+                    .update(cx, |view, cx| view.request_capture_on_next_render(cx));
+                cx.notify();
+            }
+            DisplayWindowMode::ExternalQemu => {
+                let Some(pid) = self.services.vm_runner.pid(&vm_id) else {
+                    self.dashboard_notice = Some(FeedbackNotice {
+                        message: self
+                            .translator
+                            .t("dashboard.external_display_notice")
+                            .to_string(),
+                        tone: Tone::Info,
+                    });
+                    cx.notify();
+                    return;
+                };
+                let platform = self.services.platform.clone();
+                let fallback_msg = self
+                    .translator
+                    .t("dashboard.focus_window_failed")
+                    .to_string();
+                cx.spawn(async move |this, cx| {
+                    let result = cx
+                        .background_executor()
+                        .spawn(async move { platform.focus_window_by_pid(pid) })
+                        .await;
+                    if result.is_err() {
+                        let _ = this.update(cx, |app, cx| {
+                            app.dashboard_notice = Some(FeedbackNotice {
+                                message: fallback_msg,
+                                tone: Tone::Info,
+                            });
+                            cx.notify();
+                        });
+                    }
+                })
+                .detach();
+            }
+        }
+    }
+
+    /// Exits expanded full-window console mode and returns to the Dashboard layout.
+    pub fn exit_expanded_display(&mut self, cx: &mut Context<Self>) {
+        if self.display_expanded {
+            self.display_expanded = false;
+            self.display_view
+                .update(cx, |view, cx| view.release_capture(cx));
+            cx.notify();
+        }
+    }
+
+    /// Sends a `Ctrl+Alt+Delete` key sequence to the active embedded VM console.
+    pub fn send_ctrl_alt_del(&mut self, cx: &mut Context<Self>) {
+        self.display_view.update(cx, |view, _cx| {
+            view.send_ctrl_alt_del();
+        });
     }
 
     pub fn sync_running_vms(&mut self, cx: &mut Context<Self>) {
@@ -1616,6 +1712,17 @@ impl RustQApp {
                 self.invalidate_recovery_trial_on_unexpected_exit(&exited_id);
             } else if self.selected_vm_id.as_deref() == Some(exited_id.as_str()) {
                 self.dashboard_notice = None;
+            }
+            if self.display_expanded && self.selected_vm_id.as_deref() == Some(exited_id.as_str()) {
+                self.display_expanded = false;
+            }
+        }
+        if self.display_expanded {
+            let selected_active = self.selected_vm().is_some_and(|vm| {
+                self.running_vm_ids.contains(&vm.id) || self.paused_vm_ids.contains(&vm.id)
+            });
+            if !selected_active {
+                self.display_expanded = false;
             }
         }
         self.sync_display_preview(cx);
@@ -1739,6 +1846,7 @@ impl RustQApp {
         let engine = self.compat.engine.clone();
         let iso_inspector = self.compat.iso_inspector.clone();
         let launcher = self.compat.planned_launcher.clone();
+        let display_mode = self.saved_settings.display_window_mode;
         let vm_id_for_launch = vm_id.clone();
 
         cx.spawn(async move |this, cx| {
@@ -1773,7 +1881,11 @@ impl RustQApp {
                             });
                         return (Err(rustq_core::CoreError::Qemu(reason)), probed, resolution);
                     }
-                    let res = launcher.start_with_plan(&installation, &resolution.plan);
+                    let res = launcher.start_with_plan_mode(
+                        &installation,
+                        &resolution.plan,
+                        display_mode,
+                    );
                     (res, probed, resolution)
                 })
                 .await;
@@ -1868,6 +1980,7 @@ impl RustQApp {
         let engine = self.compat.engine.clone();
         let iso_inspector = self.compat.iso_inspector.clone();
         let launcher = self.compat.planned_launcher.clone();
+        let display_mode = self.saved_settings.display_window_mode;
         let runner = self.services.vm_runner.clone();
         let vm_id_for_launch = vm_id.clone();
 
@@ -1904,7 +2017,11 @@ impl RustQApp {
                             });
                         return (Err(rustq_core::CoreError::Qemu(reason)), probed, resolution);
                     }
-                    let res = launcher.start_with_plan(&installation, &resolution.plan);
+                    let res = launcher.start_with_plan_mode(
+                        &installation,
+                        &resolution.plan,
+                        display_mode,
+                    );
                     (res, probed, resolution)
                 })
                 .await;
@@ -2385,6 +2502,9 @@ impl Render for RustQApp {
             .bg(theme.app_bg)
             .text_color(theme.text_primary)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.display_view.read(cx).is_captured() {
+                    return;
+                }
                 let mods = event.keystroke.modifiers;
                 if event.keystroke.key.as_str() == "escape" {
                     this.close_popovers(cx);
@@ -2436,7 +2556,9 @@ impl Render for RustQApp {
                 }
             }))
             .child(views::titlebar::render_titlebar(self, &theme, window, cx))
-            .child(
+            .child(if self.display_expanded {
+                views::dashboard::render_expanded_display(self, &theme, cx).into_any_element()
+            } else {
                 div()
                     .flex()
                     .flex_1()
@@ -2487,7 +2609,8 @@ impl Render for RustQApp {
                                 })
                                 .into_any_element()
                         },
-                    ),
-            )
+                    )
+                    .into_any_element()
+            })
     }
 }

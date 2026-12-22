@@ -2,7 +2,7 @@ use gpui::{
     Context, IntoElement, MouseButton, ObjectFit, SharedString, div, img, prelude::*, px, relative,
     rgb, rgba,
 };
-use rustq_compat::{CompatResolution, LaunchReadiness};
+use rustq_compat::{CompatResolution, FirmwarePlan, LaunchReadiness, PolicyMode, TpmPlan};
 use rustq_core::{AcceleratorKind, BootOrder, FirmwareMode, GuestOsProfile, NetworkMode, VmSpec};
 
 use crate::app::{RustQApp, VmDetailTab};
@@ -37,14 +37,20 @@ fn build_compat_pill_label(
             parts.push(format!("{accel} {}", t.t("ui.compat_pill_blocked")));
         }
     }
-    if vm.security.secure_boot {
-        parts.push("SecureBoot".to_string());
-    } else if vm.firmware == FirmwareMode::Uefi {
-        parts.push("OVMF".to_string());
-    } else {
-        parts.push("BIOS".to_string());
+    match &resolution.plan.firmware {
+        FirmwarePlan::SplitPflash { secure: true, .. }
+        | FirmwarePlan::CombinedBios { secure: true, .. } => {
+            parts.push("SecureBoot".to_string());
+        }
+        FirmwarePlan::SplitPflash { secure: false, .. }
+        | FirmwarePlan::CombinedBios { secure: false, .. } => {
+            parts.push("OVMF".to_string());
+        }
+        FirmwarePlan::LegacyBios => {
+            parts.push("BIOS".to_string());
+        }
     }
-    if vm.security.tpm_enabled {
+    if matches!(resolution.plan.tpm, TpmPlan::SwtpmEmulator { .. }) {
         parts.push("TPM 2.0".to_string());
     }
     parts.join(" · ")
@@ -55,6 +61,33 @@ fn firmware_short_label(vm: &VmSpec) -> String {
         (FirmwareMode::Uefi, true) => "UEFI TPM 2.0".to_string(),
         (FirmwareMode::Uefi, false) => "UEFI OVMF".to_string(),
         (FirmwareMode::Bios, _) => "BIOS".to_string(),
+    }
+}
+
+fn plan_firmware_short_label(plan: &rustq_compat::LaunchPlan) -> String {
+    let has_tpm = matches!(plan.tpm, TpmPlan::SwtpmEmulator { .. });
+    match (&plan.firmware, has_tpm) {
+        (
+            FirmwarePlan::SplitPflash { secure: true, .. }
+            | FirmwarePlan::CombinedBios { secure: true, .. },
+            true,
+        ) => "UEFI SecureBoot · TPM 2.0".to_string(),
+        (
+            FirmwarePlan::SplitPflash { secure: true, .. }
+            | FirmwarePlan::CombinedBios { secure: true, .. },
+            false,
+        ) => "UEFI SecureBoot".to_string(),
+        (
+            FirmwarePlan::SplitPflash { secure: false, .. }
+            | FirmwarePlan::CombinedBios { secure: false, .. },
+            true,
+        ) => "UEFI OVMF · TPM 2.0".to_string(),
+        (
+            FirmwarePlan::SplitPflash { secure: false, .. }
+            | FirmwarePlan::CombinedBios { secure: false, .. },
+            false,
+        ) => "UEFI OVMF".to_string(),
+        (FirmwarePlan::LegacyBios, _) => "BIOS".to_string(),
     }
 }
 
@@ -751,7 +784,7 @@ fn render_compat_popover(
         ),
         (
             t.t("dashboard.field_firmware").to_string(),
-            firmware_short_label(vm),
+            plan_firmware_short_label(plan),
         ),
         (
             t.t("dashboard.field_cpu_model").to_string(),
@@ -836,6 +869,19 @@ fn render_compat_popover(
                                 .child(v),
                         )
                 })),
+        )
+        // Strict-policy block explanation when auto-apply recommendations is disabled
+        .when(
+            resolution.readiness == LaunchReadiness::Blocked
+                && app.active_policy_mode() == PolicyMode::Strict,
+            |el| {
+                el.child(banner(
+                    t.t("ui.compat_popover_strict_blocked_hint").to_string(),
+                    Tone::Warning,
+                    "icons/alert-triangle.svg",
+                    theme,
+                ))
+            },
         )
         // Diagnostics list (if any)
         .when(!diagnostics.is_empty(), |el| {

@@ -705,12 +705,25 @@ pub enum VmRunState {
     Paused,
 }
 
+/// Where the guest VM graphical console is presented when running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DisplayWindowMode {
+    /// QEMU runs headless (`-display none`) and the console is rendered and controlled inside RustQ.
+    #[default]
+    Embedded,
+    /// QEMU opens its native host window (`sdl`/`gtk`/`cocoa`) alongside the embedded preview.
+    ExternalQemu,
+}
+
 /// Runtime metadata for a live QEMU process started by RustQ.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VmProcessInfo {
     pub vm_id: String,
     pub pid: u32,
     pub qmp_port: Option<u16>,
+    pub vnc_port: Option<u16>,
+    pub display_mode: DisplayWindowMode,
 }
 
 /// Secondary virtual data disk attached to a virtual machine.
@@ -935,6 +948,17 @@ pub enum QemuDetectionReport {
 pub enum StorageMode {
     Portable,
     Standard,
+}
+
+/// Target location where RustQ downloads and stores the managed portable QEMU runtime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum RuntimeInstallLocation {
+    /// Persistent per-user OS data directory (e.g. `%LOCALAPPDATA%\RustQ\runtime\qemu`).
+    #[default]
+    Persistent,
+    /// Portable directory next to the RustQ executable (e.g. `<exe_dir>\runtime\qemu`).
+    Portable,
 }
 
 /// Concrete directories resolved by the platform layer.

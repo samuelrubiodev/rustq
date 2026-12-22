@@ -4,20 +4,26 @@ pub mod os;
 pub mod paths;
 pub mod storage;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use rustq_compat::{HostFacts, HostFactsProvider};
 use rustq_core::{AppDirectories, CoreError, CoreResult, HostCapabilities, PlatformProvider};
 
 pub use catalog::TomlMachineCatalog;
-pub use paths::{PORTABLE_FLAG_FILE, ensure_directories, resolve_directories};
+pub use os::focus_window_by_pid;
+pub use paths::{
+    PORTABLE_FLAG_FILE, ensure_directories, resolve_directories, resolve_persistent_runtime_dir,
+    resolve_portable_runtime_dir,
+};
 pub use storage::TomlSettingsRepository;
 
 /// Host OS implementation of [`PlatformProvider`].
 #[derive(Debug, Clone)]
 pub struct HostPlatform {
     directories: AppDirectories,
+    persistent_runtime_dir: PathBuf,
+    portable_runtime_dir: PathBuf,
     cached_capabilities: OnceLock<HostCapabilities>,
     cached_host_facts: OnceLock<HostFacts>,
 }
@@ -34,10 +40,14 @@ impl HostPlatform {
             })?;
 
         let directories = resolve_directories(&exe_dir, None, None)?;
+        let persistent_runtime_dir = resolve_persistent_runtime_dir(&exe_dir, None);
+        let portable_runtime_dir = resolve_portable_runtime_dir(&exe_dir);
         ensure_directories(&directories)?;
 
         Ok(Self {
             directories,
+            persistent_runtime_dir,
+            portable_runtime_dir,
             cached_capabilities: OnceLock::new(),
             cached_host_facts: OnceLock::new(),
         })
@@ -45,8 +55,27 @@ impl HostPlatform {
 
     /// Creates a `HostPlatform` rooted at an explicit directory (useful for tests).
     pub fn with_directories(directories: AppDirectories) -> Self {
+        let persistent_runtime_dir = directories.runtime_dir.clone();
+        let portable_runtime_dir = directories.runtime_dir.clone();
         Self {
             directories,
+            persistent_runtime_dir,
+            portable_runtime_dir,
+            cached_capabilities: OnceLock::new(),
+            cached_host_facts: OnceLock::new(),
+        }
+    }
+
+    /// Creates a `HostPlatform` with explicit persistent and portable runtime paths (useful for tests).
+    pub fn with_runtime_dirs(
+        directories: AppDirectories,
+        persistent_runtime_dir: PathBuf,
+        portable_runtime_dir: PathBuf,
+    ) -> Self {
+        Self {
+            directories,
+            persistent_runtime_dir,
+            portable_runtime_dir,
             cached_capabilities: OnceLock::new(),
             cached_host_facts: OnceLock::new(),
         }
@@ -56,6 +85,14 @@ impl HostPlatform {
 impl PlatformProvider for HostPlatform {
     fn directories(&self) -> &AppDirectories {
         &self.directories
+    }
+
+    fn persistent_runtime_dir(&self) -> PathBuf {
+        self.persistent_runtime_dir.clone()
+    }
+
+    fn portable_runtime_dir(&self) -> PathBuf {
+        self.portable_runtime_dir.clone()
     }
 
     fn capabilities(&self) -> HostCapabilities {
@@ -91,6 +128,14 @@ impl PlatformProvider for HostPlatform {
         std::env::var_os("PATH")
             .map(|val| std::env::split_paths(&val).collect())
             .unwrap_or_default()
+    }
+
+    fn open_in_file_manager(&self, path: &Path) -> CoreResult<()> {
+        os::open_in_file_manager(path)
+    }
+
+    fn focus_window_by_pid(&self, pid: u32) -> CoreResult<()> {
+        os::focus_window_by_pid(pid)
     }
 }
 
@@ -221,5 +266,20 @@ mod tests {
         let first = platform.capabilities();
         let second = platform.capabilities();
         assert_eq!(first, second);
+    }
+
+    #[test]
+    fn resolves_distinct_persistent_and_portable_runtime_dirs() {
+        let temp = tempdir().expect("tempdir");
+        let dat = temp.path().join("local_appdata");
+
+        let persistent = resolve_persistent_runtime_dir(temp.path(), Some(dat.clone()));
+        let portable_without_flag = resolve_portable_runtime_dir(temp.path());
+        assert_eq!(persistent, dat.join("RustQ/runtime/qemu"));
+        assert_eq!(portable_without_flag, temp.path().join("runtime/qemu"));
+
+        fs::write(temp.path().join(PORTABLE_FLAG_FILE), "").expect("create portable.flag");
+        let portable_with_flag = resolve_portable_runtime_dir(temp.path());
+        assert_eq!(portable_with_flag, temp.path().join("data/runtime/qemu"));
     }
 }

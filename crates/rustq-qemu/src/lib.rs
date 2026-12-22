@@ -15,12 +15,15 @@ pub mod win11_assist;
 pub use command::QemuCommandBuilder;
 pub use detector::{BinaryProber, DefaultQemuDetector, ProcessBinaryProber};
 pub use disk::QemuDiskManager;
-pub use emit::{EmittedFirmwarePaths, emit_launch_plan, emit_launch_plan_with_paths};
+pub use emit::{
+    EmittedFirmwarePaths, emit_launch_plan, emit_launch_plan_full,
+    emit_launch_plan_with_display_mode, emit_launch_plan_with_paths,
+};
 pub use firmware::OvmfLocator;
 pub use firmware_meta::{discover_firmwares, parse_firmware_json, relocate_firmware_path};
 pub use iso_inspect::DefaultIsoInspector;
 pub use probe::{ProbeMetrics, ProcessQemuFactsProber};
-pub use qmp::QmpClient;
+pub use qmp::{QmpClient, allocate_vnc_port};
 pub use runner::LocalVmProcessManager;
 pub use tpm::{SwtpmLocator, SwtpmProcess};
 pub use version::parse_qemu_version;
@@ -967,5 +970,207 @@ mod tests {
             .expect("should locate aarch64 firmware via parent share/qemu");
         assert_eq!(found.code_path, code);
         assert_eq!(found.vars_template_path.as_deref(), Some(vars.as_path()));
+    }
+
+    #[test]
+    fn emit_launch_plan_full_handles_vnc_port_correctly() {
+        let spec = sample_spec();
+        let res = DefaultCompatEngine::new().resolve(&CompatRequest {
+            host: &sample_linux_host(),
+            qemu: &sample_qemu_facts(Architecture::X86_64, AccelBits::TCG, Vec::new(), false),
+            spec: &spec,
+            iso_facts: None,
+            policy: PolicyMode::Automatic,
+        });
+
+        let args_with_vnc = emit_launch_plan_full(
+            &res.plan,
+            None,
+            Some(5942),
+            None,
+            EmittedFirmwarePaths::default(),
+        );
+        let vnc_idx = args_with_vnc
+            .iter()
+            .position(|a| a == "-vnc")
+            .expect("expected -vnc flag");
+        assert_eq!(
+            args_with_vnc.get(vnc_idx + 1).map(String::as_str),
+            Some("127.0.0.1:42,share=force-shared")
+        );
+
+        let args_without_vnc =
+            emit_launch_plan_full(&res.plan, None, None, None, EmittedFirmwarePaths::default());
+        assert!(!args_without_vnc.iter().any(|a| a == "-vnc"));
+
+        let args_below_base = emit_launch_plan_full(
+            &res.plan,
+            None,
+            Some(5899),
+            None,
+            EmittedFirmwarePaths::default(),
+        );
+        assert!(!args_below_base.iter().any(|a| a == "-vnc"));
+    }
+
+    #[test]
+    fn allocate_vnc_port_returns_loopback_port_at_or_above_5900() {
+        let port = allocate_vnc_port().expect("should allocate ephemeral VNC port");
+        assert!(
+            port >= 5900,
+            "expected VNC TCP port >= 5900 for QEMU display offset, got {port}"
+        );
+    }
+
+    #[test]
+    fn emit_display_mode_embedded_with_vnc_uses_display_none() {
+        let spec = sample_spec();
+        let res = DefaultCompatEngine::new().resolve(&CompatRequest {
+            host: &sample_linux_host(),
+            qemu: &sample_qemu_facts(Architecture::X86_64, AccelBits::TCG, Vec::new(), false),
+            spec: &spec,
+            iso_facts: None,
+            policy: PolicyMode::Automatic,
+        });
+
+        let args = emit_launch_plan_with_display_mode(
+            &res.plan,
+            None,
+            Some(5905),
+            None,
+            EmittedFirmwarePaths::default(),
+            rustq_core::DisplayWindowMode::Embedded,
+        );
+        let disp_idx = args
+            .iter()
+            .position(|a| a == "-display")
+            .expect("expected -display flag");
+        let disp_val = args
+            .get(disp_idx + 1)
+            .map(String::as_str)
+            .expect("expected -display value");
+        assert_eq!(disp_val, "none");
+        assert!(!disp_val.contains("sdl"));
+        assert!(!disp_val.contains("gtk"));
+        assert!(!disp_val.contains("cocoa"));
+
+        let vnc_idx = args
+            .iter()
+            .position(|a| a == "-vnc")
+            .expect("expected -vnc flag");
+        assert_eq!(
+            args.get(vnc_idx + 1).map(String::as_str),
+            Some("127.0.0.1:5,share=force-shared")
+        );
+    }
+
+    #[test]
+    fn emit_display_mode_external_with_vnc_keeps_native_display_backend() {
+        let spec = sample_spec();
+        let res = DefaultCompatEngine::new().resolve(&CompatRequest {
+            host: &sample_linux_host(),
+            qemu: &sample_qemu_facts(Architecture::X86_64, AccelBits::TCG, Vec::new(), false),
+            spec: &spec,
+            iso_facts: None,
+            policy: PolicyMode::Automatic,
+        });
+
+        let args = emit_launch_plan_with_display_mode(
+            &res.plan,
+            None,
+            Some(5905),
+            None,
+            EmittedFirmwarePaths::default(),
+            rustq_core::DisplayWindowMode::ExternalQemu,
+        );
+        let expected_display = res
+            .plan
+            .devices
+            .display_backend
+            .qemu_arg(res.plan.devices.zoom_to_fit);
+        let disp_idx = args
+            .iter()
+            .position(|a| a == "-display")
+            .expect("expected -display flag");
+        assert_eq!(
+            args.get(disp_idx + 1).map(String::as_str),
+            Some(expected_display.as_str())
+        );
+        assert_ne!(expected_display, "none");
+
+        let vnc_idx = args
+            .iter()
+            .position(|a| a == "-vnc")
+            .expect("expected -vnc flag");
+        assert_eq!(
+            args.get(vnc_idx + 1).map(String::as_str),
+            Some("127.0.0.1:5,share=force-shared")
+        );
+    }
+
+    #[test]
+    fn emit_display_mode_embedded_without_vnc_keeps_native_display_backend() {
+        let spec = sample_spec();
+        let res = DefaultCompatEngine::new().resolve(&CompatRequest {
+            host: &sample_linux_host(),
+            qemu: &sample_qemu_facts(Architecture::X86_64, AccelBits::TCG, Vec::new(), false),
+            spec: &spec,
+            iso_facts: None,
+            policy: PolicyMode::Automatic,
+        });
+
+        let args = emit_launch_plan_with_display_mode(
+            &res.plan,
+            None,
+            None,
+            None,
+            EmittedFirmwarePaths::default(),
+            rustq_core::DisplayWindowMode::Embedded,
+        );
+        let expected_display = res
+            .plan
+            .devices
+            .display_backend
+            .qemu_arg(res.plan.devices.zoom_to_fit);
+        let disp_idx = args
+            .iter()
+            .position(|a| a == "-display")
+            .expect("expected -display flag");
+        assert_eq!(
+            args.get(disp_idx + 1).map(String::as_str),
+            Some(expected_display.as_str())
+        );
+        assert!(!args.iter().any(|a| a == "-vnc"));
+    }
+
+    #[test]
+    fn preview_plan_excludes_vnc_flag() {
+        let temp = tempdir().expect("tempdir");
+        let platform = Arc::new(FakePlatform {
+            dirs: AppDirectories {
+                mode: StorageMode::Portable,
+                config_dir: temp.path().to_path_buf(),
+                data_dir: temp.path().to_path_buf(),
+                machines_dir: temp.path().join("machines"),
+                runtime_dir: temp.path().join("runtime"),
+                settings_file: temp.path().join("settings.toml"),
+            },
+            well_known: vec![],
+            path_dirs: vec![],
+        });
+        let manager = LocalVmProcessManager::new(platform);
+        let spec = sample_spec();
+        let res = DefaultCompatEngine::new().resolve(&CompatRequest {
+            host: &sample_linux_host(),
+            qemu: &sample_qemu_facts(Architecture::X86_64, AccelBits::TCG, Vec::new(), false),
+            spec: &spec,
+            iso_facts: None,
+            policy: PolicyMode::Automatic,
+        });
+
+        let preview = manager
+            .preview_plan(None, &res.plan)
+            .expect("preview should succeed");
+        assert!(!preview.contains("-vnc"));
     }
 }

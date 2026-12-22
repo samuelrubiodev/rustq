@@ -1,12 +1,14 @@
 use gpui::{Context, IntoElement, div, prelude::*, px};
-use rustq_core::{QemuDetectionReport, QemuSource, RuntimeInstallStage};
+use rustq_core::{
+    AcceleratorKind, QemuDetectionReport, QemuSource, RuntimeInstallLocation, RuntimeInstallStage,
+};
 
 use crate::app::{EngineScanState, RuntimeActionState, RustQApp};
 use crate::components::{
-    ButtonVariant, Tone, badge, banner, button, card, key_value_row, page_header, progress_bar,
+    ButtonVariant, TagTone, Tone, banner, compact_button, disclosure_row, icon, inline_drawer,
+    page_header, progress_bar, seg_inline, seg_inline_option, settings_list, settings_row, tag,
 };
 use crate::theme::{ThemePalette, Tokens};
-use crate::views::NavRoute;
 
 struct NativeInstallOption {
     id: &'static str,
@@ -71,6 +73,99 @@ fn native_install_options_for_host() -> Vec<NativeInstallOption> {
     }
 }
 
+fn source_label(source: QemuSource, t: &crate::i18n::Translator) -> String {
+    match source {
+        QemuSource::Manual => t.t("ui.engine_source_manual").to_string(),
+        QemuSource::Portable => t.t("ui.engine_source_managed").to_string(),
+        QemuSource::WellKnownLocation => t.t("ui.engine_source_system").to_string(),
+        QemuSource::SystemPath => t.t("ui.engine_source_path").to_string(),
+    }
+}
+
+fn kv_line(
+    label: impl Into<gpui::SharedString>,
+    value: impl Into<gpui::SharedString>,
+    theme: &ThemePalette,
+) -> impl IntoElement {
+    div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(12.0))
+        .py(px(4.0))
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_xs()
+                .text_color(theme.text_muted)
+                .child(label.into()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_xs()
+                .text_color(theme.text_primary)
+                .text_right()
+                .truncate()
+                .child(value.into()),
+        )
+}
+
+fn status_tile(
+    title: String,
+    subtitle: String,
+    dot_color: gpui::Hsla,
+    theme: &ThemePalette,
+) -> impl IntoElement {
+    div()
+        .flex_1()
+        .min_w_0()
+        .px(px(14.0))
+        .py(px(12.0))
+        .rounded(px(9.0))
+        .bg(theme.sidebar_bg)
+        .border_1()
+        .border_color(theme.border)
+        .flex()
+        .flex_col()
+        .gap(px(4.0))
+        .child(
+            div()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(
+                    div()
+                        .size(px(6.0))
+                        .rounded(Tokens::RADIUS_PILL)
+                        .bg(dot_color)
+                        .flex_shrink_0(),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_xs()
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(theme.text_primary)
+                        .truncate()
+                        .child(title),
+                ),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .text_size(px(11.0))
+                .text_color(theme.text_muted)
+                .truncate()
+                .child(subtitle),
+        )
+}
+
 pub fn render_downloads(
     app: &RustQApp,
     theme: &ThemePalette,
@@ -79,20 +174,19 @@ pub fn render_downloads(
     let t = &app.translator;
     let entity = cx.entity().clone();
     let e_rescan = entity.clone();
-    let e_settings = entity.clone();
     let e_install = entity.clone();
     let e_refresh = entity.clone();
     let e_import = entity.clone();
-
-    let (status_badge_label, status_tone) = match &app.engine_state {
-        EngineScanState::Scanning => (t.t("downloads.status_scanning"), Tone::Info),
-        EngineScanState::Completed(QemuDetectionReport::Found(_)) => {
-            (t.t("downloads.status_detected"), Tone::Success)
-        }
-        EngineScanState::Completed(QemuDetectionReport::Missing { .. }) => {
-            (t.t("downloads.status_missing"), Tone::Warning)
-        }
-    };
+    let e_set_manual = entity.clone();
+    let e_clear_manual = entity.clone();
+    let e_toggle_alt = entity.clone();
+    let e_toggle_tech = entity.clone();
+    let e_open_dir = entity.clone();
+    let e_reinstall = entity.clone();
+    let e_loc_persistent = entity.clone();
+    let e_loc_portable = entity.clone();
+    let install_location = app.saved_settings.runtime_install_location;
+    let target_runtime_display = app.target_runtime_dir().display().to_string();
 
     let override_manifest_path = app
         .services
@@ -101,63 +195,166 @@ pub fn render_downloads(
         .config_dir
         .join("runtime-manifest.toml");
 
-    let (manifest_badge_label, manifest_badge_tone) = match app.install_plan.as_ref() {
-        Some(plan) if plan.published => (t.t("downloads.manifest_status_ready"), Tone::Success),
-        _ => (t.t("downloads.manifest_status_pending"), Tone::Warning),
-    };
+    let resolved_accel = AcceleratorKind::Auto.resolve(&app.capabilities.available_accelerators);
+    let accel_label = resolved_accel.qemu_flag().unwrap_or("tcg").to_uppercase();
+    let accel_is_native = resolved_accel.qemu_flag().is_some();
 
+    let is_installing = matches!(app.runtime_state, RuntimeActionState::Running(_));
+    let plan_version = app
+        .install_plan
+        .as_ref()
+        .filter(|p| p.published)
+        .map(|p| p.version.clone())
+        .unwrap_or_default();
     let refresh_label = if app.manifest_refresh_busy {
         t.t("downloads.action_refreshing_manifest").to_string()
     } else {
-        t.t("downloads.action_refresh_manifest").to_string()
+        t.t("ui.engine_check_updates").to_string()
     };
 
+    let found_inst = match &app.engine_state {
+        EngineScanState::Completed(QemuDetectionReport::Found(inst)) => Some(inst.clone()),
+        _ => None,
+    };
+
+    let (hero_icon_color, hero_title, hero_tag_label, hero_tag_tone, hero_subtitle) =
+        match &app.engine_state {
+            EngineScanState::Completed(QemuDetectionReport::Found(inst)) => {
+                let version = inst.version.trim_start_matches("QEMU ").trim();
+                let src = source_label(inst.source, t);
+                (
+                    theme.success,
+                    format!("QEMU {version}"),
+                    t.t("ui.engine_verified").to_string(),
+                    TagTone::Success,
+                    format!("{src} · {}", inst.root_dir.display()),
+                )
+            }
+            EngineScanState::Completed(QemuDetectionReport::Missing { .. }) => (
+                theme.warning,
+                t.t("ui.engine_not_found_title").to_string(),
+                t.t("ui.engine_required").to_string(),
+                TagTone::Warning,
+                t.t("ui.engine_not_found_desc").to_string(),
+            ),
+            EngineScanState::Scanning => (
+                theme.text_muted,
+                t.t("downloads.status_scanning").to_string(),
+                t.t("ui.engine_scanning_short").to_string(),
+                TagTone::Neutral,
+                t.t("downloads.subtitle").to_string(),
+            ),
+        };
+
+    let hero_cta = if is_installing {
+        compact_button(
+            "dl-hero-installing",
+            t.t("ui.engine_install_in_progress").to_string(),
+            Some("icons/refresh-cw.svg"),
+            ButtonVariant::Secondary,
+            theme,
+            |_, _| {},
+        )
+        .into_any_element()
+    } else if found_inst.is_some() {
+        compact_button(
+            "dl-refresh-manifest",
+            refresh_label,
+            Some("icons/refresh-cw.svg"),
+            ButtonVariant::Secondary,
+            theme,
+            move |_, cx| {
+                e_refresh.update(cx, |this, cx| {
+                    this.trigger_refresh_runtime_manifest(cx);
+                });
+            },
+        )
+        .into_any_element()
+    } else if matches!(
+        app.engine_state,
+        EngineScanState::Completed(QemuDetectionReport::Missing { .. })
+    ) {
+        let dl_label = if plan_version.is_empty() {
+            t.t("ui.engine_download_qemu").to_string()
+        } else {
+            format!("{} {plan_version}", t.t("ui.engine_download_qemu"))
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(compact_button(
+                "dl-refresh-manifest",
+                refresh_label,
+                Some("icons/refresh-cw.svg"),
+                ButtonVariant::Secondary,
+                theme,
+                move |_, cx| {
+                    e_refresh.update(cx, |this, cx| {
+                        this.trigger_refresh_runtime_manifest(cx);
+                    });
+                },
+            ))
+            .child(compact_button(
+                "dl-install-runtime",
+                dl_label,
+                Some("icons/download.svg"),
+                ButtonVariant::Primary,
+                theme,
+                move |_, cx| {
+                    e_install.update(cx, |this, cx| this.trigger_runtime_install(cx));
+                },
+            ))
+            .into_any_element()
+    } else {
+        compact_button(
+            "dl-hero-scanning",
+            t.t("ui.engine_scanning_short").to_string(),
+            None,
+            ButtonVariant::Secondary,
+            theme,
+            |_, _| {},
+        )
+        .into_any_element()
+    };
+
+    let (detected_source_label, detected_source_tone) = match found_inst.as_ref() {
+        Some(inst) => (source_label(inst.source, t), TagTone::Neutral),
+        None => (t.t("ui.engine_source_none").to_string(), TagTone::Warning),
+    };
+
+    let has_manual_path = app.draft_settings.manual_qemu_path.is_some();
     let native_options = native_install_options_for_host();
 
     div()
         .flex()
         .flex_col()
-        .gap(px(22.0))
+        .gap(px(18.0))
         .p(px(28.0))
-        .max_w(px(1100.0))
+        .max_w(px(1040.0))
+        .w_full()
+        .min_w_0()
         .child(
             div()
                 .flex()
                 .items_center()
                 .justify_between()
                 .gap(px(16.0))
-                .child(page_header(
-                    t.t("downloads.title").to_string(),
+                .child(div().flex_1().min_w_0().child(page_header(
+                    t.t("ui.engine_title").to_string(),
                     t.t("downloads.subtitle").to_string(),
                     theme,
-                ))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(10.0))
-                        .child(button(
-                            "dl-open-settings",
-                            t.t("downloads.action_open_settings").to_string(),
-                            Some("icons/settings.svg"),
-                            ButtonVariant::Secondary,
-                            theme,
-                            move |_, cx| {
-                                e_settings
-                                    .update(cx, |this, cx| this.navigate(NavRoute::Settings, cx));
-                            },
-                        ))
-                        .child(button(
-                            "dl-rescan",
-                            t.t("downloads.action_rescan").to_string(),
-                            Some("icons/refresh-cw.svg"),
-                            ButtonVariant::Primary,
-                            theme,
-                            move |_, cx| {
-                                e_rescan.update(cx, |this, cx| this.trigger_qemu_scan(cx));
-                            },
-                        )),
-                ),
+                )))
+                .child(div().flex_shrink_0().child(compact_button(
+                    "dl-rescan",
+                    t.t("ui.engine_rescan").to_string(),
+                    Some("icons/refresh-cw.svg"),
+                    ButtonVariant::Secondary,
+                    theme,
+                    move |_, cx| {
+                        e_rescan.update(cx, |this, cx| this.trigger_qemu_scan(cx));
+                    },
+                ))),
         )
         .when_some(app.capabilities.hypervisor_note.as_ref(), |this, note| {
             this.child(banner(
@@ -167,345 +364,462 @@ pub fn render_downloads(
                 theme,
             ))
         })
+        .when_some(app.manifest_notice.as_ref(), |this, notice| {
+            let notice_icon = match notice.tone {
+                Tone::Success => "icons/check-circle.svg",
+                Tone::Warning | Tone::Danger => "icons/alert-triangle.svg",
+                _ => "icons/info.svg",
+            };
+            this.child(banner(
+                notice.message.clone(),
+                notice.tone,
+                notice_icon,
+                theme,
+            ))
+        })
+        .when_some(
+            match &app.runtime_state {
+                RuntimeActionState::Succeeded(path) => Some((
+                    format!("{} {}", t.t("downloads.stage_installed"), path.display()),
+                    Tone::Success,
+                    "icons/check-circle.svg",
+                )),
+                RuntimeActionState::Failed(err) => {
+                    Some((err.clone(), Tone::Warning, "icons/alert-triangle.svg"))
+                }
+                _ => None,
+            },
+            |this, (msg, tone, icon_path)| this.child(banner(msg, tone, icon_path, theme)),
+        )
         .child(
-            // Current QEMU engine status card
-            card(theme)
-                .p(px(22.0))
+            div()
+                .w_full()
+                .min_w_0()
+                .p(px(16.0))
+                .rounded(px(10.0))
+                .bg(theme.sidebar_bg)
+                .border_1()
+                .border_color(theme.border)
                 .flex()
                 .flex_col()
                 .gap(px(12.0))
                 .child(
                     div()
+                        .w_full()
+                        .min_w_0()
                         .flex()
                         .items_center()
                         .justify_between()
+                        .gap(px(16.0))
                         .child(
                             div()
-                                .text_sm()
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(theme.text_primary)
-                                .child("QEMU"),
-                        )
-                        .child(badge(status_badge_label.to_string(), status_tone, theme)),
-                )
-                .child(match &app.engine_state {
-                    EngineScanState::Scanning => div()
-                        .text_sm()
-                        .text_color(theme.text_secondary)
-                        .child(t.t("downloads.status_scanning").to_string())
-                        .into_any_element(),
-                    EngineScanState::Completed(QemuDetectionReport::Found(inst)) => {
-                        let source_text = match inst.source {
-                            QemuSource::Manual => t.t("downloads.source_manual"),
-                            QemuSource::Portable => t.t("downloads.source_portable"),
-                            QemuSource::WellKnownLocation => t.t("downloads.source_well_known"),
-                            QemuSource::SystemPath => t.t("downloads.source_path"),
-                        };
-                        div()
-                            .flex()
-                            .flex_col()
-                            .child(key_value_row(
-                                t.t("downloads.field_version").to_string(),
-                                inst.version.clone(),
-                                theme,
-                            ))
-                            .child(key_value_row(
-                                t.t("downloads.field_source").to_string(),
-                                source_text.to_string(),
-                                theme,
-                            ))
-                            .child(key_value_row(
-                                t.t("downloads.field_root").to_string(),
-                                inst.root_dir.display().to_string(),
-                                theme,
-                            ))
-                            .child(key_value_row(
-                                t.t("downloads.field_system_bin").to_string(),
-                                inst.system_x86_64.display().to_string(),
-                                theme,
-                            ))
-                            .child(key_value_row(
-                                t.t("downloads.field_img_bin").to_string(),
-                                inst.qemu_img.display().to_string(),
-                                theme,
-                            ))
-                            .into_any_element()
-                    }
-                    EngineScanState::Completed(QemuDetectionReport::Missing {
-                        searched_locations,
-                    }) => div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(10.0))
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(theme.text_muted)
-                                .child(t.t("downloads.searched_title").to_string()),
-                        )
-                        .child(if searched_locations.is_empty() {
-                            div()
-                                .text_xs()
-                                .text_color(theme.text_secondary)
-                                .child(t.t("downloads.searched_empty").to_string())
-                                .into_any_element()
-                        } else {
-                            div()
+                                .flex_1()
+                                .min_w_0()
                                 .flex()
-                                .flex_col()
-                                .gap(px(4.0))
-                                .p(px(12.0))
-                                .rounded(Tokens::RADIUS_MD)
-                                .bg(theme.control_bg)
-                                .border_1()
-                                .border_color(theme.border_subtle)
-                                .children(searched_locations.iter().take(8).map(|path| {
-                                    div()
-                                        .text_xs()
-                                        .text_color(theme.text_secondary)
-                                        .child(path.display().to_string())
-                                }))
-                                .into_any_element()
-                        })
-                        .into_any_element(),
-                }),
-        )
-        .child(
-            // Transparent Runtime Manifest Card
-            card(theme)
-                .p(px(22.0))
-                .flex()
-                .flex_col()
-                .gap(px(14.0))
-                .child(
-                    div()
-                        .flex()
-                        .items_start()
-                        .justify_between()
-                        .gap(px(12.0))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(4.0))
+                                .items_center()
+                                .gap(px(12.0))
                                 .child(
                                     div()
-                                        .text_sm()
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(theme.text_primary)
-                                        .child(t.t("downloads.manifest_title").to_string()),
+                                        .size(px(40.0))
+                                        .rounded(px(9.0))
+                                        .bg(theme.surface)
+                                        .border_1()
+                                        .border_color(theme.border)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .flex_shrink_0()
+                                        .child(icon("icons/cpu.svg", px(18.0), hero_icon_color)),
                                 )
                                 .child(
                                     div()
-                                        .text_xs()
-                                        .text_color(theme.text_secondary)
-                                        .child(t.t("downloads.manifest_subtitle").to_string()),
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(3.0))
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(8.0))
+                                                .child(
+                                                    div()
+                                                        .text_sm()
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .text_color(theme.text_primary)
+                                                        .min_w_0()
+                                                        .truncate()
+                                                        .child(hero_title),
+                                                )
+                                                .child(tag(hero_tag_label, hero_tag_tone, theme)),
+                                        )
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .text_xs()
+                                                .text_color(theme.text_secondary)
+                                                .truncate()
+                                                .child(hero_subtitle),
+                                        ),
                                 ),
                         )
-                        .child(badge(
-                            manifest_badge_label.to_string(),
-                            manifest_badge_tone,
-                            theme,
-                        )),
+                        .child(div().flex_shrink_0().child(hero_cta)),
                 )
-                .when_some(app.install_plan.as_ref(), |this, plan| {
-                    this.child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .child(key_value_row(
-                                t.t("downloads.manifest_version").to_string(),
-                                format!("{} ({})", plan.version, plan.platform_id),
-                                theme,
-                            ))
-                            .child(key_value_row(
-                                t.t("downloads.manifest_source").to_string(),
-                                plan.source_name.clone(),
-                                theme,
-                            ))
-                            .child(key_value_row(
-                                t.t("downloads.manifest_destination").to_string(),
-                                plan.destination_dir.display().to_string(),
-                                theme,
-                            ))
-                            .child(key_value_row(
-                                t.t("downloads.manifest_binaries").to_string(),
-                                plan.expected_binaries.join(", "),
-                                theme,
-                            ))
-                            .child(key_value_row(
-                                t.t("downloads.manifest_hash").to_string(),
-                                plan.sha256.clone(),
-                                theme,
-                            ))
-                            .child(key_value_row(
-                                t.t("downloads.manifest_override").to_string(),
-                                override_manifest_path.display().to_string(),
-                                theme,
-                            )),
-                    )
-                })
-                .when_some(app.manifest_notice.as_ref(), |this, notice| {
-                    let icon = match notice.tone {
-                        Tone::Success => "icons/check-circle.svg",
-                        Tone::Warning | Tone::Danger => "icons/alert-triangle.svg",
-                        _ => "icons/info.svg",
-                    };
-                    this.child(banner(notice.message.clone(), notice.tone, icon, theme))
-                })
-                .child(match &app.runtime_state {
-                    RuntimeActionState::Idle => div().into_any_element(),
-                    RuntimeActionState::Running(stage) => {
-                        let (label, fraction) = format_stage(stage, t);
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(8.0))
-                            .p(px(14.0))
-                            .rounded(Tokens::RADIUS_MD)
-                            .bg(theme.info_subtle)
-                            .border_1()
-                            .border_color(theme.info.opacity(0.32))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(theme.text_primary)
-                                    .child(label),
-                            )
-                            .child(progress_bar(fraction, theme))
-                            .into_any_element()
-                    }
-                    RuntimeActionState::Succeeded(path) => banner(
-                        format!("{} {}", t.t("downloads.stage_installed"), path.display()),
-                        Tone::Success,
-                        "icons/check-circle.svg",
+                .when_some(
+                    match &app.runtime_state {
+                        RuntimeActionState::Running(stage) => Some(format_stage(stage, t)),
+                        _ => None,
+                    },
+                    |this, (stage_label, fraction)| {
+                        this.child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .flex_col()
+                                .gap(px(6.0))
+                                .pt(px(10.0))
+                                .border_t_1()
+                                .border_color(theme.border_subtle)
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(theme.text_primary)
+                                        .child(stage_label),
+                                )
+                                .child(progress_bar(fraction, theme)),
+                        )
+                    },
+                ),
+        )
+        .when(found_inst.is_some(), |this| {
+            let accel_dot = if accel_is_native {
+                theme.success
+            } else {
+                theme.warning
+            };
+            this.child(
+                div()
+                    .w_full()
+                    .flex()
+                    .gap(px(10.0))
+                    .child(status_tile(
+                        "qemu-system-x86_64".to_string(),
+                        t.t("ui.engine_tile_emulator").to_string(),
+                        theme.success,
                         theme,
-                    )
-                    .into_any_element(),
-                    RuntimeActionState::Failed(err) => banner(
-                        err.clone(),
-                        Tone::Warning,
-                        "icons/alert-triangle.svg",
+                    ))
+                    .child(status_tile(
+                        "qemu-img".to_string(),
+                        t.t("ui.engine_tile_disk_tool").to_string(),
+                        theme.success,
                         theme,
-                    )
-                    .into_any_element(),
-                })
-                .child(
+                    ))
+                    .child(status_tile(
+                        format!("{} {accel_label}", t.t("ui.engine_tile_accel")),
+                        format!(
+                            "{} · {} vCPU",
+                            t.t("ui.engine_ready"),
+                            app.capabilities.logical_cpus
+                        ),
+                        accel_dot,
+                        theme,
+                    )),
+            )
+        })
+        .child(
+            settings_list(theme)
+                .child(settings_row(
+                    t.t("ui.engine_source_title").to_string(),
+                    t.t("ui.engine_source_desc").to_string(),
                     div()
                         .flex()
-                        .flex_wrap()
                         .items_center()
-                        .gap(px(10.0))
-                        .child(button(
-                            "dl-install-runtime",
-                            t.t("downloads.action_install").to_string(),
-                            Some("icons/download.svg"),
-                            ButtonVariant::Primary,
-                            theme,
-                            move |_, cx| {
-                                e_install.update(cx, |this, cx| this.trigger_runtime_install(cx));
-                            },
-                        ))
-                        .child(button(
-                            "dl-refresh-manifest",
-                            refresh_label,
-                            Some("icons/refresh-cw.svg"),
-                            ButtonVariant::Secondary,
-                            theme,
-                            move |_, cx| {
-                                e_refresh.update(cx, |this, cx| {
-                                    this.trigger_refresh_runtime_manifest(cx)
-                                });
-                            },
-                        ))
-                        .child(button(
-                            "dl-import-zip",
-                            t.t("downloads.action_import_zip").to_string(),
+                        .gap(px(8.0))
+                        .flex_shrink_0()
+                        .child(tag(detected_source_label, detected_source_tone, theme))
+                        .when(has_manual_path, |el| {
+                            el.child(compact_button(
+                                "dl-clear-manual-path",
+                                t.t("ui.engine_clear_manual_path").to_string(),
+                                None,
+                                ButtonVariant::Ghost,
+                                theme,
+                                move |_, cx| {
+                                    e_clear_manual.update(cx, |this, cx| {
+                                        this.update_draft(|s| s.manual_qemu_path = None, cx);
+                                        this.save_settings(cx);
+                                    });
+                                },
+                            ))
+                        })
+                        .child(compact_button(
+                            "dl-set-manual-path",
+                            t.t("ui.engine_set_manual_path").to_string(),
                             Some("icons/folder.svg"),
                             ButtonVariant::Secondary,
                             theme,
                             move |_, cx| {
-                                e_import.update(cx, |this, cx| this.pick_local_runtime_archive(cx));
+                                e_set_manual.update(cx, |this, cx| this.pick_manual_qemu_dir(cx));
                             },
                         )),
-                ),
-        )
-        .when(!native_options.is_empty(), |this| {
-            this.child(
-                card(theme)
-                    .p(px(22.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.0))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.0))
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(theme.text_primary)
-                                    .child(t.t("downloads.native_install_title").to_string()),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(theme.text_secondary)
-                                    .child(t.t("downloads.native_install_subtitle").to_string()),
-                            ),
-                    )
-                    .children(native_options.into_iter().map(|opt| {
-                        let e_copy = entity.clone();
-                        let cmd_owned = opt.command.to_string();
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(12.0))
-                            .p(px(12.0))
-                            .rounded(Tokens::RADIUS_MD)
-                            .bg(theme.control_bg)
-                            .border_1()
-                            .border_color(theme.border_subtle)
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(3.0))
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(theme.text_muted)
-                                            .child(opt.label),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(theme.text_primary)
-                                            .child(opt.command),
-                                    ),
-                            )
-                            .child(button(
-                                opt.id,
-                                t.t("downloads.action_copy_cmd").to_string(),
-                                None,
-                                ButtonVariant::Secondary,
+                    false,
+                    theme,
+                ))
+                .child(settings_row(
+                    t.t("ui.engine_storage_title").to_string(),
+                    target_runtime_display,
+                    seg_inline(theme)
+                        .child(seg_inline_option(
+                            "dl-storage-persistent",
+                            t.t("ui.engine_storage_persistent").to_string(),
+                            install_location == RuntimeInstallLocation::Persistent,
+                            theme,
+                            move |_, cx| {
+                                e_loc_persistent.update(cx, |this, cx| {
+                                    this.set_runtime_install_location(
+                                        RuntimeInstallLocation::Persistent,
+                                        cx,
+                                    );
+                                });
+                            },
+                        ))
+                        .child(seg_inline_option(
+                            "dl-storage-portable",
+                            t.t("ui.engine_storage_portable").to_string(),
+                            install_location == RuntimeInstallLocation::Portable,
+                            theme,
+                            move |_, cx| {
+                                e_loc_portable.update(cx, |this, cx| {
+                                    this.set_runtime_install_location(
+                                        RuntimeInstallLocation::Portable,
+                                        cx,
+                                    );
+                                });
+                            },
+                        )),
+                    false,
+                    theme,
+                ))
+                .child(settings_row(
+                    t.t("ui.engine_import_zip_title").to_string(),
+                    t.t("ui.engine_import_zip_desc").to_string(),
+                    compact_button(
+                        "dl-import-zip",
+                        t.t("ui.engine_import_zip_btn").to_string(),
+                        Some("icons/folder.svg"),
+                        ButtonVariant::Secondary,
+                        theme,
+                        move |_, cx| {
+                            e_import.update(cx, |this, cx| this.pick_local_runtime_archive(cx));
+                        },
+                    ),
+                    false,
+                    theme,
+                ))
+                .child(disclosure_row(
+                    "dl-alt-install",
+                    t.t("ui.engine_alt_install_title").to_string(),
+                    t.t("ui.engine_alt_install_sub").to_string(),
+                    app.engine_alt_install_open,
+                    false,
+                    theme,
+                    move |_, cx| {
+                        e_toggle_alt.update(cx, |this, cx| this.toggle_engine_alt_install(cx));
+                    },
+                    inline_drawer(theme)
+                        .gap(px(8.0))
+                        .children(native_options.into_iter().map(|opt| {
+                            let e_copy = entity.clone();
+                            let cmd_owned = opt.command.to_string();
+                            div()
+                                .w_full()
+                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(10.0))
+                                .px(px(12.0))
+                                .py(px(8.0))
+                                .rounded(Tokens::RADIUS_SM)
+                                .bg(theme.terminal_bg)
+                                .border_1()
+                                .border_color(theme.border_subtle)
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(2.0))
+                                        .child(
+                                            div()
+                                                .text_size(px(10.5))
+                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                .text_color(theme.terminal_muted)
+                                                .child(opt.label),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(theme.terminal_fg)
+                                                .min_w_0()
+                                                .truncate()
+                                                .child(opt.command),
+                                        ),
+                                )
+                                .child(div().flex_shrink_0().child(compact_button(
+                                    opt.id,
+                                    t.t("ui.adv_copy").to_string(),
+                                    None,
+                                    ButtonVariant::Secondary,
+                                    theme,
+                                    move |_, cx| {
+                                        let cmd = cmd_owned.clone();
+                                        e_copy.update(cx, |this, cx| {
+                                            this.copy_downloads_command(cmd, cx);
+                                        });
+                                    },
+                                )))
+                        })),
+                ))
+                .child(disclosure_row(
+                    "dl-tech-details",
+                    t.t("ui.engine_tech_details_title").to_string(),
+                    t.t("ui.engine_tech_details_sub").to_string(),
+                    app.engine_tech_details_open,
+                    true,
+                    theme,
+                    move |_, cx| {
+                        e_toggle_tech.update(cx, |this, cx| this.toggle_engine_tech_details(cx));
+                    },
+                    inline_drawer(theme)
+                        .gap(px(4.0))
+                        .when_some(found_inst.clone(), |el, inst| {
+                            el.child(kv_line(
+                                t.t("ui.engine_path_root").to_string(),
+                                inst.root_dir.display().to_string(),
                                 theme,
-                                move |_, cx| {
-                                    let cmd = cmd_owned.clone();
-                                    e_copy.update(cx, |this, cx| {
-                                        this.copy_downloads_command(cmd, cx);
-                                    });
-                                },
                             ))
-                    })),
-            )
-        })
+                            .child(kv_line(
+                                t.t("ui.engine_path_system").to_string(),
+                                inst.system_x86_64.display().to_string(),
+                                theme,
+                            ))
+                            .child(kv_line(
+                                t.t("ui.engine_path_img").to_string(),
+                                inst.qemu_img.display().to_string(),
+                                theme,
+                            ))
+                        })
+                        .child(kv_line(
+                            t.t("ui.engine_path_manifest").to_string(),
+                            override_manifest_path.display().to_string(),
+                            theme,
+                        ))
+                        .when_some(app.install_plan.as_ref(), |el, plan| {
+                            let status = if plan.published {
+                                format!("{} ({})", plan.version, plan.platform_id)
+                            } else {
+                                format!(
+                                    "{} ({})",
+                                    t.t("downloads.manifest_status_pending"),
+                                    plan.platform_id
+                                )
+                            };
+                            el.child(kv_line(
+                                t.t("downloads.manifest_version").to_string(),
+                                status,
+                                theme,
+                            ))
+                            .child(kv_line(
+                                t.t("downloads.manifest_destination").to_string(),
+                                plan.destination_dir.display().to_string(),
+                                theme,
+                            ))
+                            .when(plan.published, |el| {
+                                el.child(kv_line(
+                                    format!("{} ({})", t.t("ui.engine_path_sha256"), plan.version),
+                                    plan.sha256.clone(),
+                                    theme,
+                                ))
+                            })
+                        })
+                        .when_some(
+                            match &app.engine_state {
+                                EngineScanState::Completed(QemuDetectionReport::Missing {
+                                    searched_locations,
+                                }) => Some(searched_locations.clone()),
+                                _ => None,
+                            },
+                            |el, locs| {
+                                let summary = if locs.is_empty() {
+                                    t.t("downloads.searched_empty").to_string()
+                                } else {
+                                    locs.iter()
+                                        .take(8)
+                                        .map(|p| p.display().to_string())
+                                        .collect::<Vec<_>>()
+                                        .join(" · ")
+                                };
+                                el.child(kv_line(
+                                    t.t("downloads.searched_title").to_string(),
+                                    summary,
+                                    theme,
+                                ))
+                            },
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .items_center()
+                                .justify_end()
+                                .gap(px(8.0))
+                                .pt(px(8.0))
+                                .mt(px(4.0))
+                                .border_t_1()
+                                .border_color(theme.border_subtle)
+                                .when_some(found_inst, |el, inst| {
+                                    let bin_path = inst.system_x86_64;
+                                    el.child(compact_button(
+                                        "dl-open-runtime-dir",
+                                        t.t("ui.engine_open_runtime_dir").to_string(),
+                                        Some("icons/folder.svg"),
+                                        ButtonVariant::Secondary,
+                                        theme,
+                                        move |_, cx| {
+                                            let path = bin_path.clone();
+                                            e_open_dir.update(cx, |this, cx| {
+                                                this.open_vm_folder(path, cx);
+                                            });
+                                        },
+                                    ))
+                                })
+                                .when(app.install_plan.is_some() && !is_installing, |el| {
+                                    let label = if plan_version.is_empty() {
+                                        t.t("ui.engine_reinstall").to_string()
+                                    } else {
+                                        format!("{} {plan_version}", t.t("ui.engine_reinstall"))
+                                    };
+                                    el.child(compact_button(
+                                        "dl-reinstall",
+                                        label,
+                                        Some("icons/download.svg"),
+                                        ButtonVariant::Secondary,
+                                        theme,
+                                        move |_, cx| {
+                                            e_reinstall.update(cx, |this, cx| {
+                                                this.trigger_runtime_install(cx);
+                                            });
+                                        },
+                                    ))
+                                }),
+                        ),
+                )),
+        )
 }
 
 fn format_stage(stage: &RuntimeInstallStage, t: &crate::i18n::Translator) -> (String, Option<f32>) {

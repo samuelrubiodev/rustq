@@ -3,7 +3,9 @@ use std::path::PathBuf;
 
 use gpui::Context;
 use rustq_core::{DiskFormat, ExtraDiskSpec, VmSpec};
-use tracing::info;
+use std::time::Duration;
+
+use tracing::{info, warn};
 
 use crate::app::{FeedbackNotice, RustQApp, VmDetailTab, slugify_preview};
 use crate::components::Tone;
@@ -13,33 +15,79 @@ impl RustQApp {
         if let Some(launch) = self.active_launches.get_mut(&vm_id) {
             launch.user_stopped = true;
         }
+        self.paused_vm_ids.remove(&vm_id);
+        self.shutting_down_vm_ids.insert(vm_id.clone());
+        self.dashboard_notice = Some(FeedbackNotice {
+            message: self
+                .translator
+                .t("dashboard.vm_acpi_sent_notice")
+                .to_string(),
+            tone: Tone::Info,
+        });
+        cx.notify();
+
         let runner = self.services.vm_runner.clone();
+        let watcher_runner = self.services.vm_runner.clone();
+        let target_id = vm_id.clone();
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { runner.shutdown_vm_acpi(&vm_id) })
+                .spawn(async move { runner.shutdown_vm_acpi(&target_id) })
                 .await;
 
-            let _ = this.update(cx, |app, cx| {
-                match result {
-                    Ok(()) => {
+            match result {
+                Ok(()) => {
+                    let watch_id = vm_id.clone();
+                    let exited = cx
+                        .background_executor()
+                        .spawn(async move {
+                            for _ in 0..16 {
+                                std::thread::sleep(Duration::from_millis(500));
+                                if !watcher_runner
+                                    .running_vm_ids()
+                                    .iter()
+                                    .any(|id| id == &watch_id)
+                                {
+                                    return true;
+                                }
+                            }
+                            false
+                        })
+                        .await;
+
+                    let _ = this.update(cx, |app, cx| {
+                        app.sync_running_vms(cx);
+                        if exited {
+                            app.shutting_down_vm_ids.remove(&vm_id);
+                            if app.selected_vm_id.as_deref() == Some(vm_id.as_str()) {
+                                app.dashboard_notice = None;
+                            }
+                        } else if app.shutting_down_vm_ids.contains(&vm_id)
+                            && app.selected_vm_id.as_deref() == Some(vm_id.as_str())
+                        {
+                            app.dashboard_notice = Some(FeedbackNotice {
+                                message: app
+                                    .translator
+                                    .t("dashboard.vm_shutdown_timeout_notice")
+                                    .to_string(),
+                                tone: Tone::Warning,
+                            });
+                        }
+                        cx.notify();
+                    });
+                }
+                Err(err) => {
+                    warn!("Graceful VM shutdown failed: {err}");
+                    let _ = this.update(cx, |app, cx| {
+                        app.shutting_down_vm_ids.remove(&vm_id);
                         app.dashboard_notice = Some(FeedbackNotice {
-                            message: app
-                                .translator
-                                .t("dashboard.vm_acpi_sent_notice")
-                                .to_string(),
-                            tone: Tone::Info,
-                        });
-                    }
-                    Err(err) => {
-                        app.dashboard_notice = Some(FeedbackNotice {
-                            message: err.to_string(),
+                            message: app.translator.t("dashboard.vm_control_error").to_string(),
                             tone: Tone::Danger,
                         });
-                    }
+                        cx.notify();
+                    });
                 }
-                cx.notify();
-            });
+            }
         })
         .detach();
     }
@@ -82,8 +130,9 @@ impl RustQApp {
                         }
                     }
                     Err(err) => {
+                        warn!("VM pause/resume failed: {err}");
                         app.dashboard_notice = Some(FeedbackNotice {
-                            message: err.to_string(),
+                            message: app.translator.t("dashboard.vm_control_error").to_string(),
                             tone: Tone::Danger,
                         });
                     }
@@ -108,14 +157,16 @@ impl RustQApp {
                 match result {
                     Ok(()) => {
                         app.paused_vm_ids.remove(&vm_id);
+                        app.shutting_down_vm_ids.remove(&vm_id);
                         app.dashboard_notice = Some(FeedbackNotice {
                             message: app.translator.t("dashboard.vm_reset_notice").to_string(),
                             tone: Tone::Info,
                         });
                     }
                     Err(err) => {
+                        warn!("VM reset failed: {err}");
                         app.dashboard_notice = Some(FeedbackNotice {
-                            message: err.to_string(),
+                            message: app.translator.t("dashboard.vm_control_error").to_string(),
                             tone: Tone::Danger,
                         });
                     }

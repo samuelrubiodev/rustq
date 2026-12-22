@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    ClipboardItem, Context, Entity, KeyDownEvent, PathPromptOptions, Render, Window, div,
-    prelude::*,
+    Bounds, ClipboardItem, Context, Entity, Focusable, KeyDownEvent, PathPromptOptions, Render,
+    TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, div, prelude::*, px, size,
 };
 use rustq_compat::{
     AccelBits, AttemptOutcome, BinaryFingerprint, CompatKbStatus, CompatRequest, CompatResolution,
@@ -15,16 +15,19 @@ use rustq_compat::{
 };
 use rustq_core::{
     AcceleratorKind, AppServices, AppSettings, Architecture, BootOrder, CreateVmRequest,
-    DiskFormat, DiskInfo, FirmwareMode, GuestOsProfile, HostCapabilities, NetworkConfig,
-    PortProtocol, QemuDetectionReport, QemuInstallation, Resolution, RuntimeInstallPlan,
-    RuntimeInstallStage, SecurityConfig, VmPreset, VmRunState, VmSnapshot, VmSpec,
+    DiskFormat, DiskInfo, DisplayWindowMode, FirmwareMode, GuestOsProfile, HostCapabilities,
+    NetworkConfig, PortProtocol, QemuDetectionReport, QemuInstallation, Resolution,
+    RuntimeInstallLocation, RuntimeInstallPlan, RuntimeInstallStage, SecurityConfig, ThemeMode,
+    VmPreset, VmRunState, VmSnapshot, VmSpec,
 };
 use tracing::{error, info};
 
 use crate::components::Tone;
+use crate::display_view::{DisplayViewEvent, VmDisplayView};
 use crate::i18n::Translator;
+use crate::popout_display::{PopoutDisplayConfig, PopoutDisplayWindow};
 use crate::text_input::TextInput;
-use crate::theme::ThemePalette;
+use crate::theme::{ThemePalette, Tokens};
 use crate::views::{self, NavRoute};
 
 #[derive(Debug, Clone)]
@@ -58,6 +61,23 @@ pub enum InventoryStatusFilter {
     All,
     Running,
     Stopped,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SettingsTab {
+    #[default]
+    General,
+    EnginePaths,
+    Compatibility,
+    Defaults,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LogFilter {
+    #[default]
+    All,
+    WarningsErrors,
+    System,
 }
 
 #[derive(Debug, Clone)]
@@ -186,6 +206,7 @@ pub struct RustQApp {
     pub machines: Vec<VmSpec>,
     pub running_vm_ids: HashSet<String>,
     pub paused_vm_ids: HashSet<String>,
+    pub shutting_down_vm_ids: HashSet<String>,
     pub selected_vm_id: Option<String>,
     pub active_vm_tab: VmDetailTab,
     pub inventory_filter_input: Entity<TextInput>,
@@ -197,6 +218,8 @@ pub struct RustQApp {
     pub fwd_label_input: Entity<TextInput>,
     pub qemu_arg_input: Entity<TextInput>,
     pub show_vm_command: bool,
+    pub compat_popover_open: bool,
+    pub quick_specs_popover_open: bool,
     pub editing_vm: Option<VmSpec>,
     pub confirm_delete_vm_id: Option<String>,
     pub dashboard_notice: Option<FeedbackNotice>,
@@ -222,6 +245,24 @@ pub struct RustQApp {
     pub settings_cpu_input: Entity<TextInput>,
     pub settings_ram_input: Entity<TextInput>,
     pub settings_disk_input: Entity<TextInput>,
+    pub settings_tab: SettingsTab,
+    pub log_filter: LogFilter,
+    pub engine_alt_install_open: bool,
+    pub engine_tech_details_open: bool,
+    pub storage_expand_open: bool,
+    pub storage_add_disk_open: bool,
+    pub snapshots_new_open: bool,
+    pub net_add_rule_open: bool,
+    pub adv_cpu_dropdown_open: bool,
+    pub net_nic_dropdown_open: bool,
+    pub settings_res_dropdown_open: bool,
+    pub settings_accel_dropdown_open: bool,
+    pub create_res_dropdown_open: bool,
+    pub create_accel_dropdown_open: bool,
+    pub show_create_cmd_preview: bool,
+    pub display_view: Entity<VmDisplayView>,
+    pub popout_windows: HashMap<String, WindowHandle<PopoutDisplayWindow>>,
+    popout_opening: HashSet<String>,
 }
 
 impl RustQApp {
@@ -240,7 +281,12 @@ impl RustQApp {
             )
         });
         let translator = Translator::new(saved_settings.language);
-        let install_plan = services.runtime_manager.current_install_plan().ok();
+        let mut install_plan = services.runtime_manager.current_install_plan().ok();
+        if let Some(ref mut plan) = install_plan {
+            plan.destination_dir = services
+                .platform
+                .runtime_dir_for(saved_settings.runtime_install_location);
+        }
         let vm_draft = VmDraft::from_settings(&saved_settings, capabilities.default_architecture());
         let initial_placeholder = translator.t("create_vm.name_placeholder").to_string();
         let filter_placeholder = translator.t("dashboard.filter_placeholder").to_string();
@@ -475,6 +521,19 @@ impl RustQApp {
             })
         };
 
+        let display_view = cx.new(VmDisplayView::new);
+        cx.subscribe(
+            &display_view,
+            |this, _view, event: &DisplayViewEvent, cx| match event {
+                DisplayViewEvent::RequestExpand => {
+                    if let Some(vm_id) = this.selected_vm_id.clone() {
+                        this.open_vm_display(vm_id, cx);
+                    }
+                }
+            },
+        )
+        .detach();
+
         let mut app = Self {
             services,
             compat,
@@ -505,6 +564,7 @@ impl RustQApp {
             machines: Vec::new(),
             running_vm_ids: HashSet::new(),
             paused_vm_ids: HashSet::new(),
+            shutting_down_vm_ids: HashSet::new(),
             selected_vm_id: None,
             active_vm_tab: VmDetailTab::General,
             inventory_filter_input,
@@ -516,6 +576,8 @@ impl RustQApp {
             fwd_label_input,
             qemu_arg_input,
             show_vm_command: false,
+            compat_popover_open: false,
+            quick_specs_popover_open: false,
             editing_vm: None,
             confirm_delete_vm_id: None,
             dashboard_notice: None,
@@ -541,12 +603,31 @@ impl RustQApp {
             settings_cpu_input,
             settings_ram_input,
             settings_disk_input,
+            settings_tab: SettingsTab::General,
+            log_filter: LogFilter::All,
+            engine_alt_install_open: false,
+            engine_tech_details_open: false,
+            storage_expand_open: false,
+            storage_add_disk_open: false,
+            snapshots_new_open: false,
+            net_add_rule_open: false,
+            adv_cpu_dropdown_open: false,
+            net_nic_dropdown_open: false,
+            settings_res_dropdown_open: false,
+            settings_accel_dropdown_open: false,
+            create_res_dropdown_open: false,
+            create_accel_dropdown_open: false,
+            show_create_cmd_preview: false,
+            display_view,
+            popout_windows: HashMap::new(),
+            popout_opening: HashSet::new(),
         };
 
         app.trigger_qemu_scan(cx);
         app.refresh_machines(cx);
         app.start_process_monitor(cx);
         app.trigger_kb_sync(true, cx);
+        app.refresh_runtime_manifest_silent(cx);
         app
     }
 
@@ -571,6 +652,8 @@ impl RustQApp {
                             app.running_vm_ids.difference(&live_ids).cloned().collect();
                         app.running_vm_ids = live_ids;
                         app.paused_vm_ids = paused_ids;
+                        app.shutting_down_vm_ids
+                            .retain(|id| app.running_vm_ids.contains(id));
                         for exited_id in exited_ids {
                             let unexpected = app
                                 .active_launches
@@ -579,8 +662,12 @@ impl RustQApp {
                             if unexpected {
                                 app.invalidate_recovery_trial_on_unexpected_exit(&exited_id);
                                 app.diagnose_vm(&exited_id, cx);
+                            } else if app.selected_vm_id.as_deref() == Some(exited_id.as_str()) {
+                                app.dashboard_notice = None;
                             }
                         }
+                        app.close_stale_popout_windows(cx);
+                        app.sync_display_preview(cx);
                         changed = true;
                     }
                     if let Some(vm) = app.selected_vm() {
@@ -624,6 +711,14 @@ impl RustQApp {
             self.editing_vm = None;
             self.confirm_delete_vm_id = None;
             self.show_vm_command = false;
+            self.compat_popover_open = false;
+            self.quick_specs_popover_open = false;
+            self.storage_expand_open = false;
+            self.storage_add_disk_open = false;
+            self.snapshots_new_open = false;
+            self.net_add_rule_open = false;
+            self.adv_cpu_dropdown_open = false;
+            self.net_nic_dropdown_open = false;
             self.dashboard_notice = None;
             self.selected_disk_info = None;
             self.selected_snapshots.clear();
@@ -643,6 +738,7 @@ impl RustQApp {
             self.sync_edit_vm_inputs(cx);
             self.sync_storage_and_clone_inputs(cx);
             self.refresh_selected_storage_metadata(cx);
+            self.sync_display_preview(cx);
             cx.notify();
         }
     }
@@ -650,6 +746,12 @@ impl RustQApp {
     pub fn set_vm_tab(&mut self, tab: VmDetailTab, cx: &mut Context<Self>) {
         self.active_vm_tab = tab;
         self.confirm_delete_vm_id = None;
+        self.storage_expand_open = false;
+        self.storage_add_disk_open = false;
+        self.snapshots_new_open = false;
+        self.net_add_rule_open = false;
+        self.adv_cpu_dropdown_open = false;
+        self.net_nic_dropdown_open = false;
         if matches!(tab, VmDetailTab::Hardware | VmDetailTab::Storage) {
             self.ensure_editing_selected_vm();
             self.sync_edit_vm_inputs(cx);
@@ -679,10 +781,223 @@ impl RustQApp {
 
     fn ensure_editing_selected_vm(&mut self) {
         if let Some(vm) = self.selected_vm().cloned()
-            && !self.running_vm_ids.contains(&vm.id)
             && self.editing_vm.as_ref().map(|e| e.id.as_str()) != Some(vm.id.as_str())
         {
             self.editing_vm = Some(vm);
+        }
+    }
+
+    /// Toggles immediately between Dark and Light themes from the sidebar icon button.
+    pub fn toggle_theme_quick(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let currently_dark =
+            ThemePalette::resolve(self.draft_settings.theme, window.appearance()).is_dark;
+        let next = if currently_dark {
+            ThemeMode::Light
+        } else {
+            ThemeMode::Dark
+        };
+        self.draft_settings.theme = next;
+        self.saved_settings.theme = next;
+        let _ = self.services.settings_repo.save(&self.saved_settings);
+        cx.notify();
+    }
+
+    /// Formats live VM uptime as `HH:MM:SS` if launch timestamp is tracked.
+    pub fn format_vm_uptime(&self, vm_id: &str) -> Option<String> {
+        let secs = self
+            .active_launches
+            .get(vm_id)?
+            .started_at
+            .elapsed()
+            .as_secs();
+        let h = secs / 3600;
+        let m = (secs % 3600) / 60;
+        let s = secs % 60;
+        Some(format!("{h:02}:{m:02}:{s:02}"))
+    }
+
+    pub fn toggle_compat_popover(&mut self, cx: &mut Context<Self>) {
+        self.compat_popover_open = !self.compat_popover_open;
+        if self.compat_popover_open {
+            self.quick_specs_popover_open = false;
+        }
+        cx.notify();
+    }
+
+    pub fn toggle_quick_specs_popover(&mut self, cx: &mut Context<Self>) {
+        self.quick_specs_popover_open = !self.quick_specs_popover_open;
+        if self.quick_specs_popover_open {
+            self.compat_popover_open = false;
+            self.ensure_editing_selected_vm();
+        }
+        cx.notify();
+    }
+
+    pub fn close_popovers(&mut self, cx: &mut Context<Self>) {
+        let any_open = self.compat_popover_open
+            || self.quick_specs_popover_open
+            || self.adv_cpu_dropdown_open
+            || self.net_nic_dropdown_open
+            || self.settings_res_dropdown_open
+            || self.settings_accel_dropdown_open
+            || self.create_res_dropdown_open
+            || self.create_accel_dropdown_open;
+        if any_open {
+            self.compat_popover_open = false;
+            self.quick_specs_popover_open = false;
+            self.adv_cpu_dropdown_open = false;
+            self.net_nic_dropdown_open = false;
+            self.settings_res_dropdown_open = false;
+            self.settings_accel_dropdown_open = false;
+            self.create_res_dropdown_open = false;
+            self.create_accel_dropdown_open = false;
+            cx.notify();
+        }
+    }
+
+    pub fn set_settings_tab(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
+        self.settings_tab = tab;
+        self.settings_res_dropdown_open = false;
+        self.settings_accel_dropdown_open = false;
+        cx.notify();
+    }
+
+    pub fn set_log_filter(&mut self, filter: LogFilter, cx: &mut Context<Self>) {
+        self.log_filter = filter;
+        cx.notify();
+    }
+
+    pub fn toggle_engine_alt_install(&mut self, cx: &mut Context<Self>) {
+        self.engine_alt_install_open = !self.engine_alt_install_open;
+        cx.notify();
+    }
+
+    pub fn toggle_engine_tech_details(&mut self, cx: &mut Context<Self>) {
+        self.engine_tech_details_open = !self.engine_tech_details_open;
+        cx.notify();
+    }
+
+    pub fn toggle_storage_expand(&mut self, cx: &mut Context<Self>) {
+        self.storage_expand_open = !self.storage_expand_open;
+        if self.storage_expand_open {
+            self.storage_add_disk_open = false;
+        }
+        cx.notify();
+    }
+
+    pub fn toggle_storage_add_disk(&mut self, cx: &mut Context<Self>) {
+        self.storage_add_disk_open = !self.storage_add_disk_open;
+        if self.storage_add_disk_open {
+            self.storage_expand_open = false;
+        }
+        cx.notify();
+    }
+
+    pub fn toggle_snapshots_new(&mut self, cx: &mut Context<Self>) {
+        self.snapshots_new_open = !self.snapshots_new_open;
+        cx.notify();
+    }
+
+    pub fn toggle_net_add_rule(&mut self, cx: &mut Context<Self>) {
+        self.net_add_rule_open = !self.net_add_rule_open;
+        cx.notify();
+    }
+
+    pub fn toggle_adv_cpu_dropdown(&mut self, cx: &mut Context<Self>) {
+        self.adv_cpu_dropdown_open = !self.adv_cpu_dropdown_open;
+        cx.notify();
+    }
+
+    pub fn toggle_net_nic_dropdown(&mut self, cx: &mut Context<Self>) {
+        self.net_nic_dropdown_open = !self.net_nic_dropdown_open;
+        cx.notify();
+    }
+
+    pub fn toggle_settings_res_dropdown(&mut self, cx: &mut Context<Self>) {
+        self.settings_res_dropdown_open = !self.settings_res_dropdown_open;
+        self.settings_accel_dropdown_open = false;
+        cx.notify();
+    }
+
+    pub fn toggle_settings_accel_dropdown(&mut self, cx: &mut Context<Self>) {
+        self.settings_accel_dropdown_open = !self.settings_accel_dropdown_open;
+        self.settings_res_dropdown_open = false;
+        cx.notify();
+    }
+
+    pub fn toggle_create_res_dropdown(&mut self, cx: &mut Context<Self>) {
+        self.create_res_dropdown_open = !self.create_res_dropdown_open;
+        self.create_accel_dropdown_open = false;
+        cx.notify();
+    }
+
+    pub fn toggle_create_accel_dropdown(&mut self, cx: &mut Context<Self>) {
+        self.create_accel_dropdown_open = !self.create_accel_dropdown_open;
+        self.create_res_dropdown_open = false;
+        cx.notify();
+    }
+
+    pub fn toggle_create_cmd_preview(&mut self, cx: &mut Context<Self>) {
+        self.show_create_cmd_preview = !self.show_create_cmd_preview;
+        cx.notify();
+    }
+
+    /// Returns whether the active hardware draft differs from the persisted VM spec.
+    pub fn hardware_has_pending_changes(&self, vm: &VmSpec) -> bool {
+        let Some(draft) = self.editing_vm.as_ref().filter(|e| e.id == vm.id) else {
+            return false;
+        };
+        draft.cpu_cores != vm.cpu_cores
+            || draft.memory_mib != vm.memory_mib
+            || draft.firmware != vm.firmware
+            || draft.security != vm.security
+            || draft.network != vm.network
+            || draft.accelerator != vm.accelerator
+            || draft.architecture != vm.architecture
+            || draft.guest_resolution != vm.guest_resolution
+            || draft.iso_path != vm.iso_path
+            || draft.boot_order != vm.boot_order
+            || draft.qemu_tuning != vm.qemu_tuning
+    }
+
+    /// Applies an immediate hardware edit: persists directly when stopped, or stages as pending
+    /// cold-edit when the VM is currently running.
+    pub fn apply_tactile_hardware_edit(
+        &mut self,
+        mutate: impl FnOnce(&mut VmSpec),
+        cx: &mut Context<Self>,
+    ) {
+        let Some(vm) = self.selected_vm().cloned() else {
+            return;
+        };
+        let is_running = self.running_vm_ids.contains(&vm.id);
+        self.ensure_editing_selected_vm();
+        if let Some(draft) = self.editing_vm.as_mut() {
+            mutate(draft);
+        }
+        self.sync_edit_vm_inputs(cx);
+        if !is_running {
+            self.save_editing_vm(cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    /// Persists pending cold-edit hardware changes and restarts the running VM.
+    pub fn apply_hardware_and_restart(&mut self, cx: &mut Context<Self>) {
+        let vm_id = self.selected_vm().map(|vm| vm.id.clone());
+        self.save_editing_vm(cx);
+        if let Some(id) = vm_id {
+            self.restart_vm(id, cx);
+        }
+    }
+
+    /// Discards staged cold-edit hardware changes and restores the persisted VM spec.
+    pub fn discard_hardware_changes(&mut self, cx: &mut Context<Self>) {
+        if let Some(vm) = self.selected_vm().cloned() {
+            self.editing_vm = Some(vm);
+            self.sync_edit_vm_inputs(cx);
+            cx.notify();
         }
     }
 
@@ -722,29 +1037,30 @@ impl RustQApp {
     }
 
     pub fn open_vm_folder(&mut self, vm_disk_path: PathBuf, cx: &mut Context<Self>) {
-        let folder = vm_disk_path
-            .parent()
-            .map(PathBuf::from)
-            .unwrap_or(vm_disk_path);
-        let folder_str = folder.display().to_string();
-        cx.write_to_clipboard(ClipboardItem::new_string(folder_str.clone()));
-        self.dashboard_notice = Some(FeedbackNotice {
-            message: format!(
-                "{}: {folder_str}",
-                self.translator.t("dashboard.folder_copied_notice")
-            ),
-            tone: Tone::Info,
-        });
-        cx.notify();
+        if let Err(err) = self.services.platform.open_in_file_manager(&vm_disk_path) {
+            let notice = Some(FeedbackNotice {
+                message: err.to_string(),
+                tone: Tone::Danger,
+            });
+            if self.route == NavRoute::Downloads {
+                self.manifest_notice = notice;
+            } else {
+                self.dashboard_notice = notice;
+            }
+            cx.notify();
+        }
     }
 
     pub fn navigate(&mut self, route: NavRoute, cx: &mut Context<Self>) {
         self.route = route;
+        self.compat_popover_open = false;
+        self.quick_specs_popover_open = false;
         self.confirm_delete_vm_id = None;
         if route != NavRoute::Dashboard {
             self.editing_vm = None;
+            self.sync_display_preview(cx);
         } else {
-            self.sync_running_vms();
+            self.sync_running_vms(cx);
         }
         cx.notify();
     }
@@ -1168,6 +1484,14 @@ impl RustQApp {
         let Some(spec) = self.editing_vm.clone() else {
             return;
         };
+        if spec.name.trim().is_empty() {
+            self.dashboard_notice = Some(FeedbackNotice {
+                message: self.translator.t("create_vm.name_empty_error").to_string(),
+                tone: Tone::Danger,
+            });
+            cx.notify();
+            return;
+        }
         if let Err(err) = spec.validate() {
             self.dashboard_notice = Some(FeedbackNotice {
                 message: err.to_string(),
@@ -1216,7 +1540,7 @@ impl RustQApp {
     pub fn refresh_machines(&mut self, cx: &mut Context<Self>) {
         let catalog = self.services.machine_catalog.clone();
         let storage_dir = self.saved_settings.vm_storage_dir.clone();
-        self.sync_running_vms();
+        self.sync_running_vms(cx);
 
         cx.spawn(async move |this, cx| {
             let result = cx
@@ -1237,6 +1561,7 @@ impl RustQApp {
                         }
                         app.sync_storage_and_clone_inputs(cx);
                         app.refresh_selected_storage_metadata(cx);
+                        app.sync_display_preview(cx);
                     }
                     Err(err) => {
                         app.dashboard_notice = Some(FeedbackNotice {
@@ -1265,7 +1590,229 @@ impl RustQApp {
         }
     }
 
-    pub fn sync_running_vms(&mut self) {
+    /// Resolves the active UI color palette for the given window's system appearance.
+    pub fn active_theme(&self, window: &Window) -> ThemePalette {
+        ThemePalette::resolve(self.draft_settings.theme, window.appearance())
+    }
+
+    /// Returns `true` when the given VM currently has an open (or opening) pop-out display window.
+    pub fn is_vm_popped_out(&self, vm_id: &str) -> bool {
+        self.popout_windows.contains_key(vm_id) || self.popout_opening.contains(vm_id)
+    }
+
+    /// Called when a pop-out display window closes (via OS close button or "Re-embed")
+    /// to drop its tracking handle and restore the embedded preview in the main window.
+    pub fn on_popout_closed(&mut self, vm_id: &str, cx: &mut Context<Self>) {
+        self.popout_opening.remove(vm_id);
+        self.popout_windows.remove(vm_id);
+        self.sync_display_preview(cx);
+        cx.notify();
+    }
+
+    /// Programmatically closes a VM's pop-out display window, releasing its GPU texture
+    /// and VNC session before restoring the embedded preview.
+    pub fn close_popout_window(&mut self, vm_id: &str, cx: &mut Context<Self>) {
+        self.popout_opening.remove(vm_id);
+        if let Some(handle) = self.popout_windows.remove(vm_id) {
+            let _ = handle.update(cx, |popout, window, cx| {
+                popout.cleanup_and_close(window, cx);
+            });
+        }
+        self.sync_display_preview(cx);
+        cx.notify();
+    }
+
+    pub fn sync_display_preview(&mut self, cx: &mut Context<Self>) {
+        let hud_active = self
+            .translator
+            .t("dashboard.control_active_hint")
+            .to_string();
+        let hud_cad = self.translator.t("dashboard.send_ctrl_alt_del").to_string();
+
+        let (target, interactive_enabled) = if self.route == NavRoute::Dashboard {
+            self.selected_vm()
+                .and_then(|vm| {
+                    let active =
+                        self.running_vm_ids.contains(&vm.id) || self.paused_vm_ids.contains(&vm.id);
+                    if active && !self.is_vm_popped_out(&vm.id) {
+                        let interactive = self.services.vm_runner.display_mode(&vm.id)
+                            == DisplayWindowMode::Embedded;
+                        self.services
+                            .vm_runner
+                            .vnc_port(&vm.id)
+                            .map(|port| (Some((vm.id.clone(), port)), interactive))
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or((None, false))
+        } else {
+            (None, false)
+        };
+        self.display_view.update(cx, |view, cx| {
+            view.set_hud_labels(hud_active, hud_cad);
+            view.sync_target(target, interactive_enabled, cx);
+        });
+    }
+
+    /// Opens or focuses an independent graphical window for a running VM:
+    /// - In `DisplayWindowMode::Embedded`, opens (or focuses) a native GPUI pop-out window
+    ///   running at 60 FPS against the VM's local VNC port, pausing the main embedded viewport.
+    /// - In `DisplayWindowMode::ExternalQemu`, brings the native QEMU window to the foreground by PID.
+    pub fn open_vm_display(&mut self, vm_id: String, cx: &mut Context<Self>) {
+        let mode = self.services.vm_runner.display_mode(&vm_id);
+        match mode {
+            DisplayWindowMode::Embedded => {
+                if let Some(handle) = self.popout_windows.get(&vm_id).copied() {
+                    if handle
+                        .update(cx, |_, window, _| {
+                            window.activate_window();
+                        })
+                        .is_ok()
+                    {
+                        return;
+                    }
+                    self.popout_windows.remove(&vm_id);
+                }
+                if self.popout_opening.contains(&vm_id) {
+                    return;
+                }
+                let Some(vnc_port) = self.services.vm_runner.vnc_port(&vm_id) else {
+                    self.dashboard_notice = Some(FeedbackNotice {
+                        message: self
+                            .translator
+                            .t("dashboard.external_display_notice")
+                            .to_string(),
+                        tone: Tone::Info,
+                    });
+                    cx.notify();
+                    return;
+                };
+
+                let (vm_name, win_w, win_h) = self
+                    .machines
+                    .iter()
+                    .find(|vm| vm.id == vm_id)
+                    .map(|vm| {
+                        let w = (vm.guest_resolution.width as f32).clamp(800.0, 1280.0);
+                        let h = (vm.guest_resolution.height as f32 + 36.0).clamp(540.0, 800.0);
+                        (vm.name.clone(), w, h)
+                    })
+                    .unwrap_or_else(|| (vm_id.clone(), 1024.0, 700.0));
+
+                let hud_active = self
+                    .translator
+                    .t("dashboard.control_active_hint")
+                    .to_string();
+                let hud_cad = self.translator.t("dashboard.send_ctrl_alt_del").to_string();
+
+                // Disconnect the main embedded VNC session before opening the pop-out
+                // so we never hold two concurrent VNC clients for the same VM.
+                self.popout_opening.insert(vm_id.clone());
+                self.sync_display_preview(cx);
+                cx.notify();
+
+                let bounds = Bounds::centered(None, size(px(win_w), px(win_h)), cx);
+                let title = format!("{vm_name} — RustQ");
+                let weak_app = cx.weak_entity();
+                let vm_id_for_view = vm_id.clone();
+                let open_task = cx.open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(bounds)),
+                        titlebar: Some(TitlebarOptions {
+                            title: Some(title.into()),
+                            appears_transparent: false,
+                            traffic_light_position: None,
+                        }),
+                        app_id: Some("io.github.samuelrubiodev.rustq".to_string()),
+                        window_min_size: Some(size(px(640.0), px(420.0))),
+                        ..Default::default()
+                    },
+                    move |window, cx| {
+                        cx.new(|cx| {
+                            PopoutDisplayWindow::new(
+                                PopoutDisplayConfig {
+                                    vm_id: vm_id_for_view,
+                                    vm_name,
+                                    vnc_port,
+                                    hud_active,
+                                    hud_cad,
+                                },
+                                weak_app,
+                                window,
+                                cx,
+                            )
+                        })
+                    },
+                );
+
+                cx.spawn(async move |this, cx| {
+                    let result = open_task.await;
+                    let _ = this.update(cx, |app, cx| {
+                        app.popout_opening.remove(&vm_id);
+                        match result {
+                            Ok(handle) => {
+                                let still_active = app.running_vm_ids.contains(&vm_id)
+                                    || app.paused_vm_ids.contains(&vm_id);
+                                if still_active {
+                                    app.popout_windows.insert(vm_id.clone(), handle);
+                                    let _ = handle.update(cx, |_, window, _| {
+                                        window.activate_window();
+                                    });
+                                } else {
+                                    let _ = handle.update(cx, |popout, window, cx| {
+                                        popout.cleanup_and_close(window, cx);
+                                    });
+                                }
+                            }
+                            Err(err) => {
+                                error!("failed to open pop-out display window for {vm_id}: {err}");
+                                app.sync_display_preview(cx);
+                            }
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            DisplayWindowMode::ExternalQemu => {
+                let Some(pid) = self.services.vm_runner.pid(&vm_id) else {
+                    self.dashboard_notice = Some(FeedbackNotice {
+                        message: self
+                            .translator
+                            .t("dashboard.external_display_notice")
+                            .to_string(),
+                        tone: Tone::Info,
+                    });
+                    cx.notify();
+                    return;
+                };
+                let platform = self.services.platform.clone();
+                let fallback_msg = self
+                    .translator
+                    .t("dashboard.focus_window_failed")
+                    .to_string();
+                cx.spawn(async move |this, cx| {
+                    let result = cx
+                        .background_executor()
+                        .spawn(async move { platform.focus_window_by_pid(pid) })
+                        .await;
+                    if result.is_err() {
+                        let _ = this.update(cx, |app, cx| {
+                            app.dashboard_notice = Some(FeedbackNotice {
+                                message: fallback_msg,
+                                tone: Tone::Info,
+                            });
+                            cx.notify();
+                        });
+                    }
+                })
+                .detach();
+            }
+        }
+    }
+
+    pub fn sync_running_vms(&mut self, cx: &mut Context<Self>) {
         let live_ids: HashSet<String> = self
             .services
             .vm_runner
@@ -1276,6 +1823,8 @@ impl RustQApp {
         self.running_vm_ids = live_ids;
         self.paused_vm_ids
             .retain(|id| self.running_vm_ids.contains(id));
+        self.shutting_down_vm_ids
+            .retain(|id| self.running_vm_ids.contains(id));
         for exited_id in exited_ids {
             let unexpected = self
                 .active_launches
@@ -1283,6 +1832,27 @@ impl RustQApp {
                 .is_some_and(|l| !l.user_stopped);
             if unexpected {
                 self.invalidate_recovery_trial_on_unexpected_exit(&exited_id);
+            } else if self.selected_vm_id.as_deref() == Some(exited_id.as_str()) {
+                self.dashboard_notice = None;
+            }
+        }
+        self.close_stale_popout_windows(cx);
+        self.sync_display_preview(cx);
+    }
+
+    fn close_stale_popout_windows(&mut self, cx: &mut Context<Self>) {
+        let stale_popouts: Vec<String> = self
+            .popout_windows
+            .keys()
+            .filter(|id| !self.running_vm_ids.contains(*id) && !self.paused_vm_ids.contains(*id))
+            .cloned()
+            .collect();
+        for vm_id in stale_popouts {
+            self.popout_opening.remove(&vm_id);
+            if let Some(handle) = self.popout_windows.remove(&vm_id) {
+                let _ = handle.update(cx, |popout, window, cx| {
+                    popout.cleanup_and_close(window, cx);
+                });
             }
         }
     }
@@ -1302,6 +1872,14 @@ impl RustQApp {
         };
 
         let request = self.build_create_vm_request(cx);
+        if request.name.trim().is_empty() {
+            self.create_vm_notice = Some(FeedbackNotice {
+                message: self.translator.t("create_vm.name_empty_error").to_string(),
+                tone: Tone::Danger,
+            });
+            cx.notify();
+            return;
+        }
         let spec = match request.into_spec() {
             Ok(spec) => spec,
             Err(err) => {
@@ -1397,6 +1975,7 @@ impl RustQApp {
         let engine = self.compat.engine.clone();
         let iso_inspector = self.compat.iso_inspector.clone();
         let launcher = self.compat.planned_launcher.clone();
+        let display_mode = self.saved_settings.display_window_mode;
         let vm_id_for_launch = vm_id.clone();
 
         cx.spawn(async move |this, cx| {
@@ -1431,7 +2010,11 @@ impl RustQApp {
                             });
                         return (Err(rustq_core::CoreError::Qemu(reason)), probed, resolution);
                     }
-                    let res = launcher.start_with_plan(&installation, &resolution.plan);
+                    let res = launcher.start_with_plan_mode(
+                        &installation,
+                        &resolution.plan,
+                        display_mode,
+                    );
                     (res, probed, resolution)
                 })
                 .await;
@@ -1449,7 +2032,7 @@ impl RustQApp {
                         user_stopped: false,
                     },
                 );
-                app.sync_running_vms();
+                app.sync_running_vms(cx);
                 match result {
                     Ok(info_proc) => {
                         info!(vm = %info_proc.vm_id, pid = info_proc.pid, "started QEMU VM");
@@ -1478,6 +2061,7 @@ impl RustQApp {
             launch.user_stopped = true;
         }
         let runner = self.services.vm_runner.clone();
+        let vm_id_for_cleanup = vm_id.clone();
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -1485,7 +2069,8 @@ impl RustQApp {
                 .await;
 
             let _ = this.update(cx, |app, cx| {
-                app.sync_running_vms();
+                app.shutting_down_vm_ids.remove(&vm_id_for_cleanup);
+                app.sync_running_vms(cx);
                 match result {
                     Ok(()) => {
                         app.dashboard_notice = Some(FeedbackNotice {
@@ -1524,6 +2109,7 @@ impl RustQApp {
         let engine = self.compat.engine.clone();
         let iso_inspector = self.compat.iso_inspector.clone();
         let launcher = self.compat.planned_launcher.clone();
+        let display_mode = self.saved_settings.display_window_mode;
         let runner = self.services.vm_runner.clone();
         let vm_id_for_launch = vm_id.clone();
 
@@ -1560,7 +2146,11 @@ impl RustQApp {
                             });
                         return (Err(rustq_core::CoreError::Qemu(reason)), probed, resolution);
                     }
-                    let res = launcher.start_with_plan(&installation, &resolution.plan);
+                    let res = launcher.start_with_plan_mode(
+                        &installation,
+                        &resolution.plan,
+                        display_mode,
+                    );
                     (res, probed, resolution)
                 })
                 .await;
@@ -1578,7 +2168,7 @@ impl RustQApp {
                         user_stopped: false,
                     },
                 );
-                app.sync_running_vms();
+                app.sync_running_vms(cx);
                 match result {
                     Ok(_) => {
                         app.vm_diagnoses.remove(&vm_id_for_launch);
@@ -1631,7 +2221,7 @@ impl RustQApp {
                 .await;
 
             let _ = this.update(cx, |app, cx| {
-                app.sync_running_vms();
+                app.sync_running_vms(cx);
                 match result {
                     Ok(()) => {
                         app.dashboard_notice = Some(FeedbackNotice {
@@ -1718,6 +2308,30 @@ impl RustQApp {
         .detach();
     }
 
+    pub fn target_runtime_dir(&self) -> PathBuf {
+        self.services
+            .platform
+            .runtime_dir_for(self.saved_settings.runtime_install_location)
+    }
+
+    pub fn set_runtime_install_location(
+        &mut self,
+        location: RuntimeInstallLocation,
+        cx: &mut Context<Self>,
+    ) {
+        if self.saved_settings.runtime_install_location == location {
+            return;
+        }
+        self.saved_settings.runtime_install_location = location;
+        self.draft_settings.runtime_install_location = location;
+        let _ = self.services.settings_repo.save(&self.saved_settings);
+        let dest = self.target_runtime_dir();
+        if let Some(ref mut plan) = self.install_plan {
+            plan.destination_dir = dest;
+        }
+        self.trigger_qemu_scan(cx);
+    }
+
     pub fn trigger_runtime_install(&mut self, cx: &mut Context<Self>) {
         if matches!(self.runtime_state, RuntimeActionState::Running(_)) {
             return;
@@ -1735,6 +2349,7 @@ impl RustQApp {
         let progress_slot = Arc::new(Mutex::new(initial_stage));
         let finished_flag = Arc::new(Mutex::new(false));
         let runtime_manager = self.services.runtime_manager.clone();
+        let target_dir = self.target_runtime_dir();
 
         self.spawn_runtime_progress_poller(progress_slot.clone(), finished_flag.clone(), cx);
 
@@ -1743,7 +2358,7 @@ impl RustQApp {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    runtime_manager.install_runtime(&|stage| {
+                    runtime_manager.install_runtime_to(&target_dir, &|stage| {
                         if let Ok(mut guard) = progress_cb.lock() {
                             *guard = stage;
                         }
@@ -1756,6 +2371,10 @@ impl RustQApp {
             }
 
             let _ = this.update(cx, |app, cx| {
+                if let Ok(mut plan) = app.services.runtime_manager.current_install_plan() {
+                    plan.destination_dir = app.target_runtime_dir();
+                    app.install_plan = Some(plan);
+                }
                 match result {
                     Ok(dir) => {
                         app.runtime_state = RuntimeActionState::Succeeded(dir);
@@ -1782,6 +2401,27 @@ impl RustQApp {
         cx.notify();
     }
 
+    /// Silently fetches the remote runtime manifest on startup so the UI reflects
+    /// the real published QEMU version without showing a noisy startup banner.
+    pub fn refresh_runtime_manifest_silent(&mut self, cx: &mut Context<Self>) {
+        let runtime_manager = self.services.runtime_manager.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { runtime_manager.refresh_remote_manifest() })
+                .await;
+
+            if let Ok(mut plan) = result {
+                let _ = this.update(cx, |app, cx| {
+                    plan.destination_dir = app.target_runtime_dir();
+                    app.install_plan = Some(plan);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     pub fn trigger_refresh_runtime_manifest(&mut self, cx: &mut Context<Self>) {
         if self.manifest_refresh_busy {
             return;
@@ -1805,7 +2445,8 @@ impl RustQApp {
             let _ = this.update(cx, |app, cx| {
                 app.manifest_refresh_busy = false;
                 match result {
-                    Ok(plan) => {
+                    Ok(mut plan) => {
+                        plan.destination_dir = app.target_runtime_dir();
                         let msg = if plan.published {
                             format!(
                                 "{} {} ({})",
@@ -1875,6 +2516,7 @@ impl RustQApp {
         let progress_slot = Arc::new(Mutex::new(initial_stage));
         let finished_flag = Arc::new(Mutex::new(false));
         let runtime_manager = self.services.runtime_manager.clone();
+        let target_dir = self.target_runtime_dir();
 
         self.spawn_runtime_progress_poller(progress_slot.clone(), finished_flag.clone(), cx);
 
@@ -1883,11 +2525,16 @@ impl RustQApp {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    runtime_manager.install_from_local_archive(&archive_path, None, &|stage| {
-                        if let Ok(mut guard) = progress_cb.lock() {
-                            *guard = stage;
-                        }
-                    })
+                    runtime_manager.install_from_local_archive_to(
+                        &archive_path,
+                        &target_dir,
+                        None,
+                        &|stage| {
+                            if let Ok(mut guard) = progress_cb.lock() {
+                                *guard = stage;
+                            }
+                        },
+                    )
                 })
                 .await;
 
@@ -1948,7 +2595,7 @@ impl RustQApp {
 
 impl Render for RustQApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = ThemePalette::resolve(self.draft_settings.theme, window.appearance());
+        let theme = self.active_theme(window);
         let name_slug = slugify_preview(self.vm_name_input.read(cx).value());
         self.vm_name_input.update(cx, |input, _| {
             input.set_theme(theme);
@@ -1983,12 +2630,53 @@ impl Render for RustQApp {
             .size_full()
             .bg(theme.app_bg)
             .text_color(theme.text_primary)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.display_view.read(cx).is_captured() {
+                    return;
+                }
                 let mods = event.keystroke.modifiers;
+                if event.keystroke.key.as_str() == "escape" {
+                    this.close_popovers(cx);
+                    return;
+                }
                 if mods.control || mods.platform {
                     match event.keystroke.key.as_str() {
+                        "k" => {
+                            let handle = this.inventory_filter_input.read(cx).focus_handle(cx);
+                            window.focus(&handle, cx);
+                        }
                         "n" => this.navigate(NavRoute::CreateVm, cx),
                         "," => this.navigate(NavRoute::Settings, cx),
+                        "1" if this.route == NavRoute::Dashboard
+                            && this.saved_settings.advanced_mode =>
+                        {
+                            this.set_vm_tab(VmDetailTab::General, cx)
+                        }
+                        "2" if this.route == NavRoute::Dashboard
+                            && this.saved_settings.advanced_mode =>
+                        {
+                            this.set_vm_tab(VmDetailTab::Hardware, cx)
+                        }
+                        "3" if this.route == NavRoute::Dashboard
+                            && this.saved_settings.advanced_mode =>
+                        {
+                            this.set_vm_tab(VmDetailTab::Storage, cx)
+                        }
+                        "4" if this.route == NavRoute::Dashboard
+                            && this.saved_settings.advanced_mode =>
+                        {
+                            this.set_vm_tab(VmDetailTab::Snapshots, cx)
+                        }
+                        "5" if this.route == NavRoute::Dashboard
+                            && this.saved_settings.advanced_mode =>
+                        {
+                            this.set_vm_tab(VmDetailTab::Network, cx)
+                        }
+                        "6" if this.route == NavRoute::Dashboard
+                            && this.saved_settings.advanced_mode =>
+                        {
+                            this.set_vm_tab(VmDetailTab::Logs, cx)
+                        }
                         "1" => this.navigate(NavRoute::Dashboard, cx),
                         "2" => this.navigate(NavRoute::CreateVm, cx),
                         "3" => this.navigate(NavRoute::Downloads, cx),
@@ -2002,41 +2690,53 @@ impl Render for RustQApp {
                     .flex()
                     .flex_1()
                     .min_h_0()
+                    .px(Tokens::WINDOW_PADDING)
+                    .pb(Tokens::WINDOW_PADDING)
+                    .gap(Tokens::WORKSPACE_GAP)
                     .child(views::sidebar::render_sidebar(self, &theme, cx))
-                    .child(if self.route == NavRoute::Dashboard {
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .bg(theme.app_bg)
-                            .child(views::dashboard::render_dashboard(self, &theme, cx))
-                            .into_any_element()
-                    } else {
-                        div()
-                            .id("main-content-scroll")
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .overflow_y_scroll()
-                            .bg(theme.app_bg)
-                            .child(match self.route {
-                                NavRoute::CreateVm => {
-                                    views::create_vm::render_create_vm(self, &theme, cx)
-                                        .into_any_element()
-                                }
-                                NavRoute::Downloads => {
-                                    views::downloads::render_downloads(self, &theme, cx)
-                                        .into_any_element()
-                                }
-                                NavRoute::Settings => {
-                                    views::settings::render_settings(self, &theme, cx)
-                                        .into_any_element()
-                                }
-                                NavRoute::Dashboard => div().into_any_element(),
-                            })
-                            .into_any_element()
-                    }),
+                    .child(
+                        if matches!(self.route, NavRoute::Dashboard | NavRoute::CreateVm) {
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .min_h_0()
+                                .flex()
+                                .flex_col()
+                                .child(match self.route {
+                                    NavRoute::Dashboard => {
+                                        views::dashboard::render_dashboard(self, &theme, cx)
+                                            .into_any_element()
+                                    }
+                                    NavRoute::CreateVm => {
+                                        views::create_vm::render_create_vm(self, &theme, cx)
+                                            .into_any_element()
+                                    }
+                                    _ => div().into_any_element(),
+                                })
+                                .into_any_element()
+                        } else {
+                            div()
+                                .id("main-content-scroll")
+                                .flex_1()
+                                .min_w_0()
+                                .min_h_0()
+                                .overflow_y_scroll()
+                                .child(match self.route {
+                                    NavRoute::Downloads => {
+                                        views::downloads::render_downloads(self, &theme, cx)
+                                            .into_any_element()
+                                    }
+                                    NavRoute::Settings => {
+                                        views::settings::render_settings(self, &theme, cx)
+                                            .into_any_element()
+                                    }
+                                    NavRoute::Dashboard | NavRoute::CreateVm => {
+                                        div().into_any_element()
+                                    }
+                                })
+                                .into_any_element()
+                        },
+                    ),
             )
-            .child(views::sidebar::render_statusbar(self, &theme))
     }
 }

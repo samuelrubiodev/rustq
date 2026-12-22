@@ -4,6 +4,7 @@ members = [
     "apps/rustq-desktop",
     "crates/rustq-core",
     "crates/rustq-compat",
+    "crates/rustq-display",
     "crates/rustq-platform",
     "crates/rustq-qemu",
     "crates/rustq-runtime",
@@ -36,6 +37,7 @@ zip = { version = "2.2", default-features = false, features = ["deflate"] }
 
 rustq-core = { path = "crates/rustq-core" }
 rustq-compat = { path = "crates/rustq-compat" }
+rustq-display = { path = "crates/rustq-display" }
 rustq-platform = { path = "crates/rustq-platform" }
 rustq-qemu = { path = "crates/rustq-qemu" }
 rustq-runtime = { path = "crates/rustq-runtime" }

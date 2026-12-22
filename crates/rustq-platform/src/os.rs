@@ -1,6 +1,7 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
 
-use rustq_core::AcceleratorKind;
+use rustq_core::{AcceleratorKind, CoreError, CoreResult};
 
 #[cfg(target_os = "windows")]
 pub fn executable_name(stem: &str) -> String {
@@ -295,9 +296,279 @@ pub fn host_cpu_model() -> Option<String> {
     None
 }
 
+pub(crate) fn resolve_folder_target(path: &Path) -> PathBuf {
+    if path.is_dir() {
+        path.to_path_buf()
+    } else {
+        path.parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| path.to_path_buf())
+    }
+}
+
+/// Opens a directory (or the parent directory of a file path) in the host OS file manager
+/// (Explorer on Windows, Finder on macOS, `xdg-open` on Linux/Unix).
+pub fn open_in_file_manager(path: &Path) -> CoreResult<()> {
+    let target = resolve_folder_target(path);
+    if !target.exists() {
+        return Err(CoreError::Platform(format!(
+            "folder does not exist: {}",
+            target.display()
+        )));
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer")
+            .arg(&target)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|err| CoreError::Platform(format!("failed to open Explorer: {err}")))?;
+        Ok(())
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&target)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|err| CoreError::Platform(format!("failed to open Finder: {err}")))?;
+        Ok(())
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&target)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|err| {
+                CoreError::Platform(format!("failed to open file manager (xdg-open): {err}"))
+            })?;
+        Ok(())
+    }
+
+    #[cfg(not(any(target_os = "windows", unix)))]
+    {
+        Err(CoreError::Platform(
+            "opening file manager is not supported on this platform".into(),
+        ))
+    }
+}
+
+/// Encodes a PowerShell script as UTF-16LE Base64 for `-EncodedCommand`.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn encode_powershell_utf16le_base64(script: &str) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut bytes = Vec::with_capacity(script.len() * 2);
+    for unit in script.encode_utf16() {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0];
+        let b1 = *chunk.get(1).unwrap_or(&0);
+        let b2 = *chunk.get(2).unwrap_or(&0);
+        out.push(TABLE[(b0 >> 2) as usize] as char);
+        out.push(TABLE[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[(((b1 & 0x0F) << 2) | (b2 >> 6)) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(b2 & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+/// Builds the PowerShell focus script for Windows using `AttachThreadInput`,
+/// `ShowWindow`, `BringWindowToTop`, a `TOPMOST -> NOTOPMOST` pulse, and `SetForegroundWindow`
+/// so Windows 10/11 foreground lock restrictions do not block activation.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn build_windows_focus_script(pid: u32) -> String {
+    format!(
+        r#"$p = Get-Process -Id {pid} -ErrorAction Stop
+$h = $p.MainWindowHandle
+$focused = $false
+if ($h -ne [IntPtr]::Zero) {{
+    Add-Type -Namespace RustQ -Name Win32 -MemberDefinition @'
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+[DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+[DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+[DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
+[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+[DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+'@
+    $fg = [RustQ.Win32]::GetForegroundWindow()
+    [uint32]$fgPid = 0
+    [uint32]$targetPid = 0
+    $fgTid = if ($fg -ne [IntPtr]::Zero) {{ [RustQ.Win32]::GetWindowThreadProcessId($fg, [ref]$fgPid) }} else {{ [uint32]0 }}
+    $targetTid = [RustQ.Win32]::GetWindowThreadProcessId($h, [ref]$targetPid)
+    $curTid = [RustQ.Win32]::GetCurrentThreadId()
+    $attachedFg = $false
+    $attachedCur = $false
+    try {{
+        if ($fgTid -ne 0 -and $fgTid -ne $targetTid) {{
+            $attachedFg = [RustQ.Win32]::AttachThreadInput($fgTid, $targetTid, $true)
+        }}
+        if ($curTid -ne 0 -and $curTid -ne $targetTid -and $curTid -ne $fgTid) {{
+            $attachedCur = [RustQ.Win32]::AttachThreadInput($curTid, $targetTid, $true)
+        }}
+        if ([RustQ.Win32]::IsIconic($h)) {{
+            [void][RustQ.Win32]::ShowWindow($h, 9)
+        }}
+        [void][RustQ.Win32]::BringWindowToTop($h)
+        $swpFlags = [uint32]0x0043
+        [void][RustQ.Win32]::SetWindowPos($h, [IntPtr](-1), 0, 0, 0, 0, $swpFlags)
+        [void][RustQ.Win32]::SetWindowPos($h, [IntPtr](-2), 0, 0, 0, 0, $swpFlags)
+        $focused = [RustQ.Win32]::SetForegroundWindow($h)
+    }} finally {{
+        if ($attachedCur) {{
+            [void][RustQ.Win32]::AttachThreadInput($curTid, $targetTid, $false)
+        }}
+        if ($attachedFg) {{
+            [void][RustQ.Win32]::AttachThreadInput($fgTid, $targetTid, $false)
+        }}
+    }}
+}}
+if (-not $focused) {{
+    $shell = New-Object -ComObject WScript.Shell
+    $focused = $shell.AppActivate({pid})
+}}
+if (-not $focused) {{ exit 1 }}"#
+    )
+}
+
+/// Restores (if minimized) and brings to the foreground the native window owned by `pid`.
+///
+/// Uses safe OS subprocess helpers so the crate remains 100% `#![forbid(unsafe_code)]`.
+pub fn focus_window_by_pid(pid: u32) -> CoreResult<()> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let script = build_windows_focus_script(pid);
+        let encoded = encode_powershell_utf16le_base64(&script);
+
+        let output = std::process::Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-EncodedCommand",
+                &encoded,
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map_err(|err| {
+                CoreError::Platform(format!(
+                    "failed to invoke PowerShell to focus window (pid {pid}): {err}"
+                ))
+            })?;
+
+        if output.status.success() {
+            Ok(())
+        } else {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            let detail = if stderr.is_empty() {
+                format!("exit status {}", output.status)
+            } else {
+                stderr
+            };
+            Err(CoreError::Platform(format!(
+                "could not focus window for process {pid}: {detail}"
+            )))
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let script = format!(
+            "tell application \"System Events\" to set frontmost of first process whose unix id is {pid} to true"
+        );
+        let output = std::process::Command::new("osascript")
+            .args(["-e", &script])
+            .output()
+            .map_err(|err| {
+                CoreError::Platform(format!(
+                    "failed to invoke osascript to focus window (pid {pid}): {err}"
+                ))
+            })?;
+
+        if output.status.success() {
+            Ok(())
+        } else {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            let detail = if stderr.is_empty() {
+                format!("exit status {}", output.status)
+            } else {
+                stderr
+            };
+            Err(CoreError::Platform(format!(
+                "could not focus window for process {pid}: {detail}"
+            )))
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let pid_str = pid.to_string();
+        let output = std::process::Command::new("xdotool")
+            .args(["search", "--pid", &pid_str, "windowactivate"])
+            .output()
+            .map_err(|err| {
+                CoreError::Platform(format!(
+                    "could not focus window for process {pid}: xdotool is unavailable ({err}). On Wayland or minimal environments, switch to the QEMU window manually."
+                ))
+            })?;
+
+        if output.status.success() {
+            Ok(())
+        } else {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            let detail = if stderr.is_empty() {
+                format!("exit status {}", output.status)
+            } else {
+                stderr
+            };
+            Err(CoreError::Platform(format!(
+                "could not focus window for process {pid} via xdotool ({detail}). Under Wayland, window activation may be restricted by the compositor."
+            )))
+        }
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        Err(CoreError::Platform(format!(
+            "focusing external window (pid {pid}) is not supported on this platform"
+        )))
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::parse_reg_query_sz;
+    use super::{
+        build_windows_focus_script, encode_powershell_utf16le_base64, focus_window_by_pid,
+        open_in_file_manager, parse_reg_query_sz, resolve_folder_target,
+    };
 
     #[test]
     fn parses_windows_reg_query_processor_name() {
@@ -306,5 +577,47 @@ mod tests {
             parse_reg_query_sz(sample).as_deref(),
             Some("13th Gen Intel(R) Core(TM) i7-13620H")
         );
+    }
+
+    #[test]
+    fn resolves_folder_target_for_directories_and_files() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("disk.qcow2");
+        std::fs::write(&file, b"").expect("create file");
+
+        assert_eq!(resolve_folder_target(dir.path()), dir.path());
+        assert_eq!(resolve_folder_target(&file), dir.path());
+    }
+
+    #[test]
+    fn open_in_file_manager_errors_for_missing_folder() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let missing = dir.path().join("does-not-exist").join("disk.qcow2");
+        assert!(open_in_file_manager(&missing).is_err());
+    }
+
+    #[test]
+    fn focus_window_by_pid_errors_gracefully_for_invalid_pid() {
+        assert!(focus_window_by_pid(u32::MAX).is_err());
+    }
+
+    #[test]
+    fn encodes_powershell_utf16le_base64_accurately() {
+        // "abc" in UTF-16LE is [0x61, 0x00, 0x62, 0x00, 0x63, 0x00] -> "YQBiAGMA"
+        assert_eq!(encode_powershell_utf16le_base64("abc"), "YQBiAGMA");
+        // "A" in UTF-16LE is [0x41, 0x00] -> "QQA="
+        assert_eq!(encode_powershell_utf16le_base64("A"), "QQA=");
+    }
+
+    #[test]
+    fn windows_focus_script_uses_attach_thread_input_and_topmost_pulse() {
+        let script = build_windows_focus_script(4242);
+        assert!(script.contains("Get-Process -Id 4242"));
+        assert!(script.contains("AttachThreadInput"));
+        assert!(script.contains("GetForegroundWindow"));
+        assert!(script.contains("BringWindowToTop"));
+        assert!(script.contains("SetWindowPos($h, [IntPtr](-1)"));
+        assert!(script.contains("SetWindowPos($h, [IntPtr](-2)"));
+        assert!(script.contains("SetForegroundWindow($h)"));
     }
 }

@@ -11,8 +11,10 @@ description = "GPUI-based desktop interface, design system, themes, and localiza
 anyhow = { workspace = true }
 gpui = { workspace = true }
 gpui_platform = { workspace = true }
+image = { version = "0.25", default-features = false }
 rustq-compat = { workspace = true }
 rustq-core = { workspace = true }
+rustq-display = { workspace = true }
 toml = { workspace = true }
 tracing = { workspace = true }
 

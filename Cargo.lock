@@ -4600,6 +4600,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustq-display"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "rustq-platform"
 version = "0.1.0"
 dependencies = [
@@ -4646,8 +4654,10 @@ dependencies = [
  "anyhow",
  "gpui",
  "gpui_platform",
+ "image",
  "rustq-compat",
  "rustq-core",
+ "rustq-display",
  "toml 0.8.23",
  "tracing",
 ]

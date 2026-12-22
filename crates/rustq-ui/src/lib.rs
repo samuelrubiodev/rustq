@@ -5,6 +5,7 @@ mod app_vm_ops;
 pub mod assets;
 pub mod compat_ui;
 pub mod components;
+pub mod display_view;
 pub mod i18n;
 pub mod text_input;
 pub mod theme;

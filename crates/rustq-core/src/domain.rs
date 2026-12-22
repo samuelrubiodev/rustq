@@ -711,6 +711,7 @@ pub struct VmProcessInfo {
     pub vm_id: String,
     pub pid: u32,
     pub qmp_port: Option<u16>,
+    pub vnc_port: Option<u16>,
 }
 
 /// Secondary virtual data disk attached to a virtual machine.

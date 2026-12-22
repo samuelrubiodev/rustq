@@ -16,9 +16,9 @@ use rustq_core::{
     VmProcessInfo, VmProcessManager, VmRunState, VmSpec,
 };
 
-use crate::emit::{EmittedFirmwarePaths, emit_launch_plan_with_paths};
+use crate::emit::{EmittedFirmwarePaths, emit_launch_plan_full, emit_launch_plan_with_paths};
 use crate::firmware::OvmfLocator;
-use crate::qmp::QmpClient;
+use crate::qmp::{QmpClient, allocate_vnc_port};
 use crate::tpm::{SwtpmLocator, SwtpmProcess};
 use crate::win11_assist::{ensure_win11_assist_iso, vm_win11_assist_iso_path};
 
@@ -27,6 +27,7 @@ const MAX_LOG_LINES_PER_VM: usize = 500;
 struct ManagedVmProcess {
     child: Child,
     qmp_port: Option<u16>,
+    vnc_port: Option<u16>,
     paused: bool,
     swtpm: Option<SwtpmProcess>,
 }
@@ -378,13 +379,14 @@ impl PlannedVmLauncher for LocalVmProcessManager {
 
         let binary = self.resolve_system_binary(installation, plan.architecture)?;
         let qmp_port = QmpClient::allocate_ephemeral_port();
+        let vnc_port = allocate_vnc_port();
         let tpm_sock_ref = swtpm_process.as_ref().map(SwtpmProcess::socket_path);
         let firmware_paths = EmittedFirmwarePaths {
             combined_bios_path: combined_bios_path.as_deref(),
             nvram_path: nvram_path.as_deref(),
             assist_iso_path: assist_iso_path.as_deref(),
         };
-        let args = emit_launch_plan_with_paths(plan, qmp_port, tpm_sock_ref, firmware_paths);
+        let args = emit_launch_plan_full(plan, qmp_port, vnc_port, tpm_sock_ref, firmware_paths);
 
         Self::append_log(
             &self.logs,
@@ -422,6 +424,7 @@ impl PlannedVmLauncher for LocalVmProcessManager {
             ManagedVmProcess {
                 child,
                 qmp_port,
+                vnc_port,
                 paused: false,
                 swtpm: swtpm_process,
             },
@@ -431,6 +434,7 @@ impl PlannedVmLauncher for LocalVmProcessManager {
             vm_id: plan.vm_id.clone(),
             pid,
             qmp_port,
+            vnc_port,
         })
     }
 
@@ -683,6 +687,12 @@ impl VmProcessManager for LocalVmProcessManager {
             .lock()
             .ok()
             .and_then(|guard| guard.get(vm_id).copied())
+    }
+
+    fn vnc_port(&self, vm_id: &str) -> Option<u16> {
+        let mut guard = self.children.lock().ok()?;
+        Self::prune_exited(&mut guard, &self.logs, &self.exit_codes);
+        guard.get(vm_id)?.vnc_port
     }
 
     fn command_preview(

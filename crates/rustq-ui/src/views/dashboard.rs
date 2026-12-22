@@ -8,8 +8,8 @@ use rustq_core::{AcceleratorKind, BootOrder, FirmwareMode, GuestOsProfile, Netwo
 use crate::app::{RustQApp, VmDetailTab};
 use crate::compat_ui;
 use crate::components::{
-    ButtonVariant, Tone, banner, button, compact_button, compat_pill, field_row, icon, icon_button,
-    on_app, segmented_option, soft_panel, tactile_slider, toggle_card,
+    ButtonVariant, Tone, banner, button, compat_pill, field_row, icon, icon_button, on_app,
+    segmented_option, soft_panel, tactile_slider, toggle_card,
 };
 use crate::theme::{ThemePalette, Tokens};
 use crate::views::{NavRoute, advanced, network_logs, storage_snapshots};
@@ -544,191 +544,271 @@ fn render_stage_bezel(
                 )
             })
             // Center status content
-            .child(if !is_running && !is_paused {
-                div()
-                    .absolute()
-                    .inset_0()
-                    .bg(rgba(0x0C0C10BD))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(12.0))
-                    .child(
-                        div()
-                            .size(px(44.0))
-                            .rounded(px(12.0))
-                            .bg(rgba(0xFFFFFF0D))
-                            .border_1()
-                            .border_color(rgba(0xFFFFFF1A))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(icon(os_icon, px(22.0), os_accent)),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(13.0))
-                            .text_color(rgb(0xA1A1AA))
-                            .child(t.t("dashboard.stage_stopped_label").to_string()),
-                    )
-                    .child({
-                        let vm_id = vm.id.clone();
-                        button(
-                            if compact {
-                                "stage-compact-start"
-                            } else {
-                                "stage-simple-start"
-                            },
-                            format!("{} {}", t.t("dashboard.start_vm"), vm.name),
-                            Some("icons/play-fill.svg"),
-                            ButtonVariant::Primary,
-                            theme,
-                            on_app(cx, move |this, cx| this.start_vm(vm_id.clone(), cx)),
-                        )
-                    })
-                    .into_any_element()
-            } else {
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(10.0))
-                    .px(px(24.0))
-                    .child(
-                        div()
-                            .size(px(52.0))
-                            .rounded(px(14.0))
-                            .bg(rgba(0xFFFFFF12))
-                            .border_1()
-                            .border_color(rgba(0xFFFFFF22))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(icon(os_icon, px(26.0), os_accent)),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(14.0))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(rgb(0xF4F4F5))
-                            .child(vm.name.clone()),
-                    )
-                    .child(div().text_size(px(12.0)).text_color(rgb(0xA1A1AA)).child(
-                        if is_shutting_down {
-                            t.t("dashboard.status_shutting_down").to_string()
-                        } else if is_paused {
-                            t.t("dashboard.stage_paused_hint").to_string()
-                        } else {
-                            t.t("dashboard.stage_running_hint").to_string()
-                        },
-                    ))
-                    .into_any_element()
-            })
-            // Live embedded VNC/RFB framebuffer layer (transparent pass-through until first frame)
-            .when(is_running || is_paused, |el| {
-                el.child(div().absolute().inset_0().child(app.display_view.clone()))
-            })
-            // Floating action pill (Simple Mode when running/paused)
-            .when((is_running || is_paused) && !compact, |el| {
-                el.child(
+            .child({
+                let is_popped_out = app.is_vm_popped_out(&vm.id);
+                if !is_running && !is_paused {
                     div()
                         .absolute()
-                        .bottom(px(22.0))
-                        .left_0()
-                        .right_0()
+                        .inset_0()
+                        .bg(rgba(0x0C0C10BD))
                         .flex()
+                        .flex_col()
+                        .items_center()
                         .justify_center()
+                        .gap(px(12.0))
                         .child(
                             div()
-                                .occlude()
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .size(px(44.0))
+                                .rounded(px(12.0))
+                                .bg(rgba(0xFFFFFF0D))
+                                .border_1()
+                                .border_color(rgba(0xFFFFFF1A))
                                 .flex()
                                 .items_center()
-                                .gap(px(2.0))
-                                .px(px(5.0))
-                                .py(px(4.0))
-                                .rounded(Tokens::RADIUS_PILL)
-                                .bg(theme.pill_float_bg)
+                                .justify_center()
+                                .child(icon(os_icon, px(22.0), os_accent)),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(13.0))
+                                .text_color(rgb(0xA1A1AA))
+                                .child(t.t("dashboard.stage_stopped_label").to_string()),
+                        )
+                        .child({
+                            let vm_id = vm.id.clone();
+                            button(
+                                if compact {
+                                    "stage-compact-start"
+                                } else {
+                                    "stage-simple-start"
+                                },
+                                format!("{} {}", t.t("dashboard.start_vm"), vm.name),
+                                Some("icons/play-fill.svg"),
+                                ButtonVariant::Primary,
+                                theme,
+                                on_app(cx, move |this, cx| this.start_vm(vm_id.clone(), cx)),
+                            )
+                        })
+                        .into_any_element()
+                } else if is_popped_out {
+                    let vm_id_focus = vm.id.clone();
+                    let vm_id_reembed = vm.id.clone();
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(10.0))
+                        .px(px(24.0))
+                        .child(
+                            div()
+                                .size(px(52.0))
+                                .rounded(px(14.0))
+                                .bg(rgba(0xFFFFFF12))
                                 .border_1()
-                                .border_color(theme.pill_float_border)
-                                .shadow(theme.shadow_float_pill())
-                                .child(float_pill_btn(
-                                    "float-pause",
-                                    if is_paused {
-                                        "icons/play-fill.svg"
+                                .border_color(rgba(0xFFFFFF22))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(icon(os_icon, px(26.0), os_accent)),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(14.0))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(rgb(0xF4F4F5))
+                                .child(vm.name.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.0))
+                                .text_color(rgb(0xA1A1AA))
+                                .child(t.t("dashboard.popout_active_hint").to_string()),
+                        )
+                        .child(
+                            div()
+                                .mt(px(4.0))
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(button(
+                                    if compact {
+                                        "stage-compact-focus-popout"
                                     } else {
-                                        "icons/pause.svg"
+                                        "stage-simple-focus-popout"
                                     },
-                                    if is_paused {
-                                        t.t("dashboard.resume_vm").to_string()
-                                    } else {
-                                        t.t("dashboard.pause_vm").to_string()
-                                    },
-                                    pill_fg,
-                                    float_btn_hover,
-                                    {
-                                        let vm_id = vm.id.clone();
-                                        on_app(cx, move |this, cx| {
-                                            this.pause_or_resume_vm(vm_id.clone(), cx);
-                                        })
-                                    },
-                                ))
-                                .child(float_pill_btn(
-                                    "float-shutdown",
-                                    "icons/power.svg",
-                                    if is_shutting_down {
-                                        t.t("dashboard.force_stop_vm").to_string()
-                                    } else {
-                                        t.t("dashboard.shutdown_acpi").to_string()
-                                    },
-                                    if is_shutting_down {
-                                        theme.danger
-                                    } else {
-                                        pill_fg
-                                    },
-                                    float_btn_hover,
-                                    {
-                                        let vm_id = vm.id.clone();
-                                        on_app(cx, move |this, cx| {
-                                            if is_shutting_down {
-                                                this.stop_vm(vm_id.clone(), cx);
-                                            } else {
-                                                this.shutdown_vm_acpi(vm_id.clone(), cx);
-                                            }
-                                        })
-                                    },
-                                ))
-                                .child(float_pill_btn(
-                                    "float-snapshot",
-                                    "icons/camera.svg",
-                                    t.t("dashboard.tab_snapshots").to_string(),
-                                    pill_fg,
-                                    float_btn_hover,
-                                    on_app(cx, |this, cx| {
-                                        if !this.saved_settings.advanced_mode {
-                                            this.toggle_advanced_mode(cx);
-                                        }
-                                        this.set_vm_tab(VmDetailTab::Snapshots, cx);
+                                    t.t("dashboard.focus_popout_window").to_string(),
+                                    Some("icons/monitor.svg"),
+                                    ButtonVariant::Primary,
+                                    theme,
+                                    on_app(cx, move |this, cx| {
+                                        this.open_vm_display(vm_id_focus.clone(), cx);
                                     }),
                                 ))
-                                .child(float_pill_btn(
-                                    "float-force-stop",
-                                    "icons/refresh-cw.svg",
-                                    t.t("dashboard.reset_qmp").to_string(),
-                                    pill_fg,
-                                    float_btn_hover,
-                                    {
-                                        let vm_id = vm.id.clone();
-                                        on_app(cx, move |this, cx| {
-                                            this.reset_vm_qmp(vm_id.clone(), cx);
-                                        })
+                                .child(button(
+                                    if compact {
+                                        "stage-compact-reembed"
+                                    } else {
+                                        "stage-simple-reembed"
                                     },
+                                    t.t("dashboard.reembed_display").to_string(),
+                                    None,
+                                    ButtonVariant::Secondary,
+                                    theme,
+                                    on_app(cx, move |this, cx| {
+                                        this.close_popout_window(&vm_id_reembed, cx);
+                                    }),
                                 )),
-                        ),
-                )
-            }),
+                        )
+                        .into_any_element()
+                } else {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(10.0))
+                        .px(px(24.0))
+                        .child(
+                            div()
+                                .size(px(52.0))
+                                .rounded(px(14.0))
+                                .bg(rgba(0xFFFFFF12))
+                                .border_1()
+                                .border_color(rgba(0xFFFFFF22))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(icon(os_icon, px(26.0), os_accent)),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(14.0))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(rgb(0xF4F4F5))
+                                .child(vm.name.clone()),
+                        )
+                        .child(div().text_size(px(12.0)).text_color(rgb(0xA1A1AA)).child(
+                            if is_shutting_down {
+                                t.t("dashboard.status_shutting_down").to_string()
+                            } else if is_paused {
+                                t.t("dashboard.stage_paused_hint").to_string()
+                            } else {
+                                t.t("dashboard.stage_running_hint").to_string()
+                            },
+                        ))
+                        .into_any_element()
+                }
+            })
+            // Live embedded VNC/RFB framebuffer layer (paused while popped out into its own window)
+            .when(
+                (is_running || is_paused) && !app.is_vm_popped_out(&vm.id),
+                |el| el.child(div().absolute().inset_0().child(app.display_view.clone())),
+            )
+            // Floating action pill (Simple Mode when running/paused and embedded)
+            .when(
+                (is_running || is_paused) && !compact && !app.is_vm_popped_out(&vm.id),
+                |el| {
+                    el.child(
+                        div()
+                            .absolute()
+                            .bottom(px(22.0))
+                            .left_0()
+                            .right_0()
+                            .flex()
+                            .justify_center()
+                            .child(
+                                div()
+                                    .occlude()
+                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                        cx.stop_propagation()
+                                    })
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(2.0))
+                                    .px(px(5.0))
+                                    .py(px(4.0))
+                                    .rounded(Tokens::RADIUS_PILL)
+                                    .bg(theme.pill_float_bg)
+                                    .border_1()
+                                    .border_color(theme.pill_float_border)
+                                    .shadow(theme.shadow_float_pill())
+                                    .child(float_pill_btn(
+                                        "float-pause",
+                                        if is_paused {
+                                            "icons/play-fill.svg"
+                                        } else {
+                                            "icons/pause.svg"
+                                        },
+                                        if is_paused {
+                                            t.t("dashboard.resume_vm").to_string()
+                                        } else {
+                                            t.t("dashboard.pause_vm").to_string()
+                                        },
+                                        pill_fg,
+                                        float_btn_hover,
+                                        {
+                                            let vm_id = vm.id.clone();
+                                            on_app(cx, move |this, cx| {
+                                                this.pause_or_resume_vm(vm_id.clone(), cx);
+                                            })
+                                        },
+                                    ))
+                                    .child(float_pill_btn(
+                                        "float-shutdown",
+                                        "icons/power.svg",
+                                        if is_shutting_down {
+                                            t.t("dashboard.force_stop_vm").to_string()
+                                        } else {
+                                            t.t("dashboard.shutdown_acpi").to_string()
+                                        },
+                                        if is_shutting_down {
+                                            theme.danger
+                                        } else {
+                                            pill_fg
+                                        },
+                                        float_btn_hover,
+                                        {
+                                            let vm_id = vm.id.clone();
+                                            on_app(cx, move |this, cx| {
+                                                if is_shutting_down {
+                                                    this.stop_vm(vm_id.clone(), cx);
+                                                } else {
+                                                    this.shutdown_vm_acpi(vm_id.clone(), cx);
+                                                }
+                                            })
+                                        },
+                                    ))
+                                    .child(float_pill_btn(
+                                        "float-snapshot",
+                                        "icons/camera.svg",
+                                        t.t("dashboard.tab_snapshots").to_string(),
+                                        pill_fg,
+                                        float_btn_hover,
+                                        on_app(cx, |this, cx| {
+                                            if !this.saved_settings.advanced_mode {
+                                                this.toggle_advanced_mode(cx);
+                                            }
+                                            this.set_vm_tab(VmDetailTab::Snapshots, cx);
+                                        }),
+                                    ))
+                                    .child(float_pill_btn(
+                                        "float-force-stop",
+                                        "icons/refresh-cw.svg",
+                                        t.t("dashboard.reset_qmp").to_string(),
+                                        pill_fg,
+                                        float_btn_hover,
+                                        {
+                                            let vm_id = vm.id.clone();
+                                            on_app(cx, move |this, cx| {
+                                                this.reset_vm_qmp(vm_id.clone(), cx);
+                                            })
+                                        },
+                                    )),
+                            ),
+                    )
+                },
+            ),
     )
 }
 
@@ -2224,147 +2304,5 @@ pub fn render_dashboard(
         .when(app.quick_specs_popover_open && !is_advanced, |el| {
             el.child(render_quick_specs_popover(app, &vm, theme, cx))
         })
-        .into_any_element()
-}
-
-/// Full-window embedded VM console with a minimal 36px top control bar.
-pub fn render_expanded_display(
-    app: &RustQApp,
-    theme: &ThemePalette,
-    cx: &mut Context<RustQApp>,
-) -> impl IntoElement {
-    let t = &app.translator;
-    let Some(vm) = app.selected_vm() else {
-        return div().size_full().into_any_element();
-    };
-    let is_paused = app.paused_vm_ids.contains(&vm.id);
-    let is_shutting_down = app.shutting_down_vm_ids.contains(&vm.id);
-    let vm_id_pause = vm.id.clone();
-    let vm_id_shutdown = vm.id.clone();
-    let dot_color = if is_paused {
-        theme.warning
-    } else {
-        theme.success
-    };
-
-    div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_h_0()
-        .w_full()
-        .bg(rgb(0x090A0E))
-        .child(
-            div()
-                .h(px(36.0))
-                .flex_shrink_0()
-                .px(px(12.0))
-                .bg(theme.surface)
-                .border_b_1()
-                .border_color(theme.border)
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(10.0))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(10.0))
-                        .min_w_0()
-                        .child(compact_button(
-                            "expanded-display-back",
-                            format!("← {}", t.t("dashboard.back_to_dashboard")),
-                            None,
-                            ButtonVariant::Secondary,
-                            theme,
-                            on_app(cx, |this, cx| this.exit_expanded_display(cx)),
-                        ))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(7.0))
-                                .min_w_0()
-                                .child(
-                                    div()
-                                        .size(px(6.0))
-                                        .rounded(Tokens::RADIUS_PILL)
-                                        .bg(dot_color)
-                                        .flex_shrink_0(),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(13.0))
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(theme.text_primary)
-                                        .truncate()
-                                        .child(vm.name.clone()),
-                                ),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .flex_shrink_0()
-                        .child(compact_button(
-                            "expanded-display-cad",
-                            t.t("dashboard.send_ctrl_alt_del").to_string(),
-                            None,
-                            ButtonVariant::Secondary,
-                            theme,
-                            on_app(cx, |this, cx| this.send_ctrl_alt_del(cx)),
-                        ))
-                        .child(compact_button(
-                            "expanded-display-pause",
-                            if is_paused {
-                                t.t("dashboard.resume_vm").to_string()
-                            } else {
-                                t.t("dashboard.pause_vm").to_string()
-                            },
-                            Some(if is_paused {
-                                "icons/play-fill.svg"
-                            } else {
-                                "icons/pause.svg"
-                            }),
-                            ButtonVariant::Secondary,
-                            theme,
-                            on_app(cx, move |this, cx| {
-                                this.pause_or_resume_vm(vm_id_pause.clone(), cx);
-                            }),
-                        ))
-                        .child(compact_button(
-                            "expanded-display-shutdown",
-                            if is_shutting_down {
-                                t.t("dashboard.force_stop_vm").to_string()
-                            } else {
-                                t.t("dashboard.shutdown_acpi").to_string()
-                            },
-                            Some("icons/power.svg"),
-                            if is_shutting_down {
-                                ButtonVariant::Danger
-                            } else {
-                                ButtonVariant::Secondary
-                            },
-                            theme,
-                            on_app(cx, move |this, cx| {
-                                if is_shutting_down {
-                                    this.stop_vm(vm_id_shutdown.clone(), cx);
-                                } else {
-                                    this.shutdown_vm_acpi(vm_id_shutdown.clone(), cx);
-                                }
-                            }),
-                        )),
-                ),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .child(app.display_view.clone()),
-        )
         .into_any_element()
 }

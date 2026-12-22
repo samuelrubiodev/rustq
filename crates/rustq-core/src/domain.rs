@@ -705,6 +705,17 @@ pub enum VmRunState {
     Paused,
 }
 
+/// Where the guest VM graphical console is presented when running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DisplayWindowMode {
+    /// QEMU runs headless (`-display none`) and the console is rendered and controlled inside RustQ.
+    #[default]
+    Embedded,
+    /// QEMU opens its native host window (`sdl`/`gtk`/`cocoa`) alongside the embedded preview.
+    ExternalQemu,
+}
+
 /// Runtime metadata for a live QEMU process started by RustQ.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VmProcessInfo {
@@ -712,6 +723,7 @@ pub struct VmProcessInfo {
     pub pid: u32,
     pub qmp_port: Option<u16>,
     pub vnc_port: Option<u16>,
+    pub display_mode: DisplayWindowMode,
 }
 
 /// Secondary virtual data disk attached to a virtual machine.

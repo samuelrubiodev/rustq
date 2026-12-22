@@ -3,7 +3,8 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::domain::{
-    AcceleratorKind, AppLanguage, DiskFormat, Resolution, RuntimeInstallLocation, ThemeMode,
+    AcceleratorKind, AppLanguage, DiskFormat, DisplayWindowMode, Resolution,
+    RuntimeInstallLocation, ThemeMode,
 };
 use crate::error::{CoreError, CoreResult};
 
@@ -44,6 +45,9 @@ pub struct AppSettings {
     /// Where RustQ downloads and stores the managed portable QEMU runtime.
     #[serde(default)]
     pub runtime_install_location: RuntimeInstallLocation,
+    /// Where running VM consoles are presented (`embedded` inside RustQ or `external_qemu`).
+    #[serde(default)]
+    pub display_window_mode: DisplayWindowMode,
 }
 
 impl Default for AppSettings {
@@ -64,6 +68,7 @@ impl Default for AppSettings {
             advanced_mode: false,
             strict_compat_policy: false,
             runtime_install_location: RuntimeInstallLocation::Persistent,
+            display_window_mode: DisplayWindowMode::Embedded,
         }
     }
 }

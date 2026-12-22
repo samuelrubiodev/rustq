@@ -2,9 +2,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::domain::{
-    AcceleratorKind, AppDirectories, DiskFormat, DiskInfo, HostCapabilities, QemuDetectionReport,
-    QemuInstallation, RuntimeInstallLocation, RuntimeInstallPlan, RuntimeInstallStage,
-    VmProcessInfo, VmRunState, VmSnapshot, VmSpec,
+    AcceleratorKind, AppDirectories, DiskFormat, DiskInfo, DisplayWindowMode, HostCapabilities,
+    QemuDetectionReport, QemuInstallation, RuntimeInstallLocation, RuntimeInstallPlan,
+    RuntimeInstallStage, VmProcessInfo, VmRunState, VmSnapshot, VmSpec,
 };
 use crate::error::CoreResult;
 use crate::settings::AppSettings;
@@ -35,6 +35,12 @@ pub trait PlatformProvider: Send + Sync {
     fn open_in_file_manager(&self, _path: &Path) -> CoreResult<()> {
         Err(crate::CoreError::Platform(
             "opening file manager is not supported on this platform".into(),
+        ))
+    }
+    /// Brings the main native OS window belonging to `pid` to the foreground.
+    fn focus_window_by_pid(&self, _pid: u32) -> CoreResult<()> {
+        Err(crate::CoreError::Platform(
+            "focusing an external window by PID is not supported on this platform".into(),
         ))
     }
 }
@@ -142,6 +148,14 @@ pub trait VmProcessManager: Send + Sync {
     /// Returns the local loopback VNC TCP port (`>= 5900`) for a running VM, if enabled.
     fn vnc_port(&self, _vm_id: &str) -> Option<u16> {
         None
+    }
+    /// Returns the live OS process ID for a running VM, if running.
+    fn pid(&self, _vm_id: &str) -> Option<u32> {
+        None
+    }
+    /// Returns the effective display presentation mode a running VM was launched with.
+    fn display_mode(&self, _vm_id: &str) -> DisplayWindowMode {
+        DisplayWindowMode::Embedded
     }
     fn command_preview(
         &self,

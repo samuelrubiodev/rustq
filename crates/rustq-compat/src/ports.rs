@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
-use rustq_core::{Architecture, CoreResult, QemuInstallation, VmProcessInfo, VmSpec};
+use rustq_core::{
+    Architecture, CoreResult, DisplayWindowMode, QemuInstallation, VmProcessInfo, VmSpec,
+};
 
 use crate::diagnostics::{DiagnosisReport, ExecutionSnapshot};
 use crate::facts::{HostFacts, IsoFacts, QemuFacts};
@@ -61,6 +63,15 @@ pub trait PlannedVmLauncher: Send + Sync {
         installation: &QemuInstallation,
         plan: &LaunchPlan,
     ) -> CoreResult<VmProcessInfo>;
+
+    fn start_with_plan_mode(
+        &self,
+        installation: &QemuInstallation,
+        plan: &LaunchPlan,
+        _display_mode: DisplayWindowMode,
+    ) -> CoreResult<VmProcessInfo> {
+        self.start_with_plan(installation, plan)
+    }
 
     fn preview_plan(
         &self,

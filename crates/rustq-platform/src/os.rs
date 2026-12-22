@@ -364,9 +364,136 @@ pub fn open_in_file_manager(path: &Path) -> CoreResult<()> {
     }
 }
 
+/// Restores (if minimized) and brings to the foreground the native window owned by `pid`.
+///
+/// Uses safe OS subprocess helpers so the crate remains 100% `#![forbid(unsafe_code)]`.
+pub fn focus_window_by_pid(pid: u32) -> CoreResult<()> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let script = format!(
+            "$p = Get-Process -Id {pid} -ErrorAction Stop; \
+             $h = $p.MainWindowHandle; \
+             $focused = $false; \
+             if ($h -ne [IntPtr]::Zero) {{ \
+                 Add-Type -Namespace RustQ -Name Win32 -MemberDefinition @'\n\
+[DllImport(\"user32.dll\")] public static extern bool IsIconic(IntPtr hWnd);\n\
+[DllImport(\"user32.dll\")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);\n\
+[DllImport(\"user32.dll\")] public static extern bool SetForegroundWindow(IntPtr hWnd);\n\
+'@; \
+                 if ([RustQ.Win32]::IsIconic($h)) {{ [void][RustQ.Win32]::ShowWindow($h, 9) }}; \
+                 $focused = [RustQ.Win32]::SetForegroundWindow($h); \
+             }}; \
+             if (-not $focused) {{ \
+                 $shell = New-Object -ComObject WScript.Shell; \
+                 $focused = $shell.AppActivate({pid}); \
+             }}; \
+             if (-not $focused) {{ exit 1 }}"
+        );
+
+        let output = std::process::Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                &script,
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map_err(|err| {
+                CoreError::Platform(format!(
+                    "failed to invoke PowerShell to focus window (pid {pid}): {err}"
+                ))
+            })?;
+
+        if output.status.success() {
+            Ok(())
+        } else {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            let detail = if stderr.is_empty() {
+                format!("exit status {}", output.status)
+            } else {
+                stderr
+            };
+            Err(CoreError::Platform(format!(
+                "could not focus window for process {pid}: {detail}"
+            )))
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let script = format!(
+            "tell application \"System Events\" to set frontmost of first process whose unix id is {pid} to true"
+        );
+        let output = std::process::Command::new("osascript")
+            .args(["-e", &script])
+            .output()
+            .map_err(|err| {
+                CoreError::Platform(format!(
+                    "failed to invoke osascript to focus window (pid {pid}): {err}"
+                ))
+            })?;
+
+        if output.status.success() {
+            Ok(())
+        } else {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            let detail = if stderr.is_empty() {
+                format!("exit status {}", output.status)
+            } else {
+                stderr
+            };
+            Err(CoreError::Platform(format!(
+                "could not focus window for process {pid}: {detail}"
+            )))
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let pid_str = pid.to_string();
+        let output = std::process::Command::new("xdotool")
+            .args(["search", "--pid", &pid_str, "windowactivate"])
+            .output()
+            .map_err(|err| {
+                CoreError::Platform(format!(
+                    "could not focus window for process {pid}: xdotool is unavailable ({err}). On Wayland or minimal environments, switch to the QEMU window manually."
+                ))
+            })?;
+
+        if output.status.success() {
+            Ok(())
+        } else {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            let detail = if stderr.is_empty() {
+                format!("exit status {}", output.status)
+            } else {
+                stderr
+            };
+            Err(CoreError::Platform(format!(
+                "could not focus window for process {pid} via xdotool ({detail}). Under Wayland, window activation may be restricted by the compositor."
+            )))
+        }
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        Err(CoreError::Platform(format!(
+            "focusing external window (pid {pid}) is not supported on this platform"
+        )))
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{open_in_file_manager, parse_reg_query_sz, resolve_folder_target};
+    use super::{
+        focus_window_by_pid, open_in_file_manager, parse_reg_query_sz, resolve_folder_target,
+    };
 
     #[test]
     fn parses_windows_reg_query_processor_name() {
@@ -392,5 +519,10 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let missing = dir.path().join("does-not-exist").join("disk.qcow2");
         assert!(open_in_file_manager(&missing).is_err());
+    }
+
+    #[test]
+    fn focus_window_by_pid_errors_gracefully_for_invalid_pid() {
+        assert!(focus_window_by_pid(u32::MAX).is_err());
     }
 }

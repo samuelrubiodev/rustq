@@ -11,6 +11,7 @@ use rustq_compat::{HostFacts, HostFactsProvider};
 use rustq_core::{AppDirectories, CoreError, CoreResult, HostCapabilities, PlatformProvider};
 
 pub use catalog::TomlMachineCatalog;
+pub use os::focus_window_by_pid;
 pub use paths::{
     PORTABLE_FLAG_FILE, ensure_directories, resolve_directories, resolve_persistent_runtime_dir,
     resolve_portable_runtime_dir,
@@ -131,6 +132,10 @@ impl PlatformProvider for HostPlatform {
 
     fn open_in_file_manager(&self, path: &Path) -> CoreResult<()> {
         os::open_in_file_manager(path)
+    }
+
+    fn focus_window_by_pid(&self, pid: u32) -> CoreResult<()> {
+        os::focus_window_by_pid(pid)
     }
 }
 

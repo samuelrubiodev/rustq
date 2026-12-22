@@ -12,11 +12,13 @@ use rustq_compat::{
     PolicyMode, ProbeCompleteness, QemuFacts, SemVer, TpmBackendBits, TpmPlan,
 };
 use rustq_core::{
-    AcceleratorKind, Architecture, CoreError, CoreResult, PlatformProvider, QemuInstallation,
-    VmProcessInfo, VmProcessManager, VmRunState, VmSpec,
+    AcceleratorKind, Architecture, CoreError, CoreResult, DisplayWindowMode, PlatformProvider,
+    QemuInstallation, VmProcessInfo, VmProcessManager, VmRunState, VmSpec,
 };
 
-use crate::emit::{EmittedFirmwarePaths, emit_launch_plan_full, emit_launch_plan_with_paths};
+use crate::emit::{
+    EmittedFirmwarePaths, emit_launch_plan_with_display_mode, emit_launch_plan_with_paths,
+};
 use crate::firmware::OvmfLocator;
 use crate::qmp::{QmpClient, allocate_vnc_port};
 use crate::tpm::{SwtpmLocator, SwtpmProcess};
@@ -28,6 +30,7 @@ struct ManagedVmProcess {
     child: Child,
     qmp_port: Option<u16>,
     vnc_port: Option<u16>,
+    display_mode: DisplayWindowMode,
     paused: bool,
     swtpm: Option<SwtpmProcess>,
 }
@@ -267,6 +270,15 @@ impl PlannedVmLauncher for LocalVmProcessManager {
         installation: &QemuInstallation,
         plan: &LaunchPlan,
     ) -> CoreResult<VmProcessInfo> {
+        self.start_with_plan_mode(installation, plan, DisplayWindowMode::Embedded)
+    }
+
+    fn start_with_plan_mode(
+        &self,
+        installation: &QemuInstallation,
+        plan: &LaunchPlan,
+        display_mode: DisplayWindowMode,
+    ) -> CoreResult<VmProcessInfo> {
         let mut guard = self
             .children
             .lock()
@@ -386,7 +398,14 @@ impl PlannedVmLauncher for LocalVmProcessManager {
             nvram_path: nvram_path.as_deref(),
             assist_iso_path: assist_iso_path.as_deref(),
         };
-        let args = emit_launch_plan_full(plan, qmp_port, vnc_port, tpm_sock_ref, firmware_paths);
+        let args = emit_launch_plan_with_display_mode(
+            plan,
+            qmp_port,
+            vnc_port,
+            tpm_sock_ref,
+            firmware_paths,
+            display_mode,
+        );
 
         Self::append_log(
             &self.logs,
@@ -425,6 +444,7 @@ impl PlannedVmLauncher for LocalVmProcessManager {
                 child,
                 qmp_port,
                 vnc_port,
+                display_mode,
                 paused: false,
                 swtpm: swtpm_process,
             },
@@ -435,6 +455,7 @@ impl PlannedVmLauncher for LocalVmProcessManager {
             pid,
             qmp_port,
             vnc_port,
+            display_mode,
         })
     }
 
@@ -693,6 +714,23 @@ impl VmProcessManager for LocalVmProcessManager {
         let mut guard = self.children.lock().ok()?;
         Self::prune_exited(&mut guard, &self.logs, &self.exit_codes);
         guard.get(vm_id)?.vnc_port
+    }
+
+    fn pid(&self, vm_id: &str) -> Option<u32> {
+        let mut guard = self.children.lock().ok()?;
+        Self::prune_exited(&mut guard, &self.logs, &self.exit_codes);
+        guard.get(vm_id).map(|proc| proc.child.id())
+    }
+
+    fn display_mode(&self, vm_id: &str) -> DisplayWindowMode {
+        let Ok(mut guard) = self.children.lock() else {
+            return DisplayWindowMode::Embedded;
+        };
+        Self::prune_exited(&mut guard, &self.logs, &self.exit_codes);
+        guard
+            .get(vm_id)
+            .map(|proc| proc.display_mode)
+            .unwrap_or(DisplayWindowMode::Embedded)
     }
 
     fn command_preview(

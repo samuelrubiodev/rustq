@@ -456,6 +456,7 @@ impl RustQApp {
 
         let plan = resolution.plan.clone();
         let launcher = self.compat.planned_launcher.clone();
+        let display_mode = self.saved_settings.display_window_mode;
         let vm_id_owned = vm_id.to_string();
         let candidate_label = describe_recovery_mutation(&candidate.mutation, &self.translator);
 
@@ -477,10 +478,12 @@ impl RustQApp {
         cx.notify();
 
         cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { launcher.start_with_plan(&installation, &plan) })
-                .await;
+            let result =
+                cx.background_executor()
+                    .spawn(async move {
+                        launcher.start_with_plan_mode(&installation, &plan, display_mode)
+                    })
+                    .await;
 
             let _ = this.update(cx, |app, cx| {
                 match result {

@@ -1,7 +1,7 @@
 use gpui::{Context, IntoElement, SharedString, div, prelude::*, px};
 use rustq_core::{
-    AcceleratorKind, AppLanguage, DiskFormat, GUEST_RESOLUTION_PRESETS, ThemeMode,
-    WINDOW_RESOLUTION_PRESETS,
+    AcceleratorKind, AppLanguage, DiskFormat, DisplayWindowMode, GUEST_RESOLUTION_PRESETS,
+    ThemeMode, WINDOW_RESOLUTION_PRESETS,
 };
 
 use crate::app::{RustQApp, SettingsTab};
@@ -234,6 +234,40 @@ fn render_general_tab(
                 on_app(cx, |this, cx| {
                     this.update_draft(|s| s.advanced_mode = !s.advanced_mode, cx);
                 }),
+            ),
+            false,
+            theme,
+        ))
+        .child(settings_row(
+            t.t("settings.display_mode_label").to_string(),
+            t.t("settings.display_mode_desc").to_string(),
+            seg_inline(theme).children(
+                [DisplayWindowMode::Embedded, DisplayWindowMode::ExternalQemu]
+                    .into_iter()
+                    .map(|mode| {
+                        let ent = entity.clone();
+                        let (id, label) = match mode {
+                            DisplayWindowMode::Embedded => (
+                                "display-mode-embedded",
+                                t.t("settings.display_mode_embedded").to_string(),
+                            ),
+                            DisplayWindowMode::ExternalQemu => (
+                                "display-mode-external",
+                                t.t("settings.display_mode_external").to_string(),
+                            ),
+                        };
+                        seg_inline_option(
+                            SharedString::from(id),
+                            label,
+                            draft.display_window_mode == mode,
+                            theme,
+                            move |_, cx| {
+                                ent.update(cx, |this, cx| {
+                                    this.update_draft(|s| s.display_window_mode = mode, cx);
+                                });
+                            },
+                        )
+                    }),
             ),
             false,
             theme,

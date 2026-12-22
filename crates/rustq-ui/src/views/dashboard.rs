@@ -8,8 +8,8 @@ use rustq_core::{AcceleratorKind, BootOrder, FirmwareMode, GuestOsProfile, Netwo
 use crate::app::{RustQApp, VmDetailTab};
 use crate::compat_ui;
 use crate::components::{
-    ButtonVariant, Tone, banner, button, compat_pill, field_row, icon, icon_button, on_app,
-    segmented_option, soft_panel, tactile_slider, toggle_card,
+    ButtonVariant, Tone, banner, button, compact_button, compat_pill, field_row, icon, icon_button,
+    on_app, segmented_option, soft_panel, tactile_slider, toggle_card,
 };
 use crate::theme::{ThemePalette, Tokens};
 use crate::views::{NavRoute, advanced, network_logs, storage_snapshots};
@@ -148,7 +148,6 @@ fn render_vm_header(
     };
 
     let iso_count = vm.iso_path.as_ref().map(|_| 1usize);
-    let open_display_notice = t.t("dashboard.external_display_notice").to_string();
 
     div()
         .min_h(Tokens::HEADER_MIN_HEIGHT)
@@ -275,6 +274,7 @@ fn render_vm_header(
                     )
                     .into_any_element()
                 } else if is_running {
+                    let vm_id = vm.id.clone();
                     button(
                         "simple-primary-display",
                         t.t("dashboard.open_display").to_string(),
@@ -282,11 +282,7 @@ fn render_vm_header(
                         ButtonVariant::Primary,
                         theme,
                         on_app(cx, move |this, cx| {
-                            this.dashboard_notice = Some(crate::app::FeedbackNotice {
-                                message: open_display_notice.clone(),
-                                tone: Tone::Info,
-                            });
-                            cx.notify();
+                            this.open_vm_display(vm_id.clone(), cx);
                         }),
                     )
                     .into_any_element()
@@ -353,20 +349,19 @@ fn render_vm_header(
                             }
                         }),
                     ))
-                    .child(button(
-                        "adv-hdr-display",
-                        t.t("dashboard.open_display").to_string(),
-                        Some("icons/monitor.svg"),
-                        ButtonVariant::Primary,
-                        theme,
-                        on_app(cx, move |this, cx| {
-                            this.dashboard_notice = Some(crate::app::FeedbackNotice {
-                                message: open_display_notice.clone(),
-                                tone: Tone::Info,
-                            });
-                            cx.notify();
-                        }),
-                    ))
+                    .child({
+                        let vm_id_display = vm.id.clone();
+                        button(
+                            "adv-hdr-display",
+                            t.t("dashboard.open_display").to_string(),
+                            Some("icons/monitor.svg"),
+                            ButtonVariant::Primary,
+                            theme,
+                            on_app(cx, move |this, cx| {
+                                this.open_vm_display(vm_id_display.clone(), cx);
+                            }),
+                        )
+                    })
                 })
                 .when(!is_running && !is_paused, |el| {
                     let vm_id = vm.id.clone();
@@ -2183,5 +2178,147 @@ pub fn render_dashboard(
         .when(app.quick_specs_popover_open && !is_advanced, |el| {
             el.child(render_quick_specs_popover(app, &vm, theme, cx))
         })
+        .into_any_element()
+}
+
+/// Full-window embedded VM console with a minimal 36px top control bar.
+pub fn render_expanded_display(
+    app: &RustQApp,
+    theme: &ThemePalette,
+    cx: &mut Context<RustQApp>,
+) -> impl IntoElement {
+    let t = &app.translator;
+    let Some(vm) = app.selected_vm() else {
+        return div().size_full().into_any_element();
+    };
+    let is_paused = app.paused_vm_ids.contains(&vm.id);
+    let is_shutting_down = app.shutting_down_vm_ids.contains(&vm.id);
+    let vm_id_pause = vm.id.clone();
+    let vm_id_shutdown = vm.id.clone();
+    let dot_color = if is_paused {
+        theme.warning
+    } else {
+        theme.success
+    };
+
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .bg(rgb(0x090A0E))
+        .child(
+            div()
+                .h(px(36.0))
+                .flex_shrink_0()
+                .px(px(12.0))
+                .bg(theme.surface)
+                .border_b_1()
+                .border_color(theme.border)
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(10.0))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.0))
+                        .min_w_0()
+                        .child(compact_button(
+                            "expanded-display-back",
+                            format!("← {}", t.t("dashboard.back_to_dashboard")),
+                            None,
+                            ButtonVariant::Secondary,
+                            theme,
+                            on_app(cx, |this, cx| this.exit_expanded_display(cx)),
+                        ))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(7.0))
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .size(px(6.0))
+                                        .rounded(Tokens::RADIUS_PILL)
+                                        .bg(dot_color)
+                                        .flex_shrink_0(),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(13.0))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(theme.text_primary)
+                                        .truncate()
+                                        .child(vm.name.clone()),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .flex_shrink_0()
+                        .child(compact_button(
+                            "expanded-display-cad",
+                            t.t("dashboard.send_ctrl_alt_del").to_string(),
+                            None,
+                            ButtonVariant::Secondary,
+                            theme,
+                            on_app(cx, |this, cx| this.send_ctrl_alt_del(cx)),
+                        ))
+                        .child(compact_button(
+                            "expanded-display-pause",
+                            if is_paused {
+                                t.t("dashboard.resume_vm").to_string()
+                            } else {
+                                t.t("dashboard.pause_vm").to_string()
+                            },
+                            Some(if is_paused {
+                                "icons/play-fill.svg"
+                            } else {
+                                "icons/pause.svg"
+                            }),
+                            ButtonVariant::Secondary,
+                            theme,
+                            on_app(cx, move |this, cx| {
+                                this.pause_or_resume_vm(vm_id_pause.clone(), cx);
+                            }),
+                        ))
+                        .child(compact_button(
+                            "expanded-display-shutdown",
+                            if is_shutting_down {
+                                t.t("dashboard.force_stop_vm").to_string()
+                            } else {
+                                t.t("dashboard.shutdown_acpi").to_string()
+                            },
+                            Some("icons/power.svg"),
+                            if is_shutting_down {
+                                ButtonVariant::Danger
+                            } else {
+                                ButtonVariant::Secondary
+                            },
+                            theme,
+                            on_app(cx, move |this, cx| {
+                                if is_shutting_down {
+                                    this.stop_vm(vm_id_shutdown.clone(), cx);
+                                } else {
+                                    this.shutdown_vm_acpi(vm_id_shutdown.clone(), cx);
+                                }
+                            }),
+                        )),
+                ),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .child(app.display_view.clone()),
+        )
         .into_any_element()
 }

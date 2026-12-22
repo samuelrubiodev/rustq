@@ -6,10 +6,13 @@
 
 #![forbid(unsafe_code)]
 
+pub mod keysym;
 pub mod rfb;
 
+pub use keysym::{gpui_key_to_x11_keysym, send_ctrl_alt_del};
+
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
@@ -18,6 +21,10 @@ use thiserror::Error;
 
 /// Default preview frame rate (8 FPS = 125 ms interval).
 pub const DEFAULT_TARGET_FPS: u32 = 8;
+/// Minimum active target frame rate for [`VncDisplaySession::set_target_fps`].
+pub const MIN_TARGET_FPS: u32 = 1;
+/// Maximum interactive target frame rate (60 FPS).
+pub const MAX_TARGET_FPS: u32 = 60;
 
 /// Optional callback invoked when a new frame or connection state is published.
 pub type NotifyCallback = Box<dyn Fn() + Send + 'static>;
@@ -115,6 +122,8 @@ pub struct VncDisplaySession {
     generation: Arc<AtomicU64>,
     connection_state: Arc<Mutex<DisplayConnectionState>>,
     stop: Arc<AtomicBool>,
+    target_fps: Arc<AtomicU32>,
+    writer: Arc<rfb::SharedWriter>,
     cmd_tx: Sender<DisplayCommand>,
     worker: Option<JoinHandle<()>>,
 }
@@ -138,6 +147,8 @@ impl VncDisplaySession {
         let generation = Arc::new(AtomicU64::new(0));
         let connection_state = Arc::new(Mutex::new(DisplayConnectionState::Connecting));
         let stop = Arc::new(AtomicBool::new(false));
+        let target_fps = Arc::new(AtomicU32::new(target_fps.min(MAX_TARGET_FPS)));
+        let writer = Arc::new(rfb::SharedWriter::new());
         let (cmd_tx, cmd_rx) = mpsc::channel();
 
         let shared = rfb::SharedSessionState {
@@ -145,13 +156,15 @@ impl VncDisplaySession {
             generation: Arc::clone(&generation),
             connection_state: Arc::clone(&connection_state),
             stop: Arc::clone(&stop),
+            target_fps: Arc::clone(&target_fps),
+            writer: Arc::clone(&writer),
             on_notify,
         };
 
         let worker = thread::Builder::new()
             .name("rustq-display-rfb".to_owned())
             .spawn(move || {
-                rfb::run_session(addr, target_fps, shared, cmd_rx);
+                rfb::run_session(addr, shared, cmd_rx);
             })
             .expect("failed to spawn rustq-display RFB worker thread");
 
@@ -160,6 +173,8 @@ impl VncDisplaySession {
             generation,
             connection_state,
             stop,
+            target_fps,
+            writer,
             cmd_tx,
             worker: Some(worker),
         }
@@ -183,11 +198,69 @@ impl VncDisplaySession {
         *lock_unpoisoned(&self.connection_state)
     }
 
-    /// Sends a command to the background RFB worker thread.
+    /// Returns the currently configured target frame rate.
+    #[must_use]
+    pub fn target_fps(&self) -> u32 {
+        self.target_fps.load(Ordering::Acquire)
+    }
+
+    /// Dynamically updates the target frame rate (clamped to `1..=60` FPS).
+    pub fn set_target_fps(&self, fps: u32) {
+        let clamped = fps.clamp(MIN_TARGET_FPS, MAX_TARGET_FPS);
+        self.target_fps.store(clamped, Ordering::Release);
+    }
+
+    /// Sends an RFB `KeyEvent` directly over the cloned writer socket (< 1 ms latency).
+    pub fn send_key_event(&self, down: bool, keysym: u32) {
+        if let Err(err) = self.writer.send_key_event(down, keysym) {
+            tracing::warn!(error = %err, "Failed to write RFB KeyEvent on fast path");
+        }
+    }
+
+    /// Sends an RFB `PointerEvent` directly over the cloned writer socket (< 1 ms latency).
+    ///
+    /// Pure mouse moves (unchanged `button_mask`) are coalesced to ~120 Hz, while button
+    /// presses, releases, and wheel pulses are transmitted immediately.
+    pub fn send_pointer_event(&self, button_mask: u8, x: u16, y: u16) {
+        if let Err(err) = self.writer.send_pointer_event(button_mask, x, y) {
+            tracing::warn!(error = %err, "Failed to write RFB PointerEvent on fast path");
+        }
+    }
+
+    /// Sends a command to the RFB session.
+    ///
+    /// `KeyEvent`, `PointerEvent`, and `SetTargetFps` execute on the low-latency fast path
+    /// without waiting for the reader thread's `read_timeout`.
     pub fn send_command(&self, cmd: DisplayCommand) -> Result<(), DisplayError> {
-        self.cmd_tx
-            .send(cmd)
-            .map_err(|_| DisplayError::Disconnected)
+        match cmd {
+            DisplayCommand::SetTargetFps(fps) => {
+                self.target_fps
+                    .store(fps.min(MAX_TARGET_FPS), Ordering::Release);
+                Ok(())
+            }
+            DisplayCommand::KeyEvent { keysym, down } => {
+                if self.writer.send_key_event(down, keysym)? {
+                    Ok(())
+                } else {
+                    self.cmd_tx
+                        .send(cmd)
+                        .map_err(|_| DisplayError::Disconnected)
+                }
+            }
+            DisplayCommand::PointerEvent { x, y, buttons } => {
+                if self.writer.send_pointer_event(buttons, x, y)? {
+                    Ok(())
+                } else {
+                    self.cmd_tx
+                        .send(cmd)
+                        .map_err(|_| DisplayError::Disconnected)
+                }
+            }
+            DisplayCommand::Disconnect => self
+                .cmd_tx
+                .send(cmd)
+                .map_err(|_| DisplayError::Disconnected),
+        }
     }
 
     /// Signals the worker to stop and disconnects cleanly without waiting for `Drop`.
@@ -581,6 +654,121 @@ mod tests {
         } // Drop runs here and must join cleanly.
 
         assert!(start.elapsed() < Duration::from_secs(2));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn fast_path_input_arrives_without_waiting_for_reader_timeout() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _hs = server_handshake(&mut stream, 800, 600, "fast-input");
+            // Read initial FramebufferUpdateRequest and intentionally do NOT reply,
+            // so the client reader thread stays blocked in `read_timeout` (250 ms).
+            let _ = read_update_request(&mut stream);
+            ready_tx.send(()).unwrap();
+
+            // Expect KeyEvent (8 bytes) + PointerEvent (6 bytes) immediately.
+            let mut key_msg = [0u8; 8];
+            stream.read_exact(&mut key_msg).unwrap();
+            assert_eq!(key_msg[0], 4);
+            assert_eq!(key_msg[1], 1);
+            assert_eq!(
+                u32::from_be_bytes([key_msg[4], key_msg[5], key_msg[6], key_msg[7]]),
+                u32::from(b'a')
+            );
+
+            let mut ptr_msg = [0u8; 6];
+            stream.read_exact(&mut ptr_msg).unwrap();
+            assert_eq!(ptr_msg[0], 5);
+            assert_eq!(ptr_msg[1], 1);
+            assert_eq!(u16::from_be_bytes([ptr_msg[2], ptr_msg[3]]), 320);
+            assert_eq!(u16::from_be_bytes([ptr_msg[4], ptr_msg[5]]), 240);
+        });
+
+        let mut session = VncDisplaySession::connect_addr(addr, DEFAULT_TARGET_FPS, None);
+        ready_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+
+        let start = Instant::now();
+        session.send_key_event(true, u32::from(b'a'));
+        session.send_pointer_event(1, 320, 240);
+        server.join().unwrap();
+        assert!(
+            start.elapsed() < Duration::from_millis(150),
+            "fast path input took too long: {:?}",
+            start.elapsed()
+        );
+        session.disconnect();
+    }
+
+    #[test]
+    fn send_ctrl_alt_del_sends_exact_six_key_events_in_order() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _hs = server_handshake(&mut stream, 640, 480, "cad-test");
+            let _ = read_update_request(&mut stream);
+            ready_tx.send(()).unwrap();
+
+            let expected = [
+                (1u8, keysym::KEYSYM_CONTROL_L),
+                (1u8, keysym::KEYSYM_ALT_L),
+                (1u8, keysym::KEYSYM_DELETE),
+                (0u8, keysym::KEYSYM_DELETE),
+                (0u8, keysym::KEYSYM_ALT_L),
+                (0u8, keysym::KEYSYM_CONTROL_L),
+            ];
+            for (exp_down, exp_sym) in expected {
+                let mut msg = [0u8; 8];
+                stream.read_exact(&mut msg).unwrap();
+                assert_eq!(msg[0], 4);
+                assert_eq!(msg[1], exp_down);
+                assert_eq!(
+                    u32::from_be_bytes([msg[4], msg[5], msg[6], msg[7]]),
+                    exp_sym
+                );
+            }
+        });
+
+        let mut session = VncDisplaySession::connect_addr(addr, DEFAULT_TARGET_FPS, None);
+        ready_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        send_ctrl_alt_del(&session);
+        server.join().unwrap();
+        session.disconnect();
+    }
+
+    #[test]
+    fn set_target_fps_updates_dynamically_and_clamps() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _hs = server_handshake(&mut stream, 4, 4, "fps-test");
+            let mut buf = [0u8; 16];
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let _ = stream.read(&mut buf);
+        });
+
+        let mut session = VncDisplaySession::connect_addr(addr, 0, None);
+        assert_eq!(session.target_fps(), 0);
+        session.set_target_fps(60);
+        assert_eq!(session.target_fps(), 60);
+        session.set_target_fps(240);
+        assert_eq!(session.target_fps(), MAX_TARGET_FPS);
+        session.set_target_fps(0);
+        assert_eq!(session.target_fps(), MIN_TARGET_FPS);
+        session
+            .send_command(DisplayCommand::SetTargetFps(8))
+            .unwrap();
+        assert_eq!(session.target_fps(), 8);
+        session.disconnect();
         server.join().unwrap();
     }
 }

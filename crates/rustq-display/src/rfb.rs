@@ -2,7 +2,7 @@
 
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use tracing::{debug, info, warn};
 
 use crate::{
-    DisplayCommand, DisplayConnectionState, DisplayError, DisplayFrame, NotifyCallback,
-    lock_unpoisoned,
+    DisplayCommand, DisplayConnectionState, DisplayError, DisplayFrame, MAX_TARGET_FPS,
+    NotifyCallback, lock_unpoisoned,
 };
 
 const RFB_CLIENT_VERSION: &[u8; 12] = b"RFB 003.008\n";
@@ -37,6 +37,9 @@ const MAX_DIMENSION: u32 = 4096;
 const MAX_DESKTOP_NAME_LEN: u32 = 1024 * 1024;
 const MAX_CUT_TEXT_LEN: u32 = 16 * 1024 * 1024;
 const READ_TIMEOUT: Duration = Duration::from_millis(250);
+const FAST_READ_TIMEOUT: Duration = Duration::from_millis(50);
+const FAST_READ_FPS_THRESHOLD: u32 = 30;
+const POINTER_MOVE_THROTTLE: Duration = Duration::from_millis(8);
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(1000);
 const CONNECT_RETRY_BUDGET: Duration = Duration::from_secs(10);
 const CONNECT_BACKOFF_STEPS: [Duration; 3] = [
@@ -46,12 +49,89 @@ const CONNECT_BACKOFF_STEPS: [Duration; 3] = [
 ];
 const STOP_POLL_SLICE: Duration = Duration::from_millis(50);
 
+#[derive(Default)]
+struct PointerThrottleState {
+    last_buttons: Option<u8>,
+    last_move_sent: Option<Instant>,
+}
+
+/// Thread-safe handle to the cloned RFB TCP writer socket.
+///
+/// Allows UI threads to transmit `KeyEvent` and `PointerEvent` messages directly
+/// with sub-millisecond latency without waiting for the reader's `read_timeout`.
+pub(crate) struct SharedWriter {
+    stream: Mutex<Option<Arc<Mutex<TcpStream>>>>,
+    pointer_state: Mutex<PointerThrottleState>,
+}
+
+impl SharedWriter {
+    pub(crate) fn new() -> Self {
+        Self {
+            stream: Mutex::new(None),
+            pointer_state: Mutex::new(PointerThrottleState::default()),
+        }
+    }
+
+    pub(crate) fn set(&self, writer: Arc<Mutex<TcpStream>>) {
+        *lock_unpoisoned(&self.stream) = Some(writer);
+        *lock_unpoisoned(&self.pointer_state) = PointerThrottleState::default();
+    }
+
+    pub(crate) fn clear(&self) {
+        *lock_unpoisoned(&self.stream) = None;
+        *lock_unpoisoned(&self.pointer_state) = PointerThrottleState::default();
+    }
+
+    pub(crate) fn get(&self) -> Option<Arc<Mutex<TcpStream>>> {
+        lock_unpoisoned(&self.stream).clone()
+    }
+
+    pub(crate) fn send_key_event(&self, down: bool, keysym: u32) -> Result<bool, DisplayError> {
+        let Some(writer) = self.get() else {
+            return Ok(false);
+        };
+        write_key_event(&writer, keysym, down)?;
+        Ok(true)
+    }
+
+    pub(crate) fn send_pointer_event(
+        &self,
+        button_mask: u8,
+        x: u16,
+        y: u16,
+    ) -> Result<bool, DisplayError> {
+        let Some(writer) = self.get() else {
+            return Ok(false);
+        };
+
+        let now = Instant::now();
+        {
+            let mut state = lock_unpoisoned(&self.pointer_state);
+            let is_pure_move = state.last_buttons == Some(button_mask);
+            if is_pure_move
+                && state
+                    .last_move_sent
+                    .is_some_and(|prev| now.duration_since(prev) < POINTER_MOVE_THROTTLE)
+            {
+                return Ok(true);
+            }
+            state.last_buttons = Some(button_mask);
+            state.last_move_sent = Some(now);
+        }
+
+        write_pointer_event(&writer, x, y, button_mask)?;
+        Ok(true)
+    }
+}
+
 /// Shared state between [`crate::VncDisplaySession`] and the RFB worker thread.
 pub(crate) struct SharedSessionState {
     pub(crate) latest_frame: Arc<Mutex<Option<DisplayFrame>>>,
     pub(crate) generation: Arc<AtomicU64>,
     pub(crate) connection_state: Arc<Mutex<DisplayConnectionState>>,
     pub(crate) stop: Arc<AtomicBool>,
+    pub(crate) target_fps: Arc<AtomicU32>,
+    pub(crate) writer: Arc<SharedWriter>,
     pub(crate) on_notify: Option<NotifyCallback>,
 }
 
@@ -84,9 +164,11 @@ impl SharedSessionState {
     }
 }
 
-/// Low-level RFC 6143 RFB 3.8 client operating over a blocking [`TcpStream`].
+/// Low-level RFC 6143 RFB 3.8 client operating over a split blocking [`TcpStream`].
 pub struct RfbClient {
     stream: TcpStream,
+    writer: Arc<Mutex<TcpStream>>,
+    current_read_timeout: Duration,
     fb_width: u32,
     fb_height: u32,
     framebuffer: Vec<u8>,
@@ -99,14 +181,15 @@ impl RfbClient {
     /// and advertises `CopyRect`, `Raw`, and `DesktopSize` encodings.
     pub fn connect(addr: SocketAddr, stop: &AtomicBool) -> Result<Self, DisplayError> {
         let stream = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT)?;
-        stream.set_nodelay(true)?;
+        let _ = stream.set_nodelay(true);
         stream.set_read_timeout(Some(READ_TIMEOUT))?;
         Self::from_stream(stream, stop)
     }
 
-    /// Performs the RFB 3.8 handshake on an already-connected stream.
+    /// Performs the RFB 3.8 handshake on an already-connected stream and splits it
+    /// into a reader socket and a cloned shared writer socket.
     pub fn from_stream(mut stream: TcpStream, stop: &AtomicBool) -> Result<Self, DisplayError> {
-        stream.set_nodelay(true)?;
+        let _ = stream.set_nodelay(true);
         stream.set_read_timeout(Some(READ_TIMEOUT))?;
 
         let (fb_width, fb_height, desktop_name) = perform_handshake(&mut stream, stop)?;
@@ -120,14 +203,36 @@ impl RfbClient {
         send_set_pixel_format_bgra32(&mut stream)?;
         send_set_encodings(&mut stream)?;
 
+        let writer = Arc::new(Mutex::new(stream.try_clone()?));
         let framebuffer = alloc_framebuffer(fb_width, fb_height)?;
         Ok(Self {
             stream,
+            writer,
+            current_read_timeout: READ_TIMEOUT,
             fb_width,
             fb_height,
             framebuffer,
             needs_full_update: true,
         })
+    }
+
+    /// Returns a clone of the shared writer handle for low-latency UI writes.
+    #[must_use]
+    pub fn shared_writer(&self) -> Arc<Mutex<TcpStream>> {
+        Arc::clone(&self.writer)
+    }
+
+    fn sync_read_timeout(&mut self, target_fps: u32) {
+        let desired = if target_fps >= FAST_READ_FPS_THRESHOLD {
+            FAST_READ_TIMEOUT
+        } else {
+            READ_TIMEOUT
+        };
+        if desired != self.current_read_timeout
+            && self.stream.set_read_timeout(Some(desired)).is_ok()
+        {
+            self.current_read_timeout = desired;
+        }
     }
 
     /// Current framebuffer width in pixels.
@@ -169,33 +274,21 @@ impl RfbClient {
         msg[4..6].copy_from_slice(&0u16.to_be_bytes());
         msg[6..8].copy_from_slice(&w.to_be_bytes());
         msg[8..10].copy_from_slice(&h.to_be_bytes());
-        self.stream.write_all(&msg)?;
-        self.stream.flush()?;
+        let mut guard = lock_unpoisoned(&self.writer);
+        guard.write_all(&msg)?;
+        guard.flush()?;
         self.needs_full_update = false;
         Ok(())
     }
 
     /// Sends an RFB `KeyEvent` (message type 4).
     pub fn send_key_event(&mut self, keysym: u32, down: bool) -> Result<(), DisplayError> {
-        let mut msg = [0u8; 8];
-        msg[0] = MSG_KEY_EVENT;
-        msg[1] = u8::from(down);
-        msg[4..8].copy_from_slice(&keysym.to_be_bytes());
-        self.stream.write_all(&msg)?;
-        self.stream.flush()?;
-        Ok(())
+        write_key_event(&self.writer, keysym, down)
     }
 
     /// Sends an RFB `PointerEvent` (message type 5).
     pub fn send_pointer_event(&mut self, x: u16, y: u16, buttons: u8) -> Result<(), DisplayError> {
-        let mut msg = [0u8; 6];
-        msg[0] = MSG_POINTER_EVENT;
-        msg[1] = buttons;
-        msg[2..4].copy_from_slice(&x.to_be_bytes());
-        msg[4..6].copy_from_slice(&y.to_be_bytes());
-        self.stream.write_all(&msg)?;
-        self.stream.flush()?;
-        Ok(())
+        write_pointer_event(&self.writer, x, y, buttons)
     }
 
     /// Attempts to read and process a single server message.
@@ -407,7 +500,6 @@ pub enum ServerEvent {
 /// Main background worker thread loop.
 pub(crate) fn run_session(
     addr: SocketAddr,
-    initial_fps: u32,
     shared: SharedSessionState,
     cmd_rx: Receiver<DisplayCommand>,
 ) {
@@ -416,30 +508,47 @@ pub(crate) fn run_session(
     let mut client = match connect_with_retry(addr, &shared, &cmd_rx) {
         Ok(Some(c)) => c,
         Ok(None) => {
+            shared.writer.clear();
             shared.set_state(DisplayConnectionState::Disconnected);
             return;
         }
         Err(err) => {
             warn!(%addr, error = %err, "Failed to connect to RFB server");
+            shared.writer.clear();
             shared.set_state(DisplayConnectionState::Failed);
             return;
         }
     };
 
+    shared.writer.set(client.shared_writer());
     shared.set_state(DisplayConnectionState::Connected);
 
-    let mut target_fps = initial_fps;
     let mut awaiting_update = false;
     let mut next_request_at = Instant::now();
+    let mut last_seen_fps = shared.target_fps.load(Ordering::Acquire);
+    client.sync_read_timeout(last_seen_fps);
 
     while !shared.should_stop() {
-        // Drain pending control and input commands.
-        if !drain_commands(&cmd_rx, &mut client, &mut target_fps, &shared) {
+        // Drain pending control and fallback input commands.
+        if !drain_commands(&cmd_rx, &mut client, &shared) {
             break;
         }
 
         if shared.should_stop() {
             break;
+        }
+
+        let target_fps = shared
+            .target_fps
+            .load(Ordering::Acquire)
+            .min(MAX_TARGET_FPS);
+        if target_fps != last_seen_fps {
+            client.sync_read_timeout(target_fps);
+            if target_fps > last_seen_fps {
+                // Speed up immediately when transitioning from 8 FPS preview to 60 FPS interactive.
+                next_request_at = Instant::now();
+            }
+            last_seen_fps = target_fps;
         }
 
         if !awaiting_update {
@@ -451,13 +560,14 @@ pub(crate) fn run_session(
 
             let now = Instant::now();
             if now < next_request_at {
-                let sleep_for = (next_request_at - now).min(STOP_POLL_SLICE);
+                let sleep_for = (next_request_at - now).min(Duration::from_millis(16));
                 std::thread::sleep(sleep_for);
                 continue;
             }
 
             if let Err(err) = client.send_update_request() {
                 warn!(%addr, error = %err, "Failed to send FramebufferUpdateRequest");
+                shared.writer.clear();
                 shared.set_state(DisplayConnectionState::Failed);
                 return;
             }
@@ -489,12 +599,14 @@ pub(crate) fn run_session(
                     break;
                 }
                 warn!(%addr, error = %err, "RFB session error");
+                shared.writer.clear();
                 shared.set_state(DisplayConnectionState::Failed);
                 return;
             }
         }
     }
 
+    shared.writer.clear();
     shared.set_state(DisplayConnectionState::Disconnected);
 }
 
@@ -553,17 +665,19 @@ fn check_disconnect_command(cmd_rx: &Receiver<DisplayCommand>) -> bool {
 fn drain_commands(
     cmd_rx: &Receiver<DisplayCommand>,
     client: &mut RfbClient,
-    target_fps: &mut u32,
     shared: &SharedSessionState,
 ) -> bool {
     while let Ok(cmd) = cmd_rx.try_recv() {
         match cmd {
             DisplayCommand::SetTargetFps(fps) => {
-                *target_fps = fps;
+                shared
+                    .target_fps
+                    .store(fps.min(MAX_TARGET_FPS), Ordering::Release);
             }
             DisplayCommand::KeyEvent { keysym, down } => {
                 if let Err(err) = client.send_key_event(keysym, down) {
                     warn!(error = %err, "Failed to send KeyEvent");
+                    shared.writer.clear();
                     shared.set_state(DisplayConnectionState::Failed);
                     return false;
                 }
@@ -571,6 +685,7 @@ fn drain_commands(
             DisplayCommand::PointerEvent { x, y, buttons } => {
                 if let Err(err) = client.send_pointer_event(x, y, buttons) {
                     warn!(error = %err, "Failed to send PointerEvent");
+                    shared.writer.clear();
                     shared.set_state(DisplayConnectionState::Failed);
                     return false;
                 }
@@ -581,6 +696,38 @@ fn drain_commands(
         }
     }
     true
+}
+
+fn write_key_event(
+    writer: &Arc<Mutex<TcpStream>>,
+    keysym: u32,
+    down: bool,
+) -> Result<(), DisplayError> {
+    let mut msg = [0u8; 8];
+    msg[0] = MSG_KEY_EVENT;
+    msg[1] = u8::from(down);
+    msg[4..8].copy_from_slice(&keysym.to_be_bytes());
+    let mut guard = lock_unpoisoned(writer);
+    guard.write_all(&msg)?;
+    guard.flush()?;
+    Ok(())
+}
+
+fn write_pointer_event(
+    writer: &Arc<Mutex<TcpStream>>,
+    x: u16,
+    y: u16,
+    buttons: u8,
+) -> Result<(), DisplayError> {
+    let mut msg = [0u8; 6];
+    msg[0] = MSG_POINTER_EVENT;
+    msg[1] = buttons;
+    msg[2..4].copy_from_slice(&x.to_be_bytes());
+    msg[4..6].copy_from_slice(&y.to_be_bytes());
+    let mut guard = lock_unpoisoned(writer);
+    guard.write_all(&msg)?;
+    guard.flush()?;
+    Ok(())
 }
 
 fn perform_handshake(

@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    ClipboardItem, Context, Entity, Focusable, KeyDownEvent, PathPromptOptions, Render, Window,
-    div, prelude::*,
+    Bounds, ClipboardItem, Context, Entity, Focusable, KeyDownEvent, PathPromptOptions, Render,
+    TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, div, prelude::*, px, size,
 };
 use rustq_compat::{
     AccelBits, AttemptOutcome, BinaryFingerprint, CompatKbStatus, CompatRequest, CompatResolution,
@@ -25,6 +25,7 @@ use tracing::{error, info};
 use crate::components::Tone;
 use crate::display_view::{DisplayViewEvent, VmDisplayView};
 use crate::i18n::Translator;
+use crate::popout_display::{PopoutDisplayConfig, PopoutDisplayWindow};
 use crate::text_input::TextInput;
 use crate::theme::{ThemePalette, Tokens};
 use crate::views::{self, NavRoute};
@@ -260,7 +261,8 @@ pub struct RustQApp {
     pub create_accel_dropdown_open: bool,
     pub show_create_cmd_preview: bool,
     pub display_view: Entity<VmDisplayView>,
-    pub display_expanded: bool,
+    pub popout_windows: HashMap<String, WindowHandle<PopoutDisplayWindow>>,
+    popout_opening: HashSet<String>,
 }
 
 impl RustQApp {
@@ -617,7 +619,8 @@ impl RustQApp {
             create_accel_dropdown_open: false,
             show_create_cmd_preview: false,
             display_view,
-            display_expanded: false,
+            popout_windows: HashMap::new(),
+            popout_opening: HashSet::new(),
         };
 
         app.trigger_qemu_scan(cx);
@@ -663,6 +666,7 @@ impl RustQApp {
                                 app.dashboard_notice = None;
                             }
                         }
+                        app.close_stale_popout_windows(cx);
                         app.sync_display_preview(cx);
                         changed = true;
                     }
@@ -1586,6 +1590,38 @@ impl RustQApp {
         }
     }
 
+    /// Resolves the active UI color palette for the given window's system appearance.
+    pub fn active_theme(&self, window: &Window) -> ThemePalette {
+        ThemePalette::resolve(self.draft_settings.theme, window.appearance())
+    }
+
+    /// Returns `true` when the given VM currently has an open (or opening) pop-out display window.
+    pub fn is_vm_popped_out(&self, vm_id: &str) -> bool {
+        self.popout_windows.contains_key(vm_id) || self.popout_opening.contains(vm_id)
+    }
+
+    /// Called when a pop-out display window closes (via OS close button or "Re-embed")
+    /// to drop its tracking handle and restore the embedded preview in the main window.
+    pub fn on_popout_closed(&mut self, vm_id: &str, cx: &mut Context<Self>) {
+        self.popout_opening.remove(vm_id);
+        self.popout_windows.remove(vm_id);
+        self.sync_display_preview(cx);
+        cx.notify();
+    }
+
+    /// Programmatically closes a VM's pop-out display window, releasing its GPU texture
+    /// and VNC session before restoring the embedded preview.
+    pub fn close_popout_window(&mut self, vm_id: &str, cx: &mut Context<Self>) {
+        self.popout_opening.remove(vm_id);
+        if let Some(handle) = self.popout_windows.remove(vm_id) {
+            let _ = handle.update(cx, |popout, window, cx| {
+                popout.cleanup_and_close(window, cx);
+            });
+        }
+        self.sync_display_preview(cx);
+        cx.notify();
+    }
+
     pub fn sync_display_preview(&mut self, cx: &mut Context<Self>) {
         let hud_active = self
             .translator
@@ -1598,7 +1634,7 @@ impl RustQApp {
                 .and_then(|vm| {
                     let active =
                         self.running_vm_ids.contains(&vm.id) || self.paused_vm_ids.contains(&vm.id);
-                    if active {
+                    if active && !self.is_vm_popped_out(&vm.id) {
                         let interactive = self.services.vm_runner.display_mode(&vm.id)
                             == DisplayWindowMode::Embedded;
                         self.services
@@ -1613,28 +1649,131 @@ impl RustQApp {
         } else {
             (None, false)
         };
-        if target.is_none() && self.display_expanded {
-            self.display_expanded = false;
-        }
         self.display_view.update(cx, |view, cx| {
             view.set_hud_labels(hud_active, hud_cad);
             view.sync_target(target, interactive_enabled, cx);
         });
     }
 
-    /// Opens the graphical console for a running VM:
-    /// - In `DisplayWindowMode::Embedded`, expands the embedded display to fill the RustQ window
-    ///   and activates 60 FPS interactive control.
+    /// Opens or focuses an independent graphical window for a running VM:
+    /// - In `DisplayWindowMode::Embedded`, opens (or focuses) a native GPUI pop-out window
+    ///   running at 60 FPS against the VM's local VNC port, pausing the main embedded viewport.
     /// - In `DisplayWindowMode::ExternalQemu`, brings the native QEMU window to the foreground by PID.
     pub fn open_vm_display(&mut self, vm_id: String, cx: &mut Context<Self>) {
         let mode = self.services.vm_runner.display_mode(&vm_id);
         match mode {
             DisplayWindowMode::Embedded => {
-                self.display_expanded = true;
+                if let Some(handle) = self.popout_windows.get(&vm_id).copied() {
+                    if handle
+                        .update(cx, |_, window, _| {
+                            window.activate_window();
+                        })
+                        .is_ok()
+                    {
+                        return;
+                    }
+                    self.popout_windows.remove(&vm_id);
+                }
+                if self.popout_opening.contains(&vm_id) {
+                    return;
+                }
+                let Some(vnc_port) = self.services.vm_runner.vnc_port(&vm_id) else {
+                    self.dashboard_notice = Some(FeedbackNotice {
+                        message: self
+                            .translator
+                            .t("dashboard.external_display_notice")
+                            .to_string(),
+                        tone: Tone::Info,
+                    });
+                    cx.notify();
+                    return;
+                };
+
+                let (vm_name, win_w, win_h) = self
+                    .machines
+                    .iter()
+                    .find(|vm| vm.id == vm_id)
+                    .map(|vm| {
+                        let w = (vm.guest_resolution.width as f32).clamp(800.0, 1280.0);
+                        let h = (vm.guest_resolution.height as f32 + 36.0).clamp(540.0, 800.0);
+                        (vm.name.clone(), w, h)
+                    })
+                    .unwrap_or_else(|| (vm_id.clone(), 1024.0, 700.0));
+
+                let hud_active = self
+                    .translator
+                    .t("dashboard.control_active_hint")
+                    .to_string();
+                let hud_cad = self.translator.t("dashboard.send_ctrl_alt_del").to_string();
+
+                // Disconnect the main embedded VNC session before opening the pop-out
+                // so we never hold two concurrent VNC clients for the same VM.
+                self.popout_opening.insert(vm_id.clone());
                 self.sync_display_preview(cx);
-                self.display_view
-                    .update(cx, |view, cx| view.request_capture_on_next_render(cx));
                 cx.notify();
+
+                let bounds = Bounds::centered(None, size(px(win_w), px(win_h)), cx);
+                let title = format!("{vm_name} — RustQ");
+                let weak_app = cx.weak_entity();
+                let vm_id_for_view = vm_id.clone();
+                let open_task = cx.open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(bounds)),
+                        titlebar: Some(TitlebarOptions {
+                            title: Some(title.into()),
+                            appears_transparent: false,
+                            traffic_light_position: None,
+                        }),
+                        app_id: Some("io.github.samuelrubiodev.rustq".to_string()),
+                        window_min_size: Some(size(px(640.0), px(420.0))),
+                        ..Default::default()
+                    },
+                    move |window, cx| {
+                        cx.new(|cx| {
+                            PopoutDisplayWindow::new(
+                                PopoutDisplayConfig {
+                                    vm_id: vm_id_for_view,
+                                    vm_name,
+                                    vnc_port,
+                                    hud_active,
+                                    hud_cad,
+                                },
+                                weak_app,
+                                window,
+                                cx,
+                            )
+                        })
+                    },
+                );
+
+                cx.spawn(async move |this, cx| {
+                    let result = open_task.await;
+                    let _ = this.update(cx, |app, cx| {
+                        app.popout_opening.remove(&vm_id);
+                        match result {
+                            Ok(handle) => {
+                                let still_active = app.running_vm_ids.contains(&vm_id)
+                                    || app.paused_vm_ids.contains(&vm_id);
+                                if still_active {
+                                    app.popout_windows.insert(vm_id.clone(), handle);
+                                    let _ = handle.update(cx, |_, window, _| {
+                                        window.activate_window();
+                                    });
+                                } else {
+                                    let _ = handle.update(cx, |popout, window, cx| {
+                                        popout.cleanup_and_close(window, cx);
+                                    });
+                                }
+                            }
+                            Err(err) => {
+                                error!("failed to open pop-out display window for {vm_id}: {err}");
+                                app.sync_display_preview(cx);
+                            }
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
             }
             DisplayWindowMode::ExternalQemu => {
                 let Some(pid) = self.services.vm_runner.pid(&vm_id) else {
@@ -1673,23 +1812,6 @@ impl RustQApp {
         }
     }
 
-    /// Exits expanded full-window console mode and returns to the Dashboard layout.
-    pub fn exit_expanded_display(&mut self, cx: &mut Context<Self>) {
-        if self.display_expanded {
-            self.display_expanded = false;
-            self.display_view
-                .update(cx, |view, cx| view.release_capture(cx));
-            cx.notify();
-        }
-    }
-
-    /// Sends a `Ctrl+Alt+Delete` key sequence to the active embedded VM console.
-    pub fn send_ctrl_alt_del(&mut self, cx: &mut Context<Self>) {
-        self.display_view.update(cx, |view, _cx| {
-            view.send_ctrl_alt_del();
-        });
-    }
-
     pub fn sync_running_vms(&mut self, cx: &mut Context<Self>) {
         let live_ids: HashSet<String> = self
             .services
@@ -1713,19 +1835,26 @@ impl RustQApp {
             } else if self.selected_vm_id.as_deref() == Some(exited_id.as_str()) {
                 self.dashboard_notice = None;
             }
-            if self.display_expanded && self.selected_vm_id.as_deref() == Some(exited_id.as_str()) {
-                self.display_expanded = false;
-            }
         }
-        if self.display_expanded {
-            let selected_active = self.selected_vm().is_some_and(|vm| {
-                self.running_vm_ids.contains(&vm.id) || self.paused_vm_ids.contains(&vm.id)
-            });
-            if !selected_active {
-                self.display_expanded = false;
-            }
-        }
+        self.close_stale_popout_windows(cx);
         self.sync_display_preview(cx);
+    }
+
+    fn close_stale_popout_windows(&mut self, cx: &mut Context<Self>) {
+        let stale_popouts: Vec<String> = self
+            .popout_windows
+            .keys()
+            .filter(|id| !self.running_vm_ids.contains(*id) && !self.paused_vm_ids.contains(*id))
+            .cloned()
+            .collect();
+        for vm_id in stale_popouts {
+            self.popout_opening.remove(&vm_id);
+            if let Some(handle) = self.popout_windows.remove(&vm_id) {
+                let _ = handle.update(cx, |popout, window, cx| {
+                    popout.cleanup_and_close(window, cx);
+                });
+            }
+        }
     }
 
     pub fn create_virtual_machine(&mut self, cx: &mut Context<Self>) {
@@ -2466,7 +2595,7 @@ impl RustQApp {
 
 impl Render for RustQApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = ThemePalette::resolve(self.draft_settings.theme, window.appearance());
+        let theme = self.active_theme(window);
         let name_slug = slugify_preview(self.vm_name_input.read(cx).value());
         self.vm_name_input.update(cx, |input, _| {
             input.set_theme(theme);
@@ -2556,9 +2685,7 @@ impl Render for RustQApp {
                 }
             }))
             .child(views::titlebar::render_titlebar(self, &theme, window, cx))
-            .child(if self.display_expanded {
-                views::dashboard::render_expanded_display(self, &theme, cx).into_any_element()
-            } else {
+            .child(
                 div()
                     .flex()
                     .flex_1()
@@ -2609,8 +2736,7 @@ impl Render for RustQApp {
                                 })
                                 .into_any_element()
                         },
-                    )
-                    .into_any_element()
-            })
+                    ),
+            )
     }
 }

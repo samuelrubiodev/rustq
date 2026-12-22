@@ -383,8 +383,8 @@ fn render_vm_header(
         })
 }
 
-/// Non-embedded faithful VM display bezel matching `proto-design`.
-/// Live embedded QEMU framebuffer streaming is intentionally deferred to a follow-up phase.
+/// VM display bezel hosting the live embedded VNC/RFB preview when active,
+/// with graceful fallback to the OS status stage while connecting or stopped.
 fn render_stage_bezel(
     app: &RustQApp,
     vm: &VmSpec,
@@ -597,6 +597,10 @@ fn render_stage_bezel(
                         },
                     ))
                     .into_any_element()
+            })
+            // Live embedded VNC/RFB framebuffer layer (transparent pass-through until first frame)
+            .when(is_running || is_paused, |el| {
+                el.child(div().absolute().inset_0().child(app.display_view.clone()))
             })
             // Floating action pill (Simple Mode when running/paused)
             .when((is_running || is_paused) && !compact, |el| {

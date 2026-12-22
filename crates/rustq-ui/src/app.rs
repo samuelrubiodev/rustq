@@ -23,6 +23,7 @@ use rustq_core::{
 use tracing::{error, info};
 
 use crate::components::Tone;
+use crate::display_view::VmDisplayView;
 use crate::i18n::Translator;
 use crate::text_input::TextInput;
 use crate::theme::{ThemePalette, Tokens};
@@ -258,6 +259,7 @@ pub struct RustQApp {
     pub create_res_dropdown_open: bool,
     pub create_accel_dropdown_open: bool,
     pub show_create_cmd_preview: bool,
+    pub display_view: Entity<VmDisplayView>,
 }
 
 impl RustQApp {
@@ -516,6 +518,8 @@ impl RustQApp {
             })
         };
 
+        let display_view = cx.new(|_| VmDisplayView::new());
+
         let mut app = Self {
             services,
             compat,
@@ -600,6 +604,7 @@ impl RustQApp {
             create_res_dropdown_open: false,
             create_accel_dropdown_open: false,
             show_create_cmd_preview: false,
+            display_view,
         };
 
         app.trigger_qemu_scan(cx);
@@ -645,6 +650,7 @@ impl RustQApp {
                                 app.dashboard_notice = None;
                             }
                         }
+                        app.sync_display_preview(cx);
                         changed = true;
                     }
                     if let Some(vm) = app.selected_vm() {
@@ -715,6 +721,7 @@ impl RustQApp {
             self.sync_edit_vm_inputs(cx);
             self.sync_storage_and_clone_inputs(cx);
             self.refresh_selected_storage_metadata(cx);
+            self.sync_display_preview(cx);
             cx.notify();
         }
     }
@@ -1034,8 +1041,9 @@ impl RustQApp {
         self.confirm_delete_vm_id = None;
         if route != NavRoute::Dashboard {
             self.editing_vm = None;
+            self.sync_display_preview(cx);
         } else {
-            self.sync_running_vms();
+            self.sync_running_vms(cx);
         }
         cx.notify();
     }
@@ -1515,7 +1523,7 @@ impl RustQApp {
     pub fn refresh_machines(&mut self, cx: &mut Context<Self>) {
         let catalog = self.services.machine_catalog.clone();
         let storage_dir = self.saved_settings.vm_storage_dir.clone();
-        self.sync_running_vms();
+        self.sync_running_vms(cx);
 
         cx.spawn(async move |this, cx| {
             let result = cx
@@ -1536,6 +1544,7 @@ impl RustQApp {
                         }
                         app.sync_storage_and_clone_inputs(cx);
                         app.refresh_selected_storage_metadata(cx);
+                        app.sync_display_preview(cx);
                     }
                     Err(err) => {
                         app.dashboard_notice = Some(FeedbackNotice {
@@ -1564,7 +1573,28 @@ impl RustQApp {
         }
     }
 
-    pub fn sync_running_vms(&mut self) {
+    pub fn sync_display_preview(&mut self, cx: &mut Context<Self>) {
+        let target = if self.route == NavRoute::Dashboard {
+            self.selected_vm().and_then(|vm| {
+                let active =
+                    self.running_vm_ids.contains(&vm.id) || self.paused_vm_ids.contains(&vm.id);
+                if active {
+                    self.services
+                        .vm_runner
+                        .vnc_port(&vm.id)
+                        .map(|port| (vm.id.clone(), port))
+                } else {
+                    None
+                }
+            })
+        } else {
+            None
+        };
+        self.display_view
+            .update(cx, |view, cx| view.sync_target(target, cx));
+    }
+
+    pub fn sync_running_vms(&mut self, cx: &mut Context<Self>) {
         let live_ids: HashSet<String> = self
             .services
             .vm_runner
@@ -1588,6 +1618,7 @@ impl RustQApp {
                 self.dashboard_notice = None;
             }
         }
+        self.sync_display_preview(cx);
     }
 
     pub fn create_virtual_machine(&mut self, cx: &mut Context<Self>) {
@@ -1760,7 +1791,7 @@ impl RustQApp {
                         user_stopped: false,
                     },
                 );
-                app.sync_running_vms();
+                app.sync_running_vms(cx);
                 match result {
                     Ok(info_proc) => {
                         info!(vm = %info_proc.vm_id, pid = info_proc.pid, "started QEMU VM");
@@ -1798,7 +1829,7 @@ impl RustQApp {
 
             let _ = this.update(cx, |app, cx| {
                 app.shutting_down_vm_ids.remove(&vm_id_for_cleanup);
-                app.sync_running_vms();
+                app.sync_running_vms(cx);
                 match result {
                     Ok(()) => {
                         app.dashboard_notice = Some(FeedbackNotice {
@@ -1891,7 +1922,7 @@ impl RustQApp {
                         user_stopped: false,
                     },
                 );
-                app.sync_running_vms();
+                app.sync_running_vms(cx);
                 match result {
                     Ok(_) => {
                         app.vm_diagnoses.remove(&vm_id_for_launch);
@@ -1944,7 +1975,7 @@ impl RustQApp {
                 .await;
 
             let _ = this.update(cx, |app, cx| {
-                app.sync_running_vms();
+                app.sync_running_vms(cx);
                 match result {
                     Ok(()) => {
                         app.dashboard_notice = Some(FeedbackNotice {

@@ -222,6 +222,27 @@ impl VmDisplayView {
         cx.notify();
     }
 
+    /// Immediately disconnects the VNC session, releases capture, stops polling, and drops
+    /// any cached GPU texture directly against `window` (used when tearing down a pop-out window).
+    pub fn disconnect_in_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.release_capture(cx);
+        self.pending_capture = false;
+        self._poll_task = None;
+        self.session = None;
+        self.target = None;
+        self.last_generation = 0;
+        self.last_state = DisplayConnectionState::Disconnected;
+        self.guest_size = (0, 0);
+        self.buttons_mask = 0;
+        self.held_modifiers = Modifiers::default();
+        self.poll_interval_ms
+            .store(PREVIEW_POLL_MS, Ordering::Release);
+        if let Some(old_img) = self.current_image.take() {
+            let _ = window.drop_image(old_img);
+        }
+        cx.notify();
+    }
+
     /// Returns `true` when at least one live frame is ready to be displayed.
     #[must_use]
     pub fn has_frame(&self) -> bool {

@@ -7,6 +7,7 @@ pub mod compat_ui;
 pub mod components;
 pub mod display_view;
 pub mod i18n;
+pub mod popout_display;
 pub mod text_input;
 pub mod theme;
 pub mod views;

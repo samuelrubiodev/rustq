@@ -702,11 +702,14 @@ fn h14_win11_strict_mode_with_assist_and_disabled_secboot_tpm_is_not_blocked_on_
     );
     assert_eq!(res_strict.readiness, LaunchReadiness::ReadyWithAdaptations);
     assert!(
-        res_strict
-            .plan
-            .auxiliary_media
-            .iter()
-            .any(|m| matches!(m, AuxMediaPlan::Win11UnattendIso { bypass_tpm: true, bypass_secboot: true, .. })),
+        res_strict.plan.auxiliary_media.iter().any(|m| matches!(
+            m,
+            AuxMediaPlan::Win11UnattendIso {
+                bypass_tpm: true,
+                bypass_secboot: true,
+                ..
+            }
+        )),
         "Win11 assist ISO must still be attached"
     );
 

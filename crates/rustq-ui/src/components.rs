@@ -676,30 +676,25 @@ pub fn tactile_slider(
                         ),
                 )
                 // Invisible hit segments covering every integer value for click & drag
-                .child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .flex()
-                        .items_center()
-                        .children(hit_values.into_iter().enumerate().map(|(i, val)| {
-                            let on_down = on_select.clone();
-                            let on_drag = on_select.clone();
-                            div()
-                                .id(SharedString::from(format!("{id_prefix}-hit-{i}-{val}")))
-                                .flex_1()
-                                .h_full()
-                                .cursor_pointer()
-                                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                    on_down(val, window, cx);
-                                })
-                                .on_mouse_move(move |ev: &MouseMoveEvent, window, cx| {
-                                    if ev.dragging() {
-                                        on_drag(val, window, cx);
-                                    }
-                                })
-                        })),
-                )
+                .child(div().absolute().inset_0().flex().items_center().children(
+                    hit_values.into_iter().enumerate().map(|(i, val)| {
+                        let on_down = on_select.clone();
+                        let on_drag = on_select.clone();
+                        div()
+                            .id(SharedString::from(format!("{id_prefix}-hit-{i}-{val}")))
+                            .flex_1()
+                            .h_full()
+                            .cursor_pointer()
+                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                on_down(val, window, cx);
+                            })
+                            .on_mouse_move(move |ev: &MouseMoveEvent, window, cx| {
+                                if ev.dragging() {
+                                    on_drag(val, window, cx);
+                                }
+                            })
+                    }),
+                ))
                 .child(
                     div()
                         .absolute()

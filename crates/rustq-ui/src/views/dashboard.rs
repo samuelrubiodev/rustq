@@ -1003,25 +1003,22 @@ fn render_compat_popover(
                             .flex()
                             .flex_wrap()
                             .gap(px(6.0))
-                            .children(
-                                pending_actions
-                                    .into_iter()
-                                    .enumerate()
-                                    .map(|(idx, action)| {
-                                        let label = compat_ui::compat_action_label(action, t);
-                                        let vm_id = vm.id.clone();
-                                        button(
-                                            SharedString::from(format!("popover-compat-act-{idx}")),
-                                            label,
-                                            None,
-                                            ButtonVariant::Secondary,
-                                            theme,
-                                            on_app(cx, move |this, cx| {
-                                                this.apply_compat_action(&vm_id, action, cx);
-                                            }),
-                                        )
-                                    }),
-                            ),
+                            .children(pending_actions.into_iter().enumerate().map(
+                                |(idx, action)| {
+                                    let label = compat_ui::compat_action_label(action, t);
+                                    let vm_id = vm.id.clone();
+                                    button(
+                                        SharedString::from(format!("popover-compat-act-{idx}")),
+                                        label,
+                                        None,
+                                        ButtonVariant::Secondary,
+                                        theme,
+                                        on_app(cx, move |this, cx| {
+                                            this.apply_compat_action(&vm_id, action, cx);
+                                        }),
+                                    )
+                                },
+                            )),
                     )
                 })
                 // Post-exit Diagnosis & Guided Recovery (when present)

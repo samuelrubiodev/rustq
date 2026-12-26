@@ -1,5 +1,6 @@
 pub mod catalog;
 pub mod facts;
+pub mod linux_xkb;
 pub mod os;
 pub mod paths;
 pub mod raw_keyboard;

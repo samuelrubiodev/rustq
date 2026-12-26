@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -15,8 +15,10 @@ use rustq_display::{
     DEFAULT_TARGET_FPS, DisplayConnectionState, MAX_TARGET_FPS, VncDisplaySession, VncInputHandle,
     gpui_key_to_x11_keysym, send_ctrl_alt_del,
 };
+use rustq_platform::linux_xkb::{self, XtKeySequence};
 use rustq_platform::raw_keyboard::{
-    self, RawKeyEvent, RawKeyboardCapture, XT_KEYCODE_ALT_L, XT_KEYCODE_CONTROL_L,
+    self, RawKeyEvent, RawKeyboardCapture, XT_KEYCODE_ALT_GR, XT_KEYCODE_ALT_L,
+    XT_KEYCODE_CONTROL_L, XT_KEYCODE_SHIFT_L, XT_KEYCODE_SUPER_L,
 };
 
 const PREVIEW_POLL_MS: u64 = 100;
@@ -97,6 +99,49 @@ fn apply_raw_xt_key_event(pressed_xt_keys: &mut HashSet<u32>, ev: RawKeyEvent) -
     }
 }
 
+/// Tracks physical XT modifier state synthesized for Linux XKB -> `-258` forwarding.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct LinuxXtModifiers {
+    control_l: bool,
+    alt_l: bool,
+    altgr: bool,
+    shift_l: bool,
+    super_l: bool,
+}
+
+impl LinuxXtModifiers {
+    fn sync_to(
+        &mut self,
+        control_l: bool,
+        alt_l: bool,
+        super_l: bool,
+        shift_l: bool,
+        altgr: bool,
+        session: &VncDisplaySession,
+    ) {
+        if self.control_l != control_l {
+            session.send_extended_key_event(control_l, 0, XT_KEYCODE_CONTROL_L);
+            self.control_l = control_l;
+        }
+        if self.alt_l != alt_l {
+            session.send_extended_key_event(alt_l, 0, XT_KEYCODE_ALT_L);
+            self.alt_l = alt_l;
+        }
+        if self.super_l != super_l {
+            session.send_extended_key_event(super_l, 0, XT_KEYCODE_SUPER_L);
+            self.super_l = super_l;
+        }
+        if self.shift_l != shift_l {
+            session.send_extended_key_event(shift_l, 0, XT_KEYCODE_SHIFT_L);
+            self.shift_l = shift_l;
+        }
+        if self.altgr != altgr {
+            session.send_extended_key_event(altgr, 0, XT_KEYCODE_ALT_GR);
+            self.altgr = altgr;
+        }
+    }
+}
+
 /// Dedicated GPUI entity that owns the live VNC/RFB session, its latest GPU texture,
 /// and interactive keyboard/pointer forwarding when running in embedded mode.
 ///
@@ -118,6 +163,8 @@ pub struct VmDisplayView {
     pending_capture: bool,
     buttons_mask: u8,
     held_modifiers: Modifiers,
+    linux_xt_modifiers: LinuxXtModifiers,
+    active_linux_xt_keys: HashMap<String, u32>,
     raw_capture: Option<RawKeyboardCapture>,
     pressed_xt_keys: Arc<Mutex<HashSet<u32>>>,
     raw_release_requested: Arc<AtomicBool>,
@@ -153,6 +200,8 @@ impl VmDisplayView {
             pending_capture: false,
             buttons_mask: 0,
             held_modifiers: Modifiers::default(),
+            linux_xt_modifiers: LinuxXtModifiers::default(),
+            active_linux_xt_keys: HashMap::new(),
             raw_capture: None,
             pressed_xt_keys: Arc::new(Mutex::new(HashSet::new())),
             raw_release_requested: Arc::new(AtomicBool::new(false)),
@@ -201,6 +250,8 @@ impl VmDisplayView {
         self.guest_size = (0, 0);
         self.buttons_mask = 0;
         self.held_modifiers = Modifiers::default();
+        self.linux_xt_modifiers = LinuxXtModifiers::default();
+        self.active_linux_xt_keys.clear();
         self.poll_interval_ms
             .store(PREVIEW_POLL_MS, Ordering::Release);
 
@@ -266,6 +317,8 @@ impl VmDisplayView {
         self.guest_size = (0, 0);
         self.buttons_mask = 0;
         self.held_modifiers = Modifiers::default();
+        self.linux_xt_modifiers = LinuxXtModifiers::default();
+        self.active_linux_xt_keys.clear();
         self.poll_interval_ms
             .store(PREVIEW_POLL_MS, Ordering::Release);
         if let Some(old_img) = self.current_image.take() {
@@ -306,6 +359,8 @@ impl VmDisplayView {
             self.captured = true;
             self.buttons_mask = 0;
             self.held_modifiers = Modifiers::default();
+            self.linux_xt_modifiers = LinuxXtModifiers::default();
+            self.active_linux_xt_keys.clear();
             self.poll_interval_ms
                 .store(INTERACTIVE_POLL_MS, Ordering::Release);
             let input_handle = self.session.as_ref().map(|session| {
@@ -393,6 +448,22 @@ impl VmDisplayView {
         self.stop_raw_keyboard_capture(pending_input);
 
         if let Some(session) = &self.session {
+            if !raw_keyboard::is_supported() && session.supports_extended_key() {
+                for xt_keycode in self.active_linux_xt_keys.drain().map(|(_, code)| code) {
+                    session.send_extended_key_event(false, 0, xt_keycode);
+                }
+                for xt_keycode in [
+                    XT_KEYCODE_CONTROL_L,
+                    XT_KEYCODE_ALT_L,
+                    XT_KEYCODE_ALT_GR,
+                    XT_KEYCODE_SHIFT_L,
+                    XT_KEYCODE_SUPER_L,
+                ] {
+                    session.send_extended_key_event(false, 0, xt_keycode);
+                }
+            } else {
+                self.active_linux_xt_keys.clear();
+            }
             // Release all modifier keys cleanly to prevent stuck keys in the guest.
             for keysym in [
                 KEYSYM_CONTROL_L,
@@ -403,10 +474,13 @@ impl VmDisplayView {
                 session.send_key_event(false, keysym);
             }
             session.set_target_fps(DEFAULT_TARGET_FPS);
+        } else {
+            self.active_linux_xt_keys.clear();
         }
         self.captured = false;
         self.buttons_mask = 0;
         self.held_modifiers = Modifiers::default();
+        self.linux_xt_modifiers = LinuxXtModifiers::default();
         self.poll_interval_ms
             .store(PREVIEW_POLL_MS, Ordering::Release);
         cx.notify();
@@ -541,17 +615,28 @@ impl VmDisplayView {
         self.held_modifiers = next;
 
         if let Some(session) = &self.session {
-            if prev.control != next.control {
-                session.send_key_event(next.control, KEYSYM_CONTROL_L);
-            }
-            if prev.alt != next.alt {
-                session.send_key_event(next.alt, KEYSYM_ALT_L);
-            }
-            if prev.shift != next.shift {
-                session.send_key_event(next.shift, KEYSYM_SHIFT_L);
-            }
-            if prev.platform != next.platform {
-                session.send_key_event(next.platform, KEYSYM_SUPER_L);
+            if !raw_keyboard::is_supported() && session.supports_extended_key() {
+                self.linux_xt_modifiers.sync_to(
+                    next.control,
+                    next.alt,
+                    next.platform,
+                    next.shift,
+                    false,
+                    session,
+                );
+            } else {
+                if prev.control != next.control {
+                    session.send_key_event(next.control, KEYSYM_CONTROL_L);
+                }
+                if prev.alt != next.alt {
+                    session.send_key_event(next.alt, KEYSYM_ALT_L);
+                }
+                if prev.shift != next.shift {
+                    session.send_key_event(next.shift, KEYSYM_SHIFT_L);
+                }
+                if prev.platform != next.platform {
+                    session.send_key_event(next.platform, KEYSYM_SUPER_L);
+                }
             }
         }
     }
@@ -584,6 +669,37 @@ impl VmDisplayView {
                 event.keystroke.key_char.as_deref(),
             ),
         ) {
+            if !raw_keyboard::is_supported()
+                && session.supports_extended_key()
+                && let Some(seq) = linux_xkb::resolve_linux_xt_sequence(keysym)
+            {
+                let key_id = event.keystroke.key.to_ascii_lowercase();
+                match seq {
+                    XtKeySequence::Single(chord) => {
+                        self.linux_xt_modifiers.sync_to(
+                            mods.control,
+                            mods.alt,
+                            mods.platform,
+                            chord.shift,
+                            chord.altgr,
+                            session,
+                        );
+                        session.send_extended_key_event(true, 0, chord.xt_keycode);
+                        self.active_linux_xt_keys.insert(key_id, chord.xt_keycode);
+                    }
+                    XtKeySequence::DeadThenBase { dead, base } => {
+                        self.linux_xt_modifiers
+                            .sync_to(false, false, false, dead.shift, dead.altgr, session);
+                        session.send_extended_key_event(true, 0, dead.xt_keycode);
+                        session.send_extended_key_event(false, 0, dead.xt_keycode);
+                        self.linux_xt_modifiers
+                            .sync_to(false, false, false, base.shift, base.altgr, session);
+                        session.send_extended_key_event(true, 0, base.xt_keycode);
+                        self.active_linux_xt_keys.insert(key_id, base.xt_keycode);
+                    }
+                }
+                return;
+            }
             session.send_key_event(true, keysym);
         }
     }
@@ -597,14 +713,52 @@ impl VmDisplayView {
             return;
         }
 
-        if let (Some(session), Some(keysym)) = (
-            &self.session,
-            gpui_key_to_x11_keysym(
+        if let Some(session) = &self.session {
+            if !raw_keyboard::is_supported() && session.supports_extended_key() {
+                let key_id = event.keystroke.key.to_ascii_lowercase();
+                let xt_keycode = self
+                    .active_linux_xt_keys
+                    .remove(&key_id)
+                    .or_else(|| {
+                        if self.active_linux_xt_keys.len() == 1 {
+                            self.active_linux_xt_keys
+                                .drain()
+                                .next()
+                                .map(|(_, code)| code)
+                        } else {
+                            None
+                        }
+                    })
+                    .or_else(|| {
+                        gpui_key_to_x11_keysym(
+                            event.keystroke.key.as_str(),
+                            event.keystroke.key_char.as_deref(),
+                        )
+                        .and_then(linux_xkb::resolve_linux_xt_chord)
+                        .map(|c| c.xt_keycode)
+                    });
+
+                if let Some(code) = xt_keycode {
+                    session.send_extended_key_event(false, 0, code);
+                    // Release any synthesized AltGr and restore Shift to host modifier state.
+                    self.linux_xt_modifiers.sync_to(
+                        self.held_modifiers.control,
+                        self.held_modifiers.alt,
+                        self.held_modifiers.platform,
+                        self.held_modifiers.shift,
+                        false,
+                        session,
+                    );
+                    return;
+                }
+            }
+
+            if let Some(keysym) = gpui_key_to_x11_keysym(
                 event.keystroke.key.as_str(),
                 event.keystroke.key_char.as_deref(),
-            ),
-        ) {
-            session.send_key_event(false, keysym);
+            ) {
+                session.send_key_event(false, keysym);
+            }
         }
     }
 }

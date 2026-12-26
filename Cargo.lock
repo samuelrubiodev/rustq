@@ -4616,6 +4616,7 @@ dependencies = [
  "rustq-core",
  "tempfile",
  "toml 0.8.23",
+ "xkbcommon",
 ]
 
 [[package]]

@@ -13,6 +13,8 @@ use std::sync::mpsc;
 
 /// XT physical scancode for Left Control (`0x1D`).
 pub const XT_KEYCODE_CONTROL_L: u32 = 0x1D;
+/// XT physical scancode for Left Shift (`0x2A`).
+pub const XT_KEYCODE_SHIFT_L: u32 = 0x2A;
 /// XT physical scancode for Left Alt (`0x38`).
 pub const XT_KEYCODE_ALT_L: u32 = 0x38;
 /// XT physical scancode for Right Alt / AltGr (`0xB8` = `0x80 | 0x38`).
@@ -21,6 +23,8 @@ pub const XT_KEYCODE_ALT_GR: u32 = 0xB8;
 pub const XT_KEYCODE_KP_DIVIDE: u32 = 0xB5;
 /// XT physical scancode for Delete (`0xD3` = `0x80 | 0x53`).
 pub const XT_KEYCODE_DELETE: u32 = 0xD3;
+/// XT physical scancode for Left Super/Meta (`0xDB` = `0x80 | 0x5B`).
+pub const XT_KEYCODE_SUPER_L: u32 = 0xDB;
 
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 const VK_CONTROL: usize = 0x11;

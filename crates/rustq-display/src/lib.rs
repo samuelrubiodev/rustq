@@ -509,6 +509,8 @@ mod tests {
     fn copy_rect_non_overlapping_and_overlapping() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
+        let (send_frame2_tx, send_frame2_rx) = mpsc::channel();
+        let (send_frame3_tx, send_frame3_rx) = mpsc::channel();
 
         let server = thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
@@ -526,6 +528,10 @@ mod tests {
             stream.write_all(&msg1).unwrap();
             stream.flush().unwrap();
 
+            // Wait until the test has consumed Frame 1 so Frame 2 cannot overwrite it
+            // in the latest-wins slot under slow thread scheduling.
+            send_frame2_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
             // Frame 2: non-overlapping CopyRect (2x2 from (0,0) to (2,2)).
             let (inc2, _, _, _, _) = read_update_request(&mut stream);
             assert_eq!(inc2, 1);
@@ -536,6 +542,9 @@ mod tests {
             msg2.extend_from_slice(&0u16.to_be_bytes()); // src_y
             stream.write_all(&msg2).unwrap();
             stream.flush().unwrap();
+
+            // Wait until the test has consumed Frame 2 before sending Frame 3.
+            send_frame3_rx.recv_timeout(Duration::from_secs(5)).unwrap();
 
             // Frame 3: overlapping CopyRect down-right (3x3 from (0,0) to (1,1)).
             let (inc3, _, _, _, _) = read_update_request(&mut stream);
@@ -551,20 +560,25 @@ mod tests {
 
         let mut session = VncDisplaySession::connect_addr(addr, 60, None);
         let frame1 = wait_for_frame(&session, 1);
+        assert_eq!(frame1.generation, 1);
         let px = |f: &DisplayFrame, x: usize, y: usize| -> [u8; 4] {
             let i = (y * f.width as usize + x) * 4;
             f.bgra[i..i + 4].try_into().unwrap()
         };
         assert_eq!(px(&frame1, 0, 0), [0, 100, 200, 255]);
+        send_frame2_tx.send(()).unwrap();
 
         let frame2 = wait_for_frame(&session, 2);
+        assert_eq!(frame2.generation, 2);
         // (2,2) and (3,3) should now match original (0,0) and (1,1).
         assert_eq!(px(&frame2, 2, 2), px(&frame1, 0, 0));
         assert_eq!(px(&frame2, 3, 2), px(&frame1, 1, 0));
         assert_eq!(px(&frame2, 2, 3), px(&frame1, 0, 1));
         assert_eq!(px(&frame2, 3, 3), px(&frame1, 1, 1));
+        send_frame3_tx.send(()).unwrap();
 
         let frame3 = wait_for_frame(&session, 3);
+        assert_eq!(frame3.generation, 3);
         // Overlapping 3x3 copy from (0,0) to (1,1) must match frame2's (0..3, 0..3).
         for y in 0..3 {
             for x in 0..3 {

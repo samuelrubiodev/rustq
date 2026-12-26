@@ -27,7 +27,7 @@ use rustq_qemu::{
 const SECTOR_SIZE: usize = 2048;
 
 fn temp_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("rustq-phase3-qemu-{tag}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("rustq-qemu-assist-{tag}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("create temp dir");
     dir

@@ -330,6 +330,109 @@ mod linux_impl {
         None
     }
 
+    /// Parses GNOME `gsettings get org.gnome.desktop.input-sources mru-sources|sources`
+    /// output such as `[('xkb', 'es')]` or `[('xkb', 'es+deadtilde'), ('xkb', 'us')]`.
+    fn parse_gsettings_input_sources(output: &str) -> Option<XkbConfig> {
+        let mut rest = output;
+        while let Some(open) = rest.find('(') {
+            rest = &rest[open + 1..];
+            let Some(close) = rest.find(')') else {
+                break;
+            };
+            let tuple = &rest[..close];
+            rest = &rest[close + 1..];
+
+            let mut parts = tuple.splitn(2, ',');
+            let kind = parts.next()?.trim().trim_matches(|c| c == '\'' || c == '"');
+            if kind != "xkb" {
+                continue;
+            }
+            let spec = parts.next()?.trim().trim_matches(|c| c == '\'' || c == '"');
+            if spec.is_empty() {
+                continue;
+            }
+            let (layout, variant) = match spec.split_once('+') {
+                Some((l, v)) => (l.trim().to_string(), v.trim().to_string()),
+                None => (spec.to_string(), String::new()),
+            };
+            if !layout.is_empty() {
+                return Some(XkbConfig {
+                    model: String::new(),
+                    layout,
+                    variant,
+                });
+            }
+        }
+        None
+    }
+
+    /// Parses KDE Plasma `~/.config/kxkbrc` for `LayoutList=`, `VariantList=`, and `Model=`.
+    fn parse_kxkbrc(content: &str) -> Option<XkbConfig> {
+        let mut cfg = XkbConfig::default();
+        for line in content.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('[') {
+                continue;
+            }
+            if let Some(val) = trimmed.strip_prefix("LayoutList=") {
+                cfg.layout = first_comma_item(val);
+            } else if let Some(val) = trimmed.strip_prefix("VariantList=") {
+                cfg.variant = first_comma_item(val);
+            } else if let Some(val) = trimmed.strip_prefix("Model=") {
+                cfg.model = val.trim().to_string();
+            }
+        }
+        if cfg.layout.is_empty() {
+            None
+        } else {
+            Some(cfg)
+        }
+    }
+
+    /// Maps a POSIX locale (`LANG` / `LC_ALL`, e.g. `es_ES.UTF-8`, `pt_BR.UTF-8`) to an XKB layout.
+    fn parse_locale_to_xkb_layout(locale: &str) -> Option<&'static str> {
+        let base = locale
+            .trim()
+            .split('.')
+            .next()
+            .unwrap_or("")
+            .split('@')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase()
+            .replace('_', "-");
+        if base.is_empty() || base == "c" || base == "posix" {
+            return None;
+        }
+        match base.as_str() {
+            "pt-br" => Some("br"),
+            "en-gb" => Some("gb"),
+            "de-ch" | "fr-ch" => Some("ch"),
+            "fr-be" | "nl-be" => Some("be"),
+            "fr-ca" => Some("ca"),
+            _ => match base.split('-').next()? {
+                "es" => Some("es"),
+                "fr" => Some("fr"),
+                "de" => Some("de"),
+                "it" => Some("it"),
+                "pt" => Some("pt"),
+                "en" => Some("us"),
+                "nl" => Some("nl"),
+                "pl" => Some("pl"),
+                "cs" => Some("cz"),
+                "da" => Some("dk"),
+                "fi" => Some("fi"),
+                "sv" => Some("se"),
+                "nb" | "nn" | "no" => Some("no"),
+                "hu" => Some("hu"),
+                "ru" => Some("ru"),
+                "tr" => Some("tr"),
+                "ja" => Some("jp"),
+                _ => None,
+            },
+        }
+    }
+
     fn detect_active_xkb_config() -> XkbConfig {
         // 1. Explicit XKB environment variables (standard on Wayland compositors).
         if let Ok(layout) = std::env::var("XKB_DEFAULT_LAYOUT") {
@@ -351,8 +454,33 @@ mod linux_impl {
             }
         }
 
-        // 2. X11 active layout via `setxkbmap -query`.
-        if let Ok(out) = Command::new("setxkbmap").arg("-query").output()
+        // 2. GNOME active input sources (mru-sources first, fallback to sources).
+        for key in ["mru-sources", "sources"] {
+            if let Ok(out) = Command::new("gsettings")
+                .args(["get", "org.gnome.desktop.input-sources", key])
+                .output()
+                && out.status.success()
+            {
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                if let Some(cfg) = parse_gsettings_input_sources(&stdout) {
+                    return cfg;
+                }
+            }
+        }
+
+        // 3. KDE Plasma (~/.config/kxkbrc).
+        if let Some(config_dir) = dirs::config_dir() {
+            let kxkbrc = config_dir.join("kxkbrc");
+            if let Ok(content) = std::fs::read_to_string(kxkbrc)
+                && let Some(cfg) = parse_kxkbrc(&content)
+            {
+                return cfg;
+            }
+        }
+
+        // 4. Pure X11 only: under Wayland, XWayland's `setxkbmap -query` reports a dummy `us` layout.
+        if std::env::var_os("WAYLAND_DISPLAY").is_none()
+            && let Ok(out) = Command::new("setxkbmap").arg("-query").output()
             && out.status.success()
         {
             let stdout = String::from_utf8_lossy(&out.stdout);
@@ -361,7 +489,7 @@ mod linux_impl {
             }
         }
 
-        // 3. systemd `localectl status`.
+        // 5. systemd `localectl status`.
         if let Ok(out) = Command::new("localectl").arg("status").output()
             && out.status.success()
         {
@@ -371,14 +499,26 @@ mod linux_impl {
             }
         }
 
-        // 4. `/etc/vconsole.conf`.
+        // 6. `/etc/vconsole.conf`.
         if let Ok(content) = std::fs::read_to_string("/etc/vconsole.conf")
             && let Some(cfg) = parse_vconsole_conf(&content)
         {
             return cfg;
         }
 
-        // 5. Fallback to `"us"`.
+        // 7. Locale fallback (`LC_ALL` / `LANG`) before falling back to `"us"`.
+        for var in ["LC_ALL", "LANG"] {
+            if let Ok(val) = std::env::var(var)
+                && let Some(layout) = parse_locale_to_xkb_layout(&val)
+            {
+                return XkbConfig {
+                    model: "pc105".to_string(),
+                    layout: layout.to_string(),
+                    variant: String::new(),
+                };
+            }
+        }
+
         XkbConfig {
             model: "pc105".to_string(),
             layout: "us".to_string(),
@@ -389,6 +529,12 @@ mod linux_impl {
     fn active_table() -> &'static HashMap<u32, XtKeyChord> {
         ACTIVE_TABLE.get_or_init(|| {
             let cfg = detect_active_xkb_config();
+            tracing::info!(
+                layout = %cfg.layout,
+                variant = %cfg.variant,
+                model = %cfg.model,
+                "Initialized Linux XKB XT keymap table"
+            );
             build_table_for(&cfg.model, &cfg.layout, &cfg.variant)
         })
     }
@@ -531,6 +677,54 @@ mod linux_impl {
             let vconsole = "KEYMAP=es\n";
             let cfg3 = parse_vconsole_conf(vconsole).unwrap();
             assert_eq!(cfg3.layout, "es");
+        }
+
+        #[test]
+        fn parses_gnome_gsettings_kde_kxkbrc_and_locale_fallback() {
+            // GNOME gsettings
+            let g_simple = "[('xkb', 'es')]\n";
+            assert_eq!(
+                parse_gsettings_input_sources(g_simple),
+                Some(XkbConfig {
+                    model: String::new(),
+                    layout: "es".to_string(),
+                    variant: String::new(),
+                })
+            );
+
+            let g_variant = "[('xkb', 'es+deadtilde'), ('xkb', 'us')]\n";
+            assert_eq!(
+                parse_gsettings_input_sources(g_variant),
+                Some(XkbConfig {
+                    model: String::new(),
+                    layout: "es".to_string(),
+                    variant: "deadtilde".to_string(),
+                })
+            );
+
+            let g_empty = "@a(ss) []\n";
+            assert_eq!(parse_gsettings_input_sources(g_empty), None);
+
+            // KDE Plasma kxkbrc
+            let kxkbrc = "[Layout]\nLayoutList=es,us\nModel=pc105\nVariantList=nodeadkeys,\n";
+            assert_eq!(
+                parse_kxkbrc(kxkbrc),
+                Some(XkbConfig {
+                    model: "pc105".to_string(),
+                    layout: "es".to_string(),
+                    variant: "nodeadkeys".to_string(),
+                })
+            );
+
+            // Locale fallback
+            assert_eq!(parse_locale_to_xkb_layout("es_ES.UTF-8"), Some("es"));
+            assert_eq!(parse_locale_to_xkb_layout("fr_FR.UTF-8"), Some("fr"));
+            assert_eq!(parse_locale_to_xkb_layout("de_DE.UTF-8"), Some("de"));
+            assert_eq!(parse_locale_to_xkb_layout("it_IT.UTF-8"), Some("it"));
+            assert_eq!(parse_locale_to_xkb_layout("pt_BR.UTF-8"), Some("br"));
+            assert_eq!(parse_locale_to_xkb_layout("pt_PT.UTF-8"), Some("pt"));
+            assert_eq!(parse_locale_to_xkb_layout("C.UTF-8"), None);
+            assert_eq!(parse_locale_to_xkb_layout("POSIX"), None);
         }
     }
 }

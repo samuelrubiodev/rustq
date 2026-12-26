@@ -366,7 +366,7 @@ pub fn render_create_vm(
                                     tactile_slider(
                                         "create-cpu-slider",
                                         t.t("ui.create_cpu_title").to_string(),
-                                        format!("{} vCPU", draft.cpu_cores),
+                                        app.create_cpu_input.clone(),
                                         &cpu_stops,
                                         u32::from(draft.cpu_cores),
                                         "",
@@ -388,7 +388,7 @@ pub fn render_create_vm(
                                     tactile_slider(
                                         "create-ram-slider",
                                         t.t("ui.create_ram_title").to_string(),
-                                        format!("{ram_gib} GB"),
+                                        app.create_ram_input.clone(),
                                         &ram_stops,
                                         ram_gib,
                                         " GB",

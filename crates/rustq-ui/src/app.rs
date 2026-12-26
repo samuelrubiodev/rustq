@@ -336,7 +336,7 @@ impl RustQApp {
             let initial = (vm_draft.memory_mib / 1024).max(1).to_string();
             cx.new(|cx| {
                 TextInput::new("create-ram-input", initial, "4", ThemePalette::dark(), cx)
-                    .with_numeric_pill("GiB")
+                    .with_numeric_pill("GB")
                     .with_on_change(move |text, _, cx| {
                         if let Ok(gib) = text.parse::<u32>()
                             && (1..=256).contains(&gib)
@@ -377,7 +377,7 @@ impl RustQApp {
                             && (1..=128).contains(&val)
                         {
                             let _ = weak.update(cx, |app, cx| {
-                                app.update_editing_vm(|s| s.cpu_cores = val, cx);
+                                app.apply_hardware_edit_from_input(|s| s.cpu_cores = val, cx);
                             });
                         }
                     })
@@ -388,13 +388,16 @@ impl RustQApp {
             let weak = app_weak.clone();
             cx.new(|cx| {
                 TextInput::new("edit-ram-input", "4", "4", ThemePalette::dark(), cx)
-                    .with_numeric_pill("GiB")
+                    .with_numeric_pill("GB")
                     .with_on_change(move |text, _, cx| {
                         if let Ok(gib) = text.parse::<u32>()
                             && (1..=256).contains(&gib)
                         {
                             let _ = weak.update(cx, |app, cx| {
-                                app.update_editing_vm(|s| s.memory_mib = gib * 1024, cx);
+                                app.apply_hardware_edit_from_input(
+                                    |s| s.memory_mib = gib * 1024,
+                                    cx,
+                                );
                             });
                         }
                     })
@@ -829,6 +832,7 @@ impl RustQApp {
         if self.quick_specs_popover_open {
             self.compat_popover_open = false;
             self.ensure_editing_selected_vm();
+            self.sync_edit_vm_inputs(cx);
         }
         cx.notify();
     }
@@ -958,6 +962,28 @@ impl RustQApp {
             || draft.iso_path != vm.iso_path
             || draft.boot_order != vm.boot_order
             || draft.qemu_tuning != vm.qemu_tuning
+    }
+
+    /// Applies an immediate hardware edit triggered from an inline `TextInput` without
+    /// re-entering `sync_edit_vm_inputs` on the input currently firing `on_change`.
+    pub fn apply_hardware_edit_from_input(
+        &mut self,
+        mutate: impl FnOnce(&mut VmSpec),
+        cx: &mut Context<Self>,
+    ) {
+        let Some(vm) = self.selected_vm().cloned() else {
+            return;
+        };
+        let is_running = self.running_vm_ids.contains(&vm.id);
+        self.ensure_editing_selected_vm();
+        if let Some(draft) = self.editing_vm.as_mut() {
+            mutate(draft);
+        }
+        if !is_running {
+            self.save_editing_vm(cx);
+        } else {
+            cx.notify();
+        }
     }
 
     /// Applies an immediate hardware edit: persists directly when stopped, or stages as pending
@@ -1565,6 +1591,7 @@ impl RustQApp {
                         if !selection_valid {
                             app.selected_vm_id = app.machines.first().map(|m| m.id.clone());
                         }
+                        app.sync_edit_vm_inputs(cx);
                         app.sync_storage_and_clone_inputs(cx);
                         app.refresh_selected_storage_metadata(cx);
                         app.sync_display_preview(cx);

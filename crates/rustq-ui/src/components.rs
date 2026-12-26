@@ -1,10 +1,11 @@
 use gpui::{
-    App, BoxShadow, Div, Hsla, IntoElement, Pixels, SharedString, Window, div, point, prelude::*,
-    px, relative, rgb, rgba, svg,
+    App, BoxShadow, Div, Entity, Hsla, IntoElement, MouseButton, MouseMoveEvent, Pixels,
+    SharedString, Window, div, point, prelude::*, px, relative, rgb, rgba, svg,
 };
 use rustq_compat::LaunchReadiness;
 use rustq_core::GuestOsProfile;
 
+use crate::text_input::TextInput;
 use crate::theme::{ThemePalette, Tokens};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -577,41 +578,57 @@ pub fn toggle_card_with_state(
     }
 }
 
-/// Discrete tactile slider matching `proto-design` Hardware tab (`19px` readout, `5px` terracotta
-/// track, `15×15` ringed thumb, clickable stop segments and aligned bottom tick labels).
+/// Continuous integer tactile slider (`5px` terracotta track, `15×15` ringed thumb,
+/// click/drag across every integer in `min..=max`, aligned quick-jump preset ticks,
+/// and an inline editable numeric pill input on the right).
 #[allow(clippy::too_many_arguments)]
 pub fn tactile_slider(
     id_prefix: &'static str,
     label: impl Into<SharedString>,
-    value_readout: impl Into<SharedString>,
+    value_input: Entity<TextInput>,
     stops: &[u32],
     selected_value: u32,
     last_tick_suffix: &'static str,
     theme: &ThemePalette,
     on_select: impl Fn(u32, &mut Window, &mut App) + Clone + 'static,
 ) -> impl IntoElement {
-    let count = stops.len().max(2);
-    let fraction = if selected_value <= stops[0] {
+    let min_val = stops.first().copied().unwrap_or(1);
+    let max_val = stops.last().copied().unwrap_or(min_val).max(min_val);
+    let span = max_val.saturating_sub(min_val);
+    let fraction = if span == 0 || selected_value <= min_val {
         0.0
-    } else if selected_value >= stops[stops.len() - 1] {
+    } else if selected_value >= max_val {
         1.0
     } else {
-        let mut frac = 0.0f32;
-        for i in 0..stops.len() - 1 {
-            let a = stops[i];
-            let b = stops[i + 1];
-            if selected_value >= a && selected_value <= b {
-                let local = if b > a {
-                    (selected_value - a) as f32 / (b - a) as f32
-                } else {
-                    0.0
-                };
-                frac = (i as f32 + local) / (count - 1) as f32;
-                break;
-            }
-        }
-        frac.clamp(0.0, 1.0)
+        (selected_value - min_val) as f32 / span as f32
     };
+
+    let hit_values: Vec<u32> = if span == 0 {
+        vec![min_val]
+    } else if span <= 64 {
+        (min_val..=max_val).collect()
+    } else {
+        (0..=64)
+            .map(|i| min_val + ((i as u64 * span as u64 + 32) / 64) as u32)
+            .collect()
+    };
+
+    // Keep first and last preset ticks always visible; skip crowded intermediate labels.
+    let mut visible_ticks: Vec<(usize, u32, f32)> = Vec::new();
+    let mut last_frac = -1.0f32;
+    let last_idx = stops.len().saturating_sub(1);
+    for (idx, &stop) in stops.iter().enumerate() {
+        let frac = if span == 0 {
+            0.0
+        } else {
+            (stop.saturating_sub(min_val) as f32 / span as f32).clamp(0.0, 1.0)
+        };
+        let is_edge = idx == 0 || idx == last_idx;
+        if is_edge || (frac - last_frac >= 0.08 && 1.0 - frac >= 0.08) {
+            visible_ticks.push((idx, stop, frac));
+            last_frac = frac;
+        }
+    }
 
     div()
         .flex()
@@ -624,7 +641,7 @@ pub fn tactile_slider(
         .child(
             div()
                 .flex()
-                .items_baseline()
+                .items_center()
                 .justify_between()
                 .gap(px(12.0))
                 .child(
@@ -633,16 +650,10 @@ pub fn tactile_slider(
                         .text_color(theme.text_secondary)
                         .child(label.into()),
                 )
-                .child(
-                    div()
-                        .text_size(px(19.0))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(theme.text_primary)
-                        .child(value_readout.into()),
-                ),
+                .child(div().w(px(96.0)).flex_shrink_0().child(value_input)),
         )
         .child(
-            // Track with terracotta active fill, ringed thumb, and clickable hit segments
+            // Track with terracotta active fill, ringed thumb, and per-integer click/drag zones
             div()
                 .relative()
                 .w_full()
@@ -664,21 +675,29 @@ pub fn tactile_slider(
                                 .bg(theme.accent),
                         ),
                 )
-                // Invisible equal-width hit segments over the track for direct clicking
+                // Invisible hit segments covering every integer value for click & drag
                 .child(
                     div()
                         .absolute()
                         .inset_0()
                         .flex()
                         .items_center()
-                        .children(stops.iter().map(|&stop| {
-                            let on_select = on_select.clone();
+                        .children(hit_values.into_iter().enumerate().map(|(i, val)| {
+                            let on_down = on_select.clone();
+                            let on_drag = on_select.clone();
                             div()
-                                .id(SharedString::from(format!("{id_prefix}-hit-{stop}")))
+                                .id(SharedString::from(format!("{id_prefix}-hit-{i}-{val}")))
                                 .flex_1()
                                 .h_full()
                                 .cursor_pointer()
-                                .on_click(move |_, window, cx| on_select(stop, window, cx))
+                                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                    on_down(val, window, cx);
+                                })
+                                .on_mouse_move(move |ev: &MouseMoveEvent, window, cx| {
+                                    if ev.dragging() {
+                                        on_drag(val, window, cx);
+                                    }
+                                })
                         })),
                 )
                 .child(
@@ -702,21 +721,22 @@ pub fn tactile_slider(
         )
         .child(
             div()
+                .relative()
                 .w_full()
-                .flex()
-                .items_center()
-                .justify_between()
-                .children(stops.iter().enumerate().map(|(idx, &stop)| {
+                .h(px(16.0))
+                .children(visible_ticks.into_iter().map(|(idx, stop, frac)| {
                     let is_active = stop == selected_value;
                     let on_select = on_select.clone();
                     let hover_fg = theme.text_primary;
-                    let tick_text = if idx == stops.len() - 1 && !last_tick_suffix.is_empty() {
+                    let tick_text = if idx == last_idx && !last_tick_suffix.is_empty() {
                         format!("{stop}{last_tick_suffix}")
                     } else {
                         stop.to_string()
                     };
-                    div()
+                    let tick = div()
                         .id(SharedString::from(format!("{id_prefix}-tick-{stop}")))
+                        .absolute()
+                        .top(px(0.0))
                         .px(px(2.0))
                         .cursor_pointer()
                         .text_size(px(11.0))
@@ -732,7 +752,15 @@ pub fn tactile_slider(
                         })
                         .hover(move |s| s.text_color(hover_fg))
                         .child(tick_text)
-                        .on_click(move |_, window, cx| on_select(stop, window, cx))
+                        .on_click(move |_, window, cx| on_select(stop, window, cx));
+
+                    if idx == 0 {
+                        tick.left(px(0.0))
+                    } else if idx == last_idx {
+                        tick.right(px(0.0))
+                    } else {
+                        tick.left(relative(frac)).ml(px(-8.0))
+                    }
                 })),
         )
 }

@@ -1150,7 +1150,7 @@ fn render_quick_specs_popover(
         .child(tactile_slider(
             "quick-cpu",
             t.t("dashboard.cpu_cores_label").to_string(),
-            format!("{cpu_val} Cores"),
+            app.edit_cpu_input.clone(),
             &cpu_stops,
             cpu_val,
             "",
@@ -1167,7 +1167,7 @@ fn render_quick_specs_popover(
         .child(tactile_slider(
             "quick-ram",
             t.t("dashboard.ram_memory_label").to_string(),
-            format!("{ram_gib} GB"),
+            app.edit_ram_input.clone(),
             &ram_stops,
             ram_gib,
             " GB",
@@ -1632,7 +1632,7 @@ fn render_hardware_split_tab(
                 .child(tactile_slider(
                     "hw-cpu",
                     t.t("dashboard.cpu_cores_label").to_string(),
-                    format!("{cpu_val} Cores"),
+                    app.edit_cpu_input.clone(),
                     &cpu_stops,
                     cpu_val,
                     "",
@@ -1649,7 +1649,7 @@ fn render_hardware_split_tab(
                 .child(tactile_slider(
                     "hw-ram",
                     t.t("dashboard.ram_memory_label").to_string(),
-                    format!("{ram_gib} GB"),
+                    app.edit_ram_input.clone(),
                     &ram_stops,
                     ram_gib,
                     " GB",

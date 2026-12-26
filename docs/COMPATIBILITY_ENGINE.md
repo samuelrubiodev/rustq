@@ -212,7 +212,7 @@ suggested_mutations = [
    ```bash
    cargo test -p rustq-compat --locked
    ```
-2. **Add a regression test** in `crates/rustq-compat/tests/` (`oracle_v1_v10.rs`, `phase2_diagnostics_recovery.rs`, or `phase3_assist_and_kb.rs`) covering both positive matching and non-matching platforms (e.g., ensure a WHPX rule never fires on KVM).
+2. **Add a regression test** in `crates/rustq-compat/tests/` (`oracle_v1_v10.rs`, `diagnostics_recovery.rs`, or `assist_and_kb.rs`) covering both positive matching and non-matching platforms (e.g., ensure a WHPX rule never fires on KVM).
 3. **Inspect live resolution on your host** using `compat_probe`:
    ```bash
    cargo run -p rustq-qemu --example compat_probe -- \

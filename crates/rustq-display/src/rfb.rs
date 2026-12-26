@@ -23,6 +23,8 @@ const MSG_SET_ENCODINGS: u8 = 2;
 const MSG_FRAMEBUFFER_UPDATE_REQUEST: u8 = 3;
 const MSG_KEY_EVENT: u8 = 4;
 const MSG_POINTER_EVENT: u8 = 5;
+const MSG_QEMU_CLIENT_MESSAGE: u8 = 255;
+const QEMU_SUBMSG_EXTENDED_KEY_EVENT: u8 = 0;
 
 const SERVER_MSG_FRAMEBUFFER_UPDATE: u8 = 0;
 const SERVER_MSG_SET_COLOUR_MAP_ENTRIES: u8 = 1;
@@ -32,6 +34,8 @@ const SERVER_MSG_SERVER_CUT_TEXT: u8 = 3;
 const ENCODING_RAW: i32 = 0;
 const ENCODING_COPY_RECT: i32 = 1;
 const ENCODING_DESKTOP_SIZE: i32 = -223;
+/// QEMU Extended Key Event pseudo-encoding (`-258` / `0xFFFFFEFE`).
+pub const ENCODING_QEMU_EXTENDED_KEY: i32 = 0xFFFF_FEFEu32 as i32;
 
 const MAX_DIMENSION: u32 = 4096;
 const MAX_DESKTOP_NAME_LEN: u32 = 1024 * 1024;
@@ -62,6 +66,7 @@ struct PointerThrottleState {
 pub(crate) struct SharedWriter {
     stream: Mutex<Option<Arc<Mutex<TcpStream>>>>,
     pointer_state: Mutex<PointerThrottleState>,
+    supports_extended_key: AtomicBool,
 }
 
 impl SharedWriter {
@@ -69,17 +74,29 @@ impl SharedWriter {
         Self {
             stream: Mutex::new(None),
             pointer_state: Mutex::new(PointerThrottleState::default()),
+            supports_extended_key: AtomicBool::new(false),
         }
     }
 
     pub(crate) fn set(&self, writer: Arc<Mutex<TcpStream>>) {
         *lock_unpoisoned(&self.stream) = Some(writer);
         *lock_unpoisoned(&self.pointer_state) = PointerThrottleState::default();
+        self.supports_extended_key.store(false, Ordering::Release);
     }
 
     pub(crate) fn clear(&self) {
         *lock_unpoisoned(&self.stream) = None;
         *lock_unpoisoned(&self.pointer_state) = PointerThrottleState::default();
+        self.supports_extended_key.store(false, Ordering::Release);
+    }
+
+    pub(crate) fn set_supports_extended_key(&self, supported: bool) {
+        self.supports_extended_key
+            .store(supported, Ordering::Release);
+    }
+
+    pub(crate) fn supports_extended_key(&self) -> bool {
+        self.supports_extended_key.load(Ordering::Acquire)
     }
 
     pub(crate) fn get(&self) -> Option<Arc<Mutex<TcpStream>>> {
@@ -92,6 +109,26 @@ impl SharedWriter {
         };
         write_key_event(&writer, keysym, down)?;
         Ok(true)
+    }
+
+    pub(crate) fn send_extended_key_event(
+        &self,
+        down: bool,
+        keysym: u32,
+        keycode: u32,
+    ) -> Result<bool, DisplayError> {
+        let Some(writer) = self.get() else {
+            return Ok(false);
+        };
+        if self.supports_extended_key() && keycode != 0 {
+            write_extended_key_event(&writer, keysym, keycode, down)?;
+            Ok(true)
+        } else if keysym != 0 {
+            write_key_event(&writer, keysym, down)?;
+            Ok(true)
+        } else {
+            Ok(true)
+        }
     }
 
     pub(crate) fn send_pointer_event(
@@ -173,6 +210,7 @@ pub struct RfbClient {
     fb_height: u32,
     framebuffer: Vec<u8>,
     needs_full_update: bool,
+    supports_extended_key: bool,
 }
 
 impl RfbClient {
@@ -213,7 +251,15 @@ impl RfbClient {
             fb_height,
             framebuffer,
             needs_full_update: true,
+            supports_extended_key: false,
         })
+    }
+
+    /// Returns `true` if the server has advertised support for the QEMU Extended
+    /// Key Event pseudo-encoding (`-258`).
+    #[must_use]
+    pub fn supports_extended_key(&self) -> bool {
+        self.supports_extended_key
     }
 
     /// Returns a clone of the shared writer handle for low-latency UI writes.
@@ -286,6 +332,24 @@ impl RfbClient {
         write_key_event(&self.writer, keysym, down)
     }
 
+    /// Sends a QEMU Extended Key Event (message type 255, subtype 0) when supported
+    /// by the server and `keycode != 0`; otherwise falls back to standard `KeyEvent`
+    /// (message type 4) using `keysym`.
+    pub fn send_extended_key_event(
+        &mut self,
+        keysym: u32,
+        keycode: u32,
+        down: bool,
+    ) -> Result<(), DisplayError> {
+        if self.supports_extended_key && keycode != 0 {
+            write_extended_key_event(&self.writer, keysym, keycode, down)
+        } else if keysym != 0 {
+            write_key_event(&self.writer, keysym, down)
+        } else {
+            Ok(())
+        }
+    }
+
     /// Sends an RFB `PointerEvent` (message type 5).
     pub fn send_pointer_event(&mut self, x: u16, y: u16, buttons: u8) -> Result<(), DisplayError> {
         write_pointer_event(&self.writer, x, y, buttons)
@@ -336,6 +400,7 @@ impl RfbClient {
         let num_rects = u16::from_be_bytes([header[1], header[2]]);
 
         let mut resized = false;
+        let mut has_pixels = false;
         for _ in 0..num_rects {
             let mut rect_hdr = [0u8; 12];
             read_exact_interruptible(&mut self.stream, &mut rect_hdr, stop)?;
@@ -348,11 +413,22 @@ impl RfbClient {
                 i32::from_be_bytes([rect_hdr[8], rect_hdr[9], rect_hdr[10], rect_hdr[11]]);
 
             match encoding {
-                ENCODING_RAW => self.apply_raw_rect(x, y, w, h, stop)?,
-                ENCODING_COPY_RECT => self.apply_copy_rect(x, y, w, h, stop)?,
+                ENCODING_RAW => {
+                    self.apply_raw_rect(x, y, w, h, stop)?;
+                    has_pixels = true;
+                }
+                ENCODING_COPY_RECT => {
+                    self.apply_copy_rect(x, y, w, h, stop)?;
+                    has_pixels = true;
+                }
                 ENCODING_DESKTOP_SIZE => {
                     self.apply_desktop_size(w, h)?;
                     resized = true;
+                }
+                ENCODING_QEMU_EXTENDED_KEY => {
+                    // Pseudo-encoding with 0 payload bytes announcing QEMU Extended Key Event support.
+                    self.supports_extended_key = true;
+                    debug!("RFB server advertised QEMU Extended Key Event (-258)");
                 }
                 other => return Err(DisplayError::UnsupportedEncoding(other)),
             }
@@ -360,8 +436,10 @@ impl RfbClient {
 
         if resized {
             Ok(ServerEvent::DesktopResized)
-        } else {
+        } else if has_pixels {
             Ok(ServerEvent::FramebufferUpdated)
+        } else {
+            Ok(ServerEvent::Ignored)
         }
     }
 
@@ -583,16 +661,25 @@ pub(crate) fn run_session(
                 // Normal read timeout: loop back to check stop and commands.
             }
             Ok(ServerEvent::FramebufferUpdated) => {
+                if client.supports_extended_key() {
+                    shared.writer.set_supports_extended_key(true);
+                }
                 awaiting_update = false;
                 shared.publish_frame(client.width(), client.height(), client.framebuffer());
             }
             Ok(ServerEvent::DesktopResized) => {
+                if client.supports_extended_key() {
+                    shared.writer.set_supports_extended_key(true);
+                }
                 awaiting_update = false;
                 // Request a full non-incremental update on the very next iteration.
                 next_request_at = Instant::now();
             }
             Ok(ServerEvent::Ignored) => {
-                // Colour map, bell, or cut text consumed; keep waiting if needed.
+                if client.supports_extended_key() {
+                    shared.writer.set_supports_extended_key(true);
+                }
+                // Colour map, bell, cut text, or pseudo-encoding consumed; keep waiting if needed.
             }
             Err(err) => {
                 if shared.should_stop() {
@@ -682,6 +769,18 @@ fn drain_commands(
                     return false;
                 }
             }
+            DisplayCommand::ExtendedKeyEvent {
+                keysym,
+                keycode,
+                down,
+            } => {
+                if let Err(err) = client.send_extended_key_event(keysym, keycode, down) {
+                    warn!(error = %err, "Failed to send ExtendedKeyEvent");
+                    shared.writer.clear();
+                    shared.set_state(DisplayConnectionState::Failed);
+                    return false;
+                }
+            }
             DisplayCommand::PointerEvent { x, y, buttons } => {
                 if let Err(err) = client.send_pointer_event(x, y, buttons) {
                     warn!(error = %err, "Failed to send PointerEvent");
@@ -707,6 +806,31 @@ fn write_key_event(
     msg[0] = MSG_KEY_EVENT;
     msg[1] = u8::from(down);
     msg[4..8].copy_from_slice(&keysym.to_be_bytes());
+    let mut guard = lock_unpoisoned(writer);
+    guard.write_all(&msg)?;
+    guard.flush()?;
+    Ok(())
+}
+
+/// Encodes a 12-byte QEMU Extended Key Event message (type 255, subtype 0).
+#[must_use]
+pub(crate) fn encode_extended_key_event(keysym: u32, keycode: u32, down: bool) -> [u8; 12] {
+    let mut msg = [0u8; 12];
+    msg[0] = MSG_QEMU_CLIENT_MESSAGE;
+    msg[1] = QEMU_SUBMSG_EXTENDED_KEY_EVENT;
+    msg[2..4].copy_from_slice(&u16::from(down).to_be_bytes());
+    msg[4..8].copy_from_slice(&keysym.to_be_bytes());
+    msg[8..12].copy_from_slice(&keycode.to_be_bytes());
+    msg
+}
+
+fn write_extended_key_event(
+    writer: &Arc<Mutex<TcpStream>>,
+    keysym: u32,
+    keycode: u32,
+    down: bool,
+) -> Result<(), DisplayError> {
+    let msg = encode_extended_key_event(keysym, keycode, down);
     let mut guard = lock_unpoisoned(writer);
     guard.write_all(&msg)?;
     guard.flush()?;
@@ -819,7 +943,12 @@ fn send_set_pixel_format_bgra32(stream: &mut TcpStream) -> Result<(), DisplayErr
 }
 
 fn send_set_encodings(stream: &mut TcpStream) -> Result<(), DisplayError> {
-    let encodings = [ENCODING_COPY_RECT, ENCODING_RAW, ENCODING_DESKTOP_SIZE];
+    let encodings = [
+        ENCODING_COPY_RECT,
+        ENCODING_RAW,
+        ENCODING_DESKTOP_SIZE,
+        ENCODING_QEMU_EXTENDED_KEY,
+    ];
     let mut msg = Vec::with_capacity(4 + encodings.len() * 4);
     msg.push(MSG_SET_ENCODINGS);
     msg.push(0); // padding
@@ -938,4 +1067,107 @@ fn is_timeout(err: &io::Error) -> bool {
         err.kind(),
         io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::thread;
+
+    #[test]
+    fn qemu_extended_key_event_negotiates_and_sends_exact_12_byte_wire_format() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+
+            // RFB 3.8 handshake (Security None, shared).
+            stream.write_all(b"RFB 003.008\n").unwrap();
+            let mut client_ver = [0u8; 12];
+            stream.read_exact(&mut client_ver).unwrap();
+            stream.write_all(&[1, 1]).unwrap();
+            let mut chosen = [0u8; 1];
+            stream.read_exact(&mut chosen).unwrap();
+            stream.write_all(&0u32.to_be_bytes()).unwrap();
+            let mut client_init = [0u8; 1];
+            stream.read_exact(&mut client_init).unwrap();
+
+            let mut init = Vec::new();
+            init.extend_from_slice(&4u16.to_be_bytes());
+            init.extend_from_slice(&4u16.to_be_bytes());
+            init.extend_from_slice(&[0u8; 16]);
+            init.extend_from_slice(&4u32.to_be_bytes());
+            init.extend_from_slice(b"qemu");
+            stream.write_all(&init).unwrap();
+
+            let mut pf = [0u8; 20];
+            stream.read_exact(&mut pf).unwrap();
+
+            let mut enc_hdr = [0u8; 4];
+            stream.read_exact(&mut enc_hdr).unwrap();
+            assert_eq!(enc_hdr[0], MSG_SET_ENCODINGS);
+            let count = u16::from_be_bytes([enc_hdr[2], enc_hdr[3]]) as usize;
+            let mut encodings = Vec::with_capacity(count);
+            for _ in 0..count {
+                let mut e = [0u8; 4];
+                stream.read_exact(&mut e).unwrap();
+                encodings.push(i32::from_be_bytes(e));
+            }
+            assert!(
+                encodings.contains(&ENCODING_QEMU_EXTENDED_KEY),
+                "client must advertise -258"
+            );
+
+            // Announce QEMU Extended Key Event (-258) with 0 payload bytes.
+            let mut announce = vec![SERVER_MSG_FRAMEBUFFER_UPDATE, 0];
+            announce.extend_from_slice(&1u16.to_be_bytes()); // 1 rect
+            announce.extend_from_slice(&0u16.to_be_bytes()); // x
+            announce.extend_from_slice(&0u16.to_be_bytes()); // y
+            announce.extend_from_slice(&0u16.to_be_bytes()); // w
+            announce.extend_from_slice(&0u16.to_be_bytes()); // h
+            announce.extend_from_slice(&ENCODING_QEMU_EXTENDED_KEY.to_be_bytes());
+            stream.write_all(&announce).unwrap();
+            stream.flush().unwrap();
+
+            // Expect AltGr (0xB8) down, Numpad `/` (0xB5) down, Numpad `/` up, AltGr up.
+            let expected: [(u16, u32, u32); 4] =
+                [(1, 0, 0xB8), (1, 0, 0xB5), (0, 0, 0xB5), (0, 0, 0xB8)];
+            for (exp_down, exp_sym, exp_code) in expected {
+                let mut msg = [0u8; 12];
+                stream.read_exact(&mut msg).unwrap();
+                assert_eq!(msg[0], 255);
+                assert_eq!(msg[1], 0);
+                assert_eq!(u16::from_be_bytes([msg[2], msg[3]]), exp_down);
+                assert_eq!(
+                    u32::from_be_bytes([msg[4], msg[5], msg[6], msg[7]]),
+                    exp_sym
+                );
+                assert_eq!(
+                    u32::from_be_bytes([msg[8], msg[9], msg[10], msg[11]]),
+                    exp_code
+                );
+            }
+        });
+
+        let stop = AtomicBool::new(false);
+        let mut client = RfbClient::connect(addr, &stop).unwrap();
+        assert!(!client.supports_extended_key());
+
+        let ev = client.poll_server_message(&stop).unwrap();
+        assert_eq!(ev, ServerEvent::Ignored);
+        assert!(client.supports_extended_key());
+
+        client.send_extended_key_event(0, 0xB8, true).unwrap();
+        client.send_extended_key_event(0, 0xB5, true).unwrap();
+        client.send_extended_key_event(0, 0xB5, false).unwrap();
+        client.send_extended_key_event(0, 0xB8, false).unwrap();
+
+        server.join().unwrap();
+    }
 }

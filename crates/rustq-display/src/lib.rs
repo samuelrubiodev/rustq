@@ -55,6 +55,13 @@ pub enum DisplayCommand {
     SetTargetFps(u32),
     /// Send an RFB `KeyEvent` (message type 4).
     KeyEvent { keysym: u32, down: bool },
+    /// Send a QEMU Extended Key Event (message type 255, subtype 0) using an XT
+    /// physical keycode, falling back to standard `KeyEvent` if unsupported.
+    ExtendedKeyEvent {
+        keysym: u32,
+        keycode: u32,
+        down: bool,
+    },
     /// Send an RFB `PointerEvent` (message type 5).
     PointerEvent { x: u16, y: u16, buttons: u8 },
     /// Gracefully stop and disconnect the session.
@@ -111,6 +118,36 @@ pub enum DisplayError {
     },
     #[error("display session is disconnected")]
     Disconnected,
+}
+
+/// Cheaply clonable, thread-safe fast-path handle for sending RFB input events
+/// directly over the active VNC TCP socket.
+#[derive(Clone)]
+pub struct VncInputHandle {
+    writer: Arc<rfb::SharedWriter>,
+}
+
+impl VncInputHandle {
+    /// Returns `true` if the VNC server advertised QEMU Extended Key Event (`-258`).
+    #[must_use]
+    pub fn supports_extended_key(&self) -> bool {
+        self.writer.supports_extended_key()
+    }
+
+    /// Sends a standard RFB `KeyEvent` (message type 4) on the fast path.
+    pub fn send_key_event(&self, down: bool, keysym: u32) {
+        if let Err(err) = self.writer.send_key_event(down, keysym) {
+            tracing::warn!(error = %err, "Failed to write RFB KeyEvent on fast path");
+        }
+    }
+
+    /// Sends a QEMU Extended Key Event (message type 255, subtype 0) on the fast path
+    /// when `-258` is supported and `keycode != 0`, falling back to standard `KeyEvent`.
+    pub fn send_extended_key_event(&self, down: bool, keysym: u32, keycode: u32) {
+        if let Err(err) = self.writer.send_extended_key_event(down, keysym, keycode) {
+            tracing::warn!(error = %err, "Failed to write RFB ExtendedKeyEvent on fast path");
+        }
+    }
 }
 
 /// Managed background VNC/RFB live preview session.
@@ -210,10 +247,34 @@ impl VncDisplaySession {
         self.target_fps.store(clamped, Ordering::Release);
     }
 
+    /// Returns a cheaply clonable fast-path input handle for sending keyboard events
+    /// from a dedicated input listener thread.
+    #[must_use]
+    pub fn input_handle(&self) -> VncInputHandle {
+        VncInputHandle {
+            writer: Arc::clone(&self.writer),
+        }
+    }
+
+    /// Returns `true` if the VNC server has advertised QEMU Extended Key Event (`-258`).
+    #[must_use]
+    pub fn supports_extended_key(&self) -> bool {
+        self.writer.supports_extended_key()
+    }
+
     /// Sends an RFB `KeyEvent` directly over the cloned writer socket (< 1 ms latency).
     pub fn send_key_event(&self, down: bool, keysym: u32) {
         if let Err(err) = self.writer.send_key_event(down, keysym) {
             tracing::warn!(error = %err, "Failed to write RFB KeyEvent on fast path");
+        }
+    }
+
+    /// Sends a QEMU Extended Key Event (type 255, subtype 0) directly over the cloned
+    /// writer socket when `-258` is supported and `keycode != 0`; otherwise falls back
+    /// to standard `KeyEvent` (type 4) using `keysym`.
+    pub fn send_extended_key_event(&self, down: bool, keysym: u32, keycode: u32) {
+        if let Err(err) = self.writer.send_extended_key_event(down, keysym, keycode) {
+            tracing::warn!(error = %err, "Failed to write RFB ExtendedKeyEvent on fast path");
         }
     }
 
@@ -240,6 +301,19 @@ impl VncDisplaySession {
             }
             DisplayCommand::KeyEvent { keysym, down } => {
                 if self.writer.send_key_event(down, keysym)? {
+                    Ok(())
+                } else {
+                    self.cmd_tx
+                        .send(cmd)
+                        .map_err(|_| DisplayError::Disconnected)
+                }
+            }
+            DisplayCommand::ExtendedKeyEvent {
+                keysym,
+                keycode,
+                down,
+            } => {
+                if self.writer.send_extended_key_event(down, keysym, keycode)? {
                     Ok(())
                 } else {
                     self.cmd_tx
@@ -437,8 +511,8 @@ mod tests {
             assert_eq!(hs.pixel_format_msg[15], 8); // g_shift
             assert_eq!(hs.pixel_format_msg[16], 0); // b_shift
 
-            // Verify encoding order: CopyRect (1), Raw (0), DesktopSize (-223).
-            assert_eq!(hs.encodings, vec![1, 0, -223]);
+            // Verify encoding order: CopyRect (1), Raw (0), DesktopSize (-223), QEMU Extended Key (-258).
+            assert_eq!(hs.encodings, vec![1, 0, -223, -258]);
 
             let (inc, x, y, w, h) = read_update_request(&mut stream);
             assert_eq!((inc, x, y, w, h), (0, 0, 0, 4, 4));

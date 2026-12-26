@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 pub mod app;
 mod app_compat_ops;
 mod app_phase5_ops;

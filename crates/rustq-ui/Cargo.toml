@@ -15,6 +15,7 @@ image = { version = "0.25", default-features = false }
 rustq-compat = { workspace = true }
 rustq-core = { workspace = true }
 rustq-display = { workspace = true }
+rustq-platform = { workspace = true }
 toml = { workspace = true }
 tracing = { workspace = true }
 

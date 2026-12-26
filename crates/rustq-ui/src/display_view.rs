@@ -1,5 +1,7 @@
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 use gpui::{
@@ -10,8 +12,11 @@ use gpui::{
 };
 use rustq_display::keysym::{KEYSYM_ALT_L, KEYSYM_CONTROL_L, KEYSYM_SHIFT_L, KEYSYM_SUPER_L};
 use rustq_display::{
-    DEFAULT_TARGET_FPS, DisplayConnectionState, MAX_TARGET_FPS, VncDisplaySession,
+    DEFAULT_TARGET_FPS, DisplayConnectionState, MAX_TARGET_FPS, VncDisplaySession, VncInputHandle,
     gpui_key_to_x11_keysym, send_ctrl_alt_del,
+};
+use rustq_platform::raw_keyboard::{
+    self, RawKeyEvent, RawKeyboardCapture, XT_KEYCODE_ALT_L, XT_KEYCODE_CONTROL_L,
 };
 
 const PREVIEW_POLL_MS: u64 = 100;
@@ -77,6 +82,21 @@ fn mouse_button_bit(button: MouseButton) -> Option<u8> {
     }
 }
 
+/// Updates `pressed_xt_keys` for a physical XT scancode event and returns `true`
+/// if `Left Ctrl` (`0x1D`) + `Left Alt` (`0x38`) are both held to release capture.
+///
+/// Right Alt / `AltGr` (`0xB8`) never triggers capture release.
+fn apply_raw_xt_key_event(pressed_xt_keys: &mut HashSet<u32>, ev: RawKeyEvent) -> bool {
+    if ev.down {
+        pressed_xt_keys.insert(ev.xt_keycode);
+        pressed_xt_keys.contains(&XT_KEYCODE_CONTROL_L)
+            && pressed_xt_keys.contains(&XT_KEYCODE_ALT_L)
+    } else {
+        pressed_xt_keys.remove(&ev.xt_keycode);
+        false
+    }
+}
+
 /// Dedicated GPUI entity that owns the live VNC/RFB session, its latest GPU texture,
 /// and interactive keyboard/pointer forwarding when running in embedded mode.
 ///
@@ -98,6 +118,10 @@ pub struct VmDisplayView {
     pending_capture: bool,
     buttons_mask: u8,
     held_modifiers: Modifiers,
+    raw_capture: Option<RawKeyboardCapture>,
+    pressed_xt_keys: Arc<Mutex<HashSet<u32>>>,
+    raw_release_requested: Arc<AtomicBool>,
+    raw_reader_thread: Option<JoinHandle<()>>,
     poll_interval_ms: Arc<AtomicU64>,
     hud_active_label: String,
     hud_cad_label: String,
@@ -129,6 +153,10 @@ impl VmDisplayView {
             pending_capture: false,
             buttons_mask: 0,
             held_modifiers: Modifiers::default(),
+            raw_capture: None,
+            pressed_xt_keys: Arc::new(Mutex::new(HashSet::new())),
+            raw_release_requested: Arc::new(AtomicBool::new(false)),
+            raw_reader_thread: None,
             poll_interval_ms: Arc::new(AtomicU64::new(PREVIEW_POLL_MS)),
             hud_active_label: "Control activo · Ctrl+Alt para soltar".to_string(),
             hud_cad_label: "Ctrl+Alt+Supr".to_string(),
@@ -195,6 +223,9 @@ impl VmDisplayView {
                         .await;
                     let keep_going = this
                         .update(cx, |view, cx| {
+                            if view.raw_release_requested.swap(false, Ordering::AcqRel) {
+                                view.release_capture(cx);
+                            }
                             let Some(session) = &view.session else {
                                 return false;
                             };
@@ -277,10 +308,75 @@ impl VmDisplayView {
             self.held_modifiers = Modifiers::default();
             self.poll_interval_ms
                 .store(INTERACTIVE_POLL_MS, Ordering::Release);
-            if let Some(session) = &self.session {
+            let input_handle = self.session.as_ref().map(|session| {
                 session.set_target_fps(MAX_TARGET_FPS);
+                session.input_handle()
+            });
+            if let Some(input) = input_handle {
+                self.start_raw_keyboard_capture(input);
             }
             cx.notify();
+        }
+    }
+
+    fn start_raw_keyboard_capture(&mut self, input: VncInputHandle) {
+        if !raw_keyboard::is_supported() {
+            return;
+        }
+        self.stop_raw_keyboard_capture(None);
+        if let Some((guard, rx)) = raw_keyboard::start_capture() {
+            let pressed = Arc::clone(&self.pressed_xt_keys);
+            let release_flag = Arc::clone(&self.raw_release_requested);
+            release_flag.store(false, Ordering::Release);
+            if let Ok(mut set) = pressed.lock() {
+                set.clear();
+            }
+
+            let handle = std::thread::Builder::new()
+                .name("rustq-raw-kbd".to_owned())
+                .spawn(move || {
+                    while let Ok(ev) = rx.recv() {
+                        let should_release = {
+                            let mut set = pressed
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            apply_raw_xt_key_event(&mut set, ev)
+                        };
+                        if should_release {
+                            raw_keyboard::set_capture_active(false);
+                            release_flag.store(true, Ordering::Release);
+                            break;
+                        }
+                        input.send_extended_key_event(ev.down, 0, ev.xt_keycode);
+                    }
+                })
+                .ok();
+
+            self.raw_capture = Some(guard);
+            self.raw_reader_thread = handle;
+        }
+    }
+
+    fn stop_raw_keyboard_capture(&mut self, input: Option<VncInputHandle>) {
+        // Dropping the RAII guard disables CAPTURE_ACTIVE, unhooks WH_KEYBOARD, and
+        // closes the channel so the reader thread exits promptly.
+        self.raw_capture = None;
+        if let Some(handle) = self.raw_reader_thread.take() {
+            let _ = handle.join();
+        }
+        self.raw_release_requested.store(false, Ordering::Release);
+
+        let pending_keys: Vec<u32> = {
+            let mut set = self
+                .pressed_xt_keys
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            set.drain().collect()
+        };
+        if let Some(input) = input {
+            for xt_keycode in pending_keys {
+                input.send_extended_key_event(false, 0, xt_keycode);
+            }
         }
     }
 
@@ -289,8 +385,13 @@ impl VmDisplayView {
     pub fn release_capture(&mut self, cx: &mut Context<Self>) {
         self.pending_capture = false;
         if !self.captured {
+            self.stop_raw_keyboard_capture(None);
             return;
         }
+        // Stop raw hook first and release any pending physical XT scancodes.
+        let pending_input = self.session.as_ref().map(VncDisplaySession::input_handle);
+        self.stop_raw_keyboard_capture(pending_input);
+
         if let Some(session) = &self.session {
             // Release all modifier keys cleanly to prevent stuck keys in the guest.
             for keysym in [
@@ -425,6 +526,9 @@ impl VmDisplayView {
             return;
         }
         cx.stop_propagation();
+        if self.raw_capture.is_some() {
+            return;
+        }
 
         // Ctrl+Alt releases input capture cleanly without leaving modifiers stuck.
         if event.modifiers.control && event.modifiers.alt {
@@ -457,6 +561,9 @@ impl VmDisplayView {
             return;
         }
         cx.stop_propagation();
+        if self.raw_capture.is_some() {
+            return;
+        }
 
         let mods = event.keystroke.modifiers;
         if mods.control
@@ -486,6 +593,9 @@ impl VmDisplayView {
             return;
         }
         cx.stop_propagation();
+        if self.raw_capture.is_some() {
+            return;
+        }
 
         if let (Some(session), Some(keysym)) = (
             &self.session,
@@ -731,5 +841,64 @@ mod tests {
             map_window_point_to_guest(point(px(800.0), px(450.0)), bounds, 800, 600),
             Some((400, 300))
         );
+    }
+
+    #[test]
+    fn raw_xt_capture_releases_on_left_ctrl_plus_left_alt_but_never_on_altgr() {
+        use rustq_platform::raw_keyboard::{
+            RawKeyEvent, XT_KEYCODE_ALT_GR, XT_KEYCODE_ALT_L, XT_KEYCODE_CONTROL_L,
+        };
+        use std::collections::HashSet;
+
+        let mut pressed = HashSet::new();
+
+        // AltGr (0xB8) + `2` (0x03) must NEVER trigger capture release.
+        assert!(!super::apply_raw_xt_key_event(
+            &mut pressed,
+            RawKeyEvent {
+                xt_keycode: XT_KEYCODE_ALT_GR,
+                down: true,
+            }
+        ));
+        assert!(!super::apply_raw_xt_key_event(
+            &mut pressed,
+            RawKeyEvent {
+                xt_keycode: 0x03,
+                down: true,
+            }
+        ));
+        assert!(!super::apply_raw_xt_key_event(
+            &mut pressed,
+            RawKeyEvent {
+                xt_keycode: 0x03,
+                down: false,
+            }
+        ));
+        assert!(!super::apply_raw_xt_key_event(
+            &mut pressed,
+            RawKeyEvent {
+                xt_keycode: XT_KEYCODE_ALT_GR,
+                down: false,
+            }
+        ));
+        assert!(pressed.is_empty());
+
+        // Left Ctrl (0x1D) + Left Alt (0x38) MUST trigger capture release.
+        assert!(!super::apply_raw_xt_key_event(
+            &mut pressed,
+            RawKeyEvent {
+                xt_keycode: XT_KEYCODE_CONTROL_L,
+                down: true,
+            }
+        ));
+        assert!(super::apply_raw_xt_key_event(
+            &mut pressed,
+            RawKeyEvent {
+                xt_keycode: XT_KEYCODE_ALT_L,
+                down: true,
+            }
+        ));
+        assert!(pressed.contains(&XT_KEYCODE_CONTROL_L));
+        assert!(pressed.contains(&XT_KEYCODE_ALT_L));
     }
 }

@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 pub mod compat_kb;
 pub mod installer;
 pub mod manifest;

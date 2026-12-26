@@ -4658,6 +4658,7 @@ dependencies = [
  "rustq-compat",
  "rustq-core",
  "rustq-display",
+ "rustq-platform",
  "toml 0.8.23",
  "tracing",
 ]

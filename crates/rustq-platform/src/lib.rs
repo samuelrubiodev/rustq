@@ -2,6 +2,7 @@ pub mod catalog;
 pub mod facts;
 pub mod os;
 pub mod paths;
+pub mod raw_keyboard;
 pub mod storage;
 
 use std::path::{Path, PathBuf};

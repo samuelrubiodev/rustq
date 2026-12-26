@@ -137,15 +137,36 @@ pub fn gpui_key_to_x11_keysym(key: &str, key_char: Option<&str>) -> Option<u32> 
     single_printable_char(key).and_then(char_to_x11_keysym)
 }
 
+/// XT physical scancode for Left Control (`0x1D`).
+pub const XT_KEYCODE_CONTROL_L: u32 = 0x1D;
+/// XT physical scancode for Left Alt (`0x38`).
+pub const XT_KEYCODE_ALT_L: u32 = 0x38;
+/// XT physical scancode for Right Alt / AltGr (`0xB8` = `0x80 | 0x38`).
+pub const XT_KEYCODE_ALT_GR: u32 = 0xB8;
+/// XT physical scancode for Delete (`0xD3` = `0x80 | 0x53`).
+pub const XT_KEYCODE_DELETE: u32 = 0xD3;
+
 /// Sends the standard `Ctrl+Alt+Delete` key sequence to the guest VM:
 /// `Ctrl down`, `Alt down`, `Delete down`, `Delete up`, `Alt up`, `Ctrl up`.
+///
+/// Uses QEMU Extended Key Event (`-258`) physical XT scancodes (`0x1D`, `0x38`, `0xD3`)
+/// when supported by the server, falling back to standard RFB `KeyEvent` otherwise.
 pub fn send_ctrl_alt_del(session: &VncDisplaySession) {
-    session.send_key_event(true, KEYSYM_CONTROL_L);
-    session.send_key_event(true, KEYSYM_ALT_L);
-    session.send_key_event(true, KEYSYM_DELETE);
-    session.send_key_event(false, KEYSYM_DELETE);
-    session.send_key_event(false, KEYSYM_ALT_L);
-    session.send_key_event(false, KEYSYM_CONTROL_L);
+    if session.supports_extended_key() {
+        session.send_extended_key_event(true, KEYSYM_CONTROL_L, XT_KEYCODE_CONTROL_L);
+        session.send_extended_key_event(true, KEYSYM_ALT_L, XT_KEYCODE_ALT_L);
+        session.send_extended_key_event(true, KEYSYM_DELETE, XT_KEYCODE_DELETE);
+        session.send_extended_key_event(false, KEYSYM_DELETE, XT_KEYCODE_DELETE);
+        session.send_extended_key_event(false, KEYSYM_ALT_L, XT_KEYCODE_ALT_L);
+        session.send_extended_key_event(false, KEYSYM_CONTROL_L, XT_KEYCODE_CONTROL_L);
+    } else {
+        session.send_key_event(true, KEYSYM_CONTROL_L);
+        session.send_key_event(true, KEYSYM_ALT_L);
+        session.send_key_event(true, KEYSYM_DELETE);
+        session.send_key_event(false, KEYSYM_DELETE);
+        session.send_key_event(false, KEYSYM_ALT_L);
+        session.send_key_event(false, KEYSYM_CONTROL_L);
+    }
 }
 
 fn single_printable_char(s: &str) -> Option<char> {

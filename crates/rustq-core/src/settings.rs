@@ -8,6 +8,10 @@ use crate::domain::{
 };
 use crate::error::{CoreError, CoreResult};
 
+fn default_true() -> bool {
+    true
+}
+
 /// Persistent user preferences stored in `settings.toml`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -20,6 +24,9 @@ pub struct AppSettings {
     pub window_resolution: Resolution,
     /// Preferred default display resolution for newly created guest VMs.
     pub guest_resolution: Resolution,
+    /// When enabled, dynamically fits the guest resolution to the console viewport via RFB resize.
+    #[serde(default = "default_true")]
+    pub auto_guest_resolution: bool,
     /// Root directory where virtual machine configurations and disks are stored.
     pub vm_storage_dir: PathBuf,
     /// Optional manually configured directory containing QEMU binaries.
@@ -57,6 +64,7 @@ impl Default for AppSettings {
             theme: ThemeMode::Auto,
             window_resolution: Resolution::new(1280, 800),
             guest_resolution: Resolution::new(1920, 1080),
+            auto_guest_resolution: true,
             vm_storage_dir: PathBuf::from("data/machines"),
             manual_qemu_path: None,
             auto_detect_qemu: true,

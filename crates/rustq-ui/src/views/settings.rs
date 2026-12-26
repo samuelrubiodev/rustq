@@ -171,7 +171,11 @@ fn render_general_tab(
     let draft = &app.draft_settings;
     let entity = cx.entity().clone();
     let res_open = app.settings_res_dropdown_open;
-    let active_res_label = draft.guest_resolution.label();
+    let active_res_label = if draft.auto_guest_resolution {
+        t.t("settings.guest_res_auto_short").to_string()
+    } else {
+        draft.guest_resolution.label()
+    };
 
     settings_list(theme)
         .child(settings_row(
@@ -303,6 +307,27 @@ fn render_general_tab(
                             .flex()
                             .flex_col()
                             .gap(px(4.0))
+                            .child({
+                                let ent_auto = entity.clone();
+                                dropdown_option(
+                                    "guest-res-auto",
+                                    t.t("settings.guest_res_auto").to_string(),
+                                    "",
+                                    draft.auto_guest_resolution,
+                                    theme,
+                                    move |_, cx| {
+                                        ent_auto.update(cx, |this, cx| {
+                                            this.update_draft(
+                                                |s| s.auto_guest_resolution = true,
+                                                cx,
+                                            );
+                                            if this.settings_res_dropdown_open {
+                                                this.toggle_settings_res_dropdown(cx);
+                                            }
+                                        });
+                                    },
+                                )
+                            })
                             .children(GUEST_RESOLUTION_PRESETS.into_iter().map(|res| {
                                 let ent = entity.clone();
                                 dropdown_option(
@@ -312,11 +337,17 @@ fn render_general_tab(
                                     )),
                                     res.label(),
                                     "",
-                                    draft.guest_resolution == res,
+                                    !draft.auto_guest_resolution && draft.guest_resolution == res,
                                     theme,
                                     move |_, cx| {
                                         ent.update(cx, |this, cx| {
-                                            this.update_draft(|s| s.guest_resolution = res, cx);
+                                            this.update_draft(
+                                                |s| {
+                                                    s.auto_guest_resolution = false;
+                                                    s.guest_resolution = res;
+                                                },
+                                                cx,
+                                            );
                                             if this.settings_res_dropdown_open {
                                                 this.toggle_settings_res_dropdown(cx);
                                             }

@@ -110,6 +110,7 @@ fn base_vm(guest_os: GuestOsProfile, memory_mib: u32, policy: AssistMediaPolicy)
         iso_path: Some(PathBuf::from("installer.iso")),
         accelerator: AcceleratorKind::Auto,
         guest_resolution: Resolution::new(1920, 1080),
+        auto_guest_resolution: true,
         extra_disks: Vec::new(),
         firmware: FirmwareMode::Uefi,
         boot_order: BootOrder::IsoThenDisk,

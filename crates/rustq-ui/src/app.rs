@@ -125,6 +125,7 @@ pub struct VmDraft {
     pub iso_path: Option<PathBuf>,
     pub accelerator: AcceleratorKind,
     pub guest_resolution: Resolution,
+    pub auto_guest_resolution: bool,
     pub firmware: FirmwareMode,
     pub boot_order: BootOrder,
     pub network: NetworkConfig,
@@ -144,6 +145,7 @@ impl VmDraft {
             iso_path: None,
             accelerator: s.preferred_accelerator,
             guest_resolution: s.guest_resolution,
+            auto_guest_resolution: s.auto_guest_resolution,
             firmware: FirmwareMode::Bios,
             boot_order: BootOrder::DiskThenIso,
             network: NetworkConfig::default(),
@@ -959,6 +961,7 @@ impl RustQApp {
             || draft.accelerator != vm.accelerator
             || draft.architecture != vm.architecture
             || draft.guest_resolution != vm.guest_resolution
+            || draft.auto_guest_resolution != vm.auto_guest_resolution
             || draft.iso_path != vm.iso_path
             || draft.boot_order != vm.boot_order
             || draft.qemu_tuning != vm.qemu_tuning
@@ -1249,6 +1252,7 @@ impl RustQApp {
             iso_path: self.vm_draft.iso_path.clone(),
             accelerator: self.vm_draft.accelerator,
             guest_resolution: self.vm_draft.guest_resolution,
+            auto_guest_resolution: self.vm_draft.auto_guest_resolution,
             storage_dir: self.saved_settings.vm_storage_dir.clone(),
             firmware: self.vm_draft.firmware,
             boot_order: self.vm_draft.boot_order,
@@ -1662,7 +1666,7 @@ impl RustQApp {
             .to_string();
         let hud_cad = self.translator.t("dashboard.send_ctrl_alt_del").to_string();
 
-        let (target, interactive_enabled) = if self.route == NavRoute::Dashboard {
+        let (target, interactive_enabled, auto_resize) = if self.route == NavRoute::Dashboard {
             self.selected_vm()
                 .and_then(|vm| {
                     let active =
@@ -1670,21 +1674,24 @@ impl RustQApp {
                     if active && !self.is_vm_popped_out(&vm.id) {
                         let interactive = self.services.vm_runner.display_mode(&vm.id)
                             == DisplayWindowMode::Embedded;
-                        self.services
-                            .vm_runner
-                            .vnc_port(&vm.id)
-                            .map(|port| (Some((vm.id.clone(), port)), interactive))
+                        self.services.vm_runner.vnc_port(&vm.id).map(|port| {
+                            (
+                                Some((vm.id.clone(), port)),
+                                interactive,
+                                vm.auto_guest_resolution,
+                            )
+                        })
                     } else {
                         None
                     }
                 })
-                .unwrap_or((None, false))
+                .unwrap_or((None, false, false))
         } else {
-            (None, false)
+            (None, false, false)
         };
         self.display_view.update(cx, |view, cx| {
             view.set_hud_labels(hud_active, hud_cad);
-            view.sync_target(target, interactive_enabled, cx);
+            view.sync_target(target, interactive_enabled, auto_resize, cx);
         });
     }
 
@@ -1722,16 +1729,20 @@ impl RustQApp {
                     return;
                 };
 
-                let (vm_name, win_w, win_h) = self
+                let (vm_name, auto_resize, win_w, win_h) = self
                     .machines
                     .iter()
                     .find(|vm| vm.id == vm_id)
                     .map(|vm| {
-                        let w = (vm.guest_resolution.width as f32).clamp(800.0, 1280.0);
-                        let h = (vm.guest_resolution.height as f32 + 36.0).clamp(540.0, 800.0);
-                        (vm.name.clone(), w, h)
+                        if vm.auto_guest_resolution {
+                            (vm.name.clone(), true, 1280.0, 720.0 + 36.0)
+                        } else {
+                            let w = (vm.guest_resolution.width as f32).clamp(800.0, 1280.0);
+                            let h = (vm.guest_resolution.height as f32 + 36.0).clamp(540.0, 800.0);
+                            (vm.name.clone(), false, w, h)
+                        }
                     })
-                    .unwrap_or_else(|| (vm_id.clone(), 1024.0, 700.0));
+                    .unwrap_or_else(|| (vm_id.clone(), true, 1280.0, 720.0 + 36.0));
 
                 let hud_active = self
                     .translator
@@ -1768,6 +1779,7 @@ impl RustQApp {
                                     vm_id: vm_id_for_view,
                                     vm_name,
                                     vnc_port,
+                                    auto_resize,
                                     hud_active,
                                     hud_cad,
                                 },

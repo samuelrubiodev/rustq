@@ -23,6 +23,7 @@ const MSG_SET_ENCODINGS: u8 = 2;
 const MSG_FRAMEBUFFER_UPDATE_REQUEST: u8 = 3;
 const MSG_KEY_EVENT: u8 = 4;
 const MSG_POINTER_EVENT: u8 = 5;
+const MSG_SET_DESKTOP_SIZE: u8 = 251;
 const MSG_QEMU_CLIENT_MESSAGE: u8 = 255;
 const QEMU_SUBMSG_EXTENDED_KEY_EVENT: u8 = 0;
 
@@ -36,6 +37,26 @@ const ENCODING_COPY_RECT: i32 = 1;
 const ENCODING_DESKTOP_SIZE: i32 = -223;
 /// QEMU Extended Key Event pseudo-encoding (`-258` / `0xFFFFFEFE`).
 pub const ENCODING_QEMU_EXTENDED_KEY: i32 = 0xFFFF_FEFEu32 as i32;
+/// `ExtendedDesktopSize` pseudo-encoding (`-308` / `0xFFFFFECC`).
+pub const ENCODING_EXTENDED_DESKTOP_SIZE: i32 = -308;
+
+/// Minimum width requested via RFB `SetDesktopSize` (multiple of 8).
+pub const MIN_DESKTOP_WIDTH: u16 = 640;
+/// Maximum width requested via RFB `SetDesktopSize` (multiple of 8).
+pub const MAX_DESKTOP_WIDTH: u16 = 3840;
+/// Minimum height requested via RFB `SetDesktopSize` (multiple of 8).
+pub const MIN_DESKTOP_HEIGHT: u16 = 400;
+/// Maximum height requested via RFB `SetDesktopSize` (multiple of 8).
+pub const MAX_DESKTOP_HEIGHT: u16 = 2160;
+
+/// Clamps requested desktop dimensions to `640..=3840` × `400..=2160` and rounds
+/// both down to multiples of `8` for EDID/DRM compatibility.
+#[must_use]
+pub fn normalize_desktop_size(width: u16, height: u16) -> (u16, u16) {
+    let w = (width.clamp(MIN_DESKTOP_WIDTH, MAX_DESKTOP_WIDTH) / 8) * 8;
+    let h = (height.clamp(MIN_DESKTOP_HEIGHT, MAX_DESKTOP_HEIGHT) / 8) * 8;
+    (w, h)
+}
 
 const MAX_DIMENSION: u32 = 4096;
 const MAX_DESKTOP_NAME_LEN: u32 = 1024 * 1024;
@@ -67,6 +88,10 @@ pub(crate) struct SharedWriter {
     stream: Mutex<Option<Arc<Mutex<TcpStream>>>>,
     pointer_state: Mutex<PointerThrottleState>,
     supports_extended_key: AtomicBool,
+    supports_extended_desktop_size: AtomicBool,
+    primary_screen_id: AtomicU32,
+    primary_screen_flags: AtomicU32,
+    last_requested_size: Mutex<Option<(u16, u16)>>,
 }
 
 impl SharedWriter {
@@ -75,6 +100,10 @@ impl SharedWriter {
             stream: Mutex::new(None),
             pointer_state: Mutex::new(PointerThrottleState::default()),
             supports_extended_key: AtomicBool::new(false),
+            supports_extended_desktop_size: AtomicBool::new(false),
+            primary_screen_id: AtomicU32::new(0),
+            primary_screen_flags: AtomicU32::new(0),
+            last_requested_size: Mutex::new(None),
         }
     }
 
@@ -82,12 +111,22 @@ impl SharedWriter {
         *lock_unpoisoned(&self.stream) = Some(writer);
         *lock_unpoisoned(&self.pointer_state) = PointerThrottleState::default();
         self.supports_extended_key.store(false, Ordering::Release);
+        self.supports_extended_desktop_size
+            .store(false, Ordering::Release);
+        self.primary_screen_id.store(0, Ordering::Release);
+        self.primary_screen_flags.store(0, Ordering::Release);
+        *lock_unpoisoned(&self.last_requested_size) = None;
     }
 
     pub(crate) fn clear(&self) {
         *lock_unpoisoned(&self.stream) = None;
         *lock_unpoisoned(&self.pointer_state) = PointerThrottleState::default();
         self.supports_extended_key.store(false, Ordering::Release);
+        self.supports_extended_desktop_size
+            .store(false, Ordering::Release);
+        self.primary_screen_id.store(0, Ordering::Release);
+        self.primary_screen_flags.store(0, Ordering::Release);
+        *lock_unpoisoned(&self.last_requested_size) = None;
     }
 
     pub(crate) fn set_supports_extended_key(&self, supported: bool) {
@@ -97,6 +136,46 @@ impl SharedWriter {
 
     pub(crate) fn supports_extended_key(&self) -> bool {
         self.supports_extended_key.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn set_extended_desktop_size_info(
+        &self,
+        supported: bool,
+        screen_id: u32,
+        screen_flags: u32,
+    ) {
+        self.primary_screen_id.store(screen_id, Ordering::Release);
+        self.primary_screen_flags
+            .store(screen_flags, Ordering::Release);
+        self.supports_extended_desktop_size
+            .store(supported, Ordering::Release);
+    }
+
+    pub(crate) fn supports_extended_desktop_size(&self) -> bool {
+        self.supports_extended_desktop_size.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn send_set_desktop_size(
+        &self,
+        width: u16,
+        height: u16,
+    ) -> Result<bool, DisplayError> {
+        if !self.supports_extended_desktop_size() {
+            return Ok(false);
+        }
+        let Some(writer) = self.get() else {
+            return Ok(false);
+        };
+        let normalized = normalize_desktop_size(width, height);
+        let mut last = lock_unpoisoned(&self.last_requested_size);
+        if *last == Some(normalized) {
+            return Ok(false);
+        }
+        let screen_id = self.primary_screen_id.load(Ordering::Acquire);
+        let screen_flags = self.primary_screen_flags.load(Ordering::Acquire);
+        write_set_desktop_size(&writer, normalized.0, normalized.1, screen_id, screen_flags)?;
+        *last = Some(normalized);
+        Ok(true)
     }
 
     pub(crate) fn get(&self) -> Option<Arc<Mutex<TcpStream>>> {
@@ -211,12 +290,17 @@ pub struct RfbClient {
     framebuffer: Vec<u8>,
     needs_full_update: bool,
     supports_extended_key: bool,
+    supports_extended_desktop_size: bool,
+    primary_screen_id: u32,
+    primary_screen_flags: u32,
+    last_requested_size: Option<(u16, u16)>,
 }
 
 impl RfbClient {
     /// Connects to `addr`, configures TCP options, completes the RFB 3.8
     /// handshake (`None` auth, shared), requests BGRA8 little-endian pixels,
-    /// and advertises `CopyRect`, `Raw`, and `DesktopSize` encodings.
+    /// and advertises `CopyRect`, `Raw`, `ExtendedDesktopSize`, `DesktopSize`,
+    /// and `QEMU Extended Key` encodings.
     pub fn connect(addr: SocketAddr, stop: &AtomicBool) -> Result<Self, DisplayError> {
         let stream = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT)?;
         let _ = stream.set_nodelay(true);
@@ -252,6 +336,10 @@ impl RfbClient {
             framebuffer,
             needs_full_update: true,
             supports_extended_key: false,
+            supports_extended_desktop_size: false,
+            primary_screen_id: 0,
+            primary_screen_flags: 0,
+            last_requested_size: None,
         })
     }
 
@@ -260,6 +348,24 @@ impl RfbClient {
     #[must_use]
     pub fn supports_extended_key(&self) -> bool {
         self.supports_extended_key
+    }
+
+    /// Returns `true` if the server has advertised support for `ExtendedDesktopSize` (`-308`).
+    #[must_use]
+    pub fn supports_extended_desktop_size(&self) -> bool {
+        self.supports_extended_desktop_size
+    }
+
+    /// Returns the primary screen ID reported by `ExtendedDesktopSize` (`-308`).
+    #[must_use]
+    pub fn primary_screen_id(&self) -> u32 {
+        self.primary_screen_id
+    }
+
+    /// Returns the primary screen flags reported by `ExtendedDesktopSize` (`-308`).
+    #[must_use]
+    pub fn primary_screen_flags(&self) -> u32 {
+        self.primary_screen_flags
     }
 
     /// Returns a clone of the shared writer handle for low-latency UI writes.
@@ -355,6 +461,28 @@ impl RfbClient {
         write_pointer_event(&self.writer, x, y, buttons)
     }
 
+    /// Sends an RFB `SetDesktopSize` request (message type 251) when supported by
+    /// the server. Clamps dimensions to `640..=3840` × `400..=2160`, rounds down to
+    /// multiples of `8`, and discards duplicate consecutive requests.
+    pub fn send_set_desktop_size(&mut self, width: u16, height: u16) -> Result<bool, DisplayError> {
+        if !self.supports_extended_desktop_size {
+            return Ok(false);
+        }
+        let normalized = normalize_desktop_size(width, height);
+        if self.last_requested_size == Some(normalized) {
+            return Ok(false);
+        }
+        write_set_desktop_size(
+            &self.writer,
+            normalized.0,
+            normalized.1,
+            self.primary_screen_id,
+            self.primary_screen_flags,
+        )?;
+        self.last_requested_size = Some(normalized);
+        Ok(true)
+    }
+
     /// Attempts to read and process a single server message.
     ///
     /// Returns:
@@ -424,6 +552,11 @@ impl RfbClient {
                 ENCODING_DESKTOP_SIZE => {
                     self.apply_desktop_size(w, h)?;
                     resized = true;
+                }
+                ENCODING_EXTENDED_DESKTOP_SIZE => {
+                    if self.apply_extended_desktop_size(x, y, w, h, stop)? {
+                        resized = true;
+                    }
                 }
                 ENCODING_QEMU_EXTENDED_KEY => {
                     // Pseudo-encoding with 0 payload bytes announcing QEMU Extended Key Event support.
@@ -548,6 +681,51 @@ impl RfbClient {
         Ok(())
     }
 
+    fn apply_extended_desktop_size(
+        &mut self,
+        reason: u16,
+        status: u16,
+        width: u16,
+        height: u16,
+        stop: &AtomicBool,
+    ) -> Result<bool, DisplayError> {
+        let mut hdr = [0u8; 4];
+        read_exact_interruptible(&mut self.stream, &mut hdr, stop)?;
+        let num_screens = usize::from(hdr[0]);
+        for idx in 0..num_screens {
+            let mut screen = [0u8; 16];
+            read_exact_interruptible(&mut self.stream, &mut screen, stop)?;
+            if idx == 0 {
+                self.primary_screen_id =
+                    u32::from_be_bytes([screen[0], screen[1], screen[2], screen[3]]);
+                self.primary_screen_flags =
+                    u32::from_be_bytes([screen[12], screen[13], screen[14], screen[15]]);
+            }
+        }
+        self.supports_extended_desktop_size = true;
+        if status != 0 {
+            debug!(
+                reason,
+                status, width, height, "RFB ExtendedDesktopSize reported non-zero status"
+            );
+        } else {
+            debug!(
+                reason,
+                width,
+                height,
+                screen_id = self.primary_screen_id,
+                flags = self.primary_screen_flags,
+                "RFB server advertised ExtendedDesktopSize (-308)"
+            );
+        }
+        if u32::from(width) != self.fb_width || u32::from(height) != self.fb_height {
+            self.apply_desktop_size(width, height)?;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
     fn consume_colour_map_entries(&mut self, stop: &AtomicBool) -> Result<(), DisplayError> {
         let mut hdr = [0u8; 5];
         read_exact_interruptible(&mut self.stream, &mut hdr, stop)?;
@@ -661,24 +839,18 @@ pub(crate) fn run_session(
                 // Normal read timeout: loop back to check stop and commands.
             }
             Ok(ServerEvent::FramebufferUpdated) => {
-                if client.supports_extended_key() {
-                    shared.writer.set_supports_extended_key(true);
-                }
+                sync_capabilities(&client, &shared);
                 awaiting_update = false;
                 shared.publish_frame(client.width(), client.height(), client.framebuffer());
             }
             Ok(ServerEvent::DesktopResized) => {
-                if client.supports_extended_key() {
-                    shared.writer.set_supports_extended_key(true);
-                }
+                sync_capabilities(&client, &shared);
                 awaiting_update = false;
                 // Request a full non-incremental update on the very next iteration.
                 next_request_at = Instant::now();
             }
             Ok(ServerEvent::Ignored) => {
-                if client.supports_extended_key() {
-                    shared.writer.set_supports_extended_key(true);
-                }
+                sync_capabilities(&client, &shared);
                 // Colour map, bell, cut text, or pseudo-encoding consumed; keep waiting if needed.
             }
             Err(err) => {
@@ -748,6 +920,19 @@ fn check_disconnect_command(cmd_rx: &Receiver<DisplayCommand>) -> bool {
     false
 }
 
+fn sync_capabilities(client: &RfbClient, shared: &SharedSessionState) {
+    if client.supports_extended_key() {
+        shared.writer.set_supports_extended_key(true);
+    }
+    if client.supports_extended_desktop_size() {
+        shared.writer.set_extended_desktop_size_info(
+            true,
+            client.primary_screen_id(),
+            client.primary_screen_flags(),
+        );
+    }
+}
+
 /// Returns `false` if the worker should disconnect and exit.
 fn drain_commands(
     cmd_rx: &Receiver<DisplayCommand>,
@@ -784,6 +969,15 @@ fn drain_commands(
             DisplayCommand::PointerEvent { x, y, buttons } => {
                 if let Err(err) = client.send_pointer_event(x, y, buttons) {
                     warn!(error = %err, "Failed to send PointerEvent");
+                    shared.writer.clear();
+                    shared.set_state(DisplayConnectionState::Failed);
+                    return false;
+                }
+            }
+            DisplayCommand::SetDesktopSize { width, height } => {
+                sync_capabilities(client, shared);
+                if let Err(err) = shared.writer.send_set_desktop_size(width, height) {
+                    warn!(error = %err, "Failed to send SetDesktopSize");
                     shared.writer.clear();
                     shared.set_state(DisplayConnectionState::Failed);
                     return false;
@@ -848,6 +1042,45 @@ fn write_pointer_event(
     msg[1] = buttons;
     msg[2..4].copy_from_slice(&x.to_be_bytes());
     msg[4..6].copy_from_slice(&y.to_be_bytes());
+    let mut guard = lock_unpoisoned(writer);
+    guard.write_all(&msg)?;
+    guard.flush()?;
+    Ok(())
+}
+
+/// Encodes a 24-byte RFB `SetDesktopSize` message (type 251) with a single screen entry.
+#[must_use]
+pub(crate) fn encode_set_desktop_size(
+    width: u16,
+    height: u16,
+    screen_id: u32,
+    screen_flags: u32,
+) -> [u8; 24] {
+    let mut msg = [0u8; 24];
+    let w = width.to_be_bytes();
+    let h = height.to_be_bytes();
+    msg[0] = MSG_SET_DESKTOP_SIZE;
+    msg[1] = 0; // padding
+    msg[2..4].copy_from_slice(&w);
+    msg[4..6].copy_from_slice(&h);
+    msg[6] = 1; // number of screens
+    msg[7] = 0; // padding
+    msg[8..12].copy_from_slice(&screen_id.to_be_bytes());
+    // bytes 12..16: x = 0, y = 0
+    msg[16..18].copy_from_slice(&w);
+    msg[18..20].copy_from_slice(&h);
+    msg[20..24].copy_from_slice(&screen_flags.to_be_bytes());
+    msg
+}
+
+fn write_set_desktop_size(
+    writer: &Arc<Mutex<TcpStream>>,
+    width: u16,
+    height: u16,
+    screen_id: u32,
+    screen_flags: u32,
+) -> Result<(), DisplayError> {
+    let msg = encode_set_desktop_size(width, height, screen_id, screen_flags);
     let mut guard = lock_unpoisoned(writer);
     guard.write_all(&msg)?;
     guard.flush()?;
@@ -946,6 +1179,7 @@ fn send_set_encodings(stream: &mut TcpStream) -> Result<(), DisplayError> {
     let encodings = [
         ENCODING_COPY_RECT,
         ENCODING_RAW,
+        ENCODING_EXTENDED_DESKTOP_SIZE,
         ENCODING_DESKTOP_SIZE,
         ENCODING_QEMU_EXTENDED_KEY,
     ];
@@ -1169,5 +1403,155 @@ mod tests {
         client.send_extended_key_event(0, 0xB8, false).unwrap();
 
         server.join().unwrap();
+    }
+
+    #[test]
+    fn extended_desktop_size_parses_screen_metadata_and_resizes_framebuffer() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+
+            // RFB 3.8 handshake (Security None, shared).
+            stream.write_all(b"RFB 003.008\n").unwrap();
+            let mut client_ver = [0u8; 12];
+            stream.read_exact(&mut client_ver).unwrap();
+            stream.write_all(&[1, 1]).unwrap();
+            let mut chosen = [0u8; 1];
+            stream.read_exact(&mut chosen).unwrap();
+            stream.write_all(&0u32.to_be_bytes()).unwrap();
+            let mut client_init = [0u8; 1];
+            stream.read_exact(&mut client_init).unwrap();
+
+            let mut init = Vec::new();
+            init.extend_from_slice(&800u16.to_be_bytes());
+            init.extend_from_slice(&600u16.to_be_bytes());
+            init.extend_from_slice(&[0u8; 16]);
+            init.extend_from_slice(&4u32.to_be_bytes());
+            init.extend_from_slice(b"qemu");
+            stream.write_all(&init).unwrap();
+
+            let mut pf = [0u8; 20];
+            stream.read_exact(&mut pf).unwrap();
+
+            let mut enc_hdr = [0u8; 4];
+            stream.read_exact(&mut enc_hdr).unwrap();
+            let count = u16::from_be_bytes([enc_hdr[2], enc_hdr[3]]) as usize;
+            let mut encodings = Vec::with_capacity(count);
+            for _ in 0..count {
+                let mut e = [0u8; 4];
+                stream.read_exact(&mut e).unwrap();
+                encodings.push(i32::from_be_bytes(e));
+            }
+            assert!(
+                encodings.contains(&ENCODING_EXTENDED_DESKTOP_SIZE),
+                "client must advertise -308"
+            );
+
+            // 1) Initial announcement with unchanged size (800x600) and 2 screens.
+            let mut announce = vec![SERVER_MSG_FRAMEBUFFER_UPDATE, 0];
+            announce.extend_from_slice(&1u16.to_be_bytes());
+            announce.extend_from_slice(&0u16.to_be_bytes()); // reason = server
+            announce.extend_from_slice(&0u16.to_be_bytes()); // status = OK
+            announce.extend_from_slice(&800u16.to_be_bytes());
+            announce.extend_from_slice(&600u16.to_be_bytes());
+            announce.extend_from_slice(&ENCODING_EXTENDED_DESKTOP_SIZE.to_be_bytes());
+            announce.extend_from_slice(&[2, 0, 0, 0]); // 2 screens + padding
+            // Primary screen id = 0x12345678, flags = 0x00000001.
+            announce.extend_from_slice(&0x1234_5678u32.to_be_bytes());
+            announce.extend_from_slice(&0u16.to_be_bytes());
+            announce.extend_from_slice(&0u16.to_be_bytes());
+            announce.extend_from_slice(&800u16.to_be_bytes());
+            announce.extend_from_slice(&600u16.to_be_bytes());
+            announce.extend_from_slice(&0x0000_0001u32.to_be_bytes());
+            // Secondary screen (must be drained cleanly).
+            announce.extend_from_slice(&0x0000_0002u32.to_be_bytes());
+            announce.extend_from_slice(&800u16.to_be_bytes());
+            announce.extend_from_slice(&0u16.to_be_bytes());
+            announce.extend_from_slice(&640u16.to_be_bytes());
+            announce.extend_from_slice(&480u16.to_be_bytes());
+            announce.extend_from_slice(&0x0000_0000u32.to_be_bytes());
+            stream.write_all(&announce).unwrap();
+            stream.flush().unwrap();
+
+            // Expect one SetDesktopSize message with rounded/clamped dimensions (1280x720)
+            // and the primary screen's id and flags.
+            let mut req = [0u8; 24];
+            stream.read_exact(&mut req).unwrap();
+            assert_eq!(
+                req,
+                encode_set_desktop_size(1280, 720, 0x1234_5678, 0x0000_0001)
+            );
+
+            // 2) Confirm resize to 1280x720 with 1 screen.
+            let mut resized = vec![SERVER_MSG_FRAMEBUFFER_UPDATE, 0];
+            resized.extend_from_slice(&1u16.to_be_bytes());
+            resized.extend_from_slice(&1u16.to_be_bytes()); // reason = client
+            resized.extend_from_slice(&0u16.to_be_bytes()); // status = OK
+            resized.extend_from_slice(&1280u16.to_be_bytes());
+            resized.extend_from_slice(&720u16.to_be_bytes());
+            resized.extend_from_slice(&ENCODING_EXTENDED_DESKTOP_SIZE.to_be_bytes());
+            resized.extend_from_slice(&[1, 0, 0, 0]);
+            resized.extend_from_slice(&0x1234_5678u32.to_be_bytes());
+            resized.extend_from_slice(&0u16.to_be_bytes());
+            resized.extend_from_slice(&0u16.to_be_bytes());
+            resized.extend_from_slice(&1280u16.to_be_bytes());
+            resized.extend_from_slice(&720u16.to_be_bytes());
+            resized.extend_from_slice(&0x0000_0001u32.to_be_bytes());
+            stream.write_all(&resized).unwrap();
+            stream.flush().unwrap();
+        });
+
+        let stop = AtomicBool::new(false);
+        let mut client = RfbClient::connect(addr, &stop).unwrap();
+        assert!(!client.supports_extended_desktop_size());
+
+        // Before -308 announcement, SetDesktopSize is suppressed.
+        assert!(!client.send_set_desktop_size(1280, 720).unwrap());
+
+        let ev = client.poll_server_message(&stop).unwrap();
+        assert_eq!(ev, ServerEvent::Ignored);
+        assert!(client.supports_extended_desktop_size());
+        assert_eq!(client.primary_screen_id(), 0x1234_5678);
+        assert_eq!(client.primary_screen_flags(), 0x0000_0001);
+        assert_eq!((client.width(), client.height()), (800, 600));
+
+        // 1285x723 rounds down to 1280x720; duplicate 1280x720 is dropped.
+        assert!(client.send_set_desktop_size(1285, 723).unwrap());
+        assert!(!client.send_set_desktop_size(1280, 720).unwrap());
+
+        let ev2 = client.poll_server_message(&stop).unwrap();
+        assert_eq!(ev2, ServerEvent::DesktopResized);
+        assert_eq!((client.width(), client.height()), (1280, 720));
+        assert_eq!(client.framebuffer().len(), 1280 * 720 * 4);
+
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn set_desktop_size_wire_format_and_normalization() {
+        assert_eq!(normalize_desktop_size(320, 200), (640, 400));
+        assert_eq!(normalize_desktop_size(5000, 3000), (3840, 2160));
+        assert_eq!(normalize_desktop_size(1366, 768), (1360, 768));
+
+        let msg = encode_set_desktop_size(1280, 720, 0x0102_0304, 0x0A0B_0C0D);
+        assert_eq!(
+            msg,
+            [
+                251, 0, // msg type + padding
+                0x05, 0x00, // width 1280
+                0x02, 0xD0, // height 720
+                1, 0, // 1 screen + padding
+                0x01, 0x02, 0x03, 0x04, // screen id
+                0, 0, 0, 0, // x = 0, y = 0
+                0x05, 0x00, // width 1280
+                0x02, 0xD0, // height 720
+                0x0A, 0x0B, 0x0C, 0x0D, // screen flags
+            ]
+        );
     }
 }

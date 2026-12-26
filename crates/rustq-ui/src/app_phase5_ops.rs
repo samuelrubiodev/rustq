@@ -27,6 +27,7 @@ impl RustQApp {
         }
         self.vm_draft.network.model = values.nic_model;
         self.vm_draft.guest_resolution = values.guest_resolution;
+        self.vm_draft.auto_guest_resolution = values.auto_guest_resolution;
 
         let cpu_str = values.cpu_cores.to_string();
         let ram_str = (values.memory_mib / 1024).max(1).to_string();

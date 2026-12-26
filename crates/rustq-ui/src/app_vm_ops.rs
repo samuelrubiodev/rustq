@@ -769,6 +769,7 @@ impl RustQApp {
                         iso_path: source.iso_path,
                         accelerator: source.accelerator,
                         guest_resolution: source.guest_resolution,
+                        auto_guest_resolution: source.auto_guest_resolution,
                         firmware: source.firmware,
                         boot_order: source.boot_order,
                         network: source.network.clone(),

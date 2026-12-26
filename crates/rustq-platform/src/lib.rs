@@ -230,6 +230,7 @@ mod tests {
             iso_path: None,
             accelerator: AcceleratorKind::Auto,
             guest_resolution: Resolution::new(1920, 1080),
+            auto_guest_resolution: true,
             extra_disks: Vec::new(),
             firmware: FirmwareMode::Uefi,
             boot_order: BootOrder::DiskThenIso,

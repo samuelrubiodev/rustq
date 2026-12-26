@@ -64,6 +64,8 @@ pub enum DisplayCommand {
     },
     /// Send an RFB `PointerEvent` (message type 5).
     PointerEvent { x: u16, y: u16, buttons: u8 },
+    /// Request a dynamic desktop resize via RFB `SetDesktopSize` (message type 251).
+    SetDesktopSize { width: u16, height: u16 },
     /// Gracefully stop and disconnect the session.
     Disconnect,
 }
@@ -262,6 +264,21 @@ impl VncDisplaySession {
         self.writer.supports_extended_key()
     }
 
+    /// Returns `true` if the VNC server has advertised `ExtendedDesktopSize` (`-308`).
+    #[must_use]
+    pub fn supports_desktop_resize(&self) -> bool {
+        self.writer.supports_extended_desktop_size()
+    }
+
+    /// Sends an RFB `SetDesktopSize` request (message type 251) on the fast path when
+    /// `ExtendedDesktopSize` (`-308`) is supported. Dimensions are clamped to
+    /// `640..=3840` × `400..=2160`, rounded down to multiples of `8`, and deduplicated.
+    pub fn send_set_desktop_size(&self, width: u16, height: u16) {
+        if let Err(err) = self.writer.send_set_desktop_size(width, height) {
+            tracing::warn!(error = %err, "Failed to write RFB SetDesktopSize on fast path");
+        }
+    }
+
     /// Sends an RFB `KeyEvent` directly over the cloned writer socket (< 1 ms latency).
     pub fn send_key_event(&self, down: bool, keysym: u32) {
         if let Err(err) = self.writer.send_key_event(down, keysym) {
@@ -323,6 +340,16 @@ impl VncDisplaySession {
             }
             DisplayCommand::PointerEvent { x, y, buttons } => {
                 if self.writer.send_pointer_event(buttons, x, y)? {
+                    Ok(())
+                } else {
+                    self.cmd_tx
+                        .send(cmd)
+                        .map_err(|_| DisplayError::Disconnected)
+                }
+            }
+            DisplayCommand::SetDesktopSize { width, height } => {
+                if self.writer.get().is_some() {
+                    let _ = self.writer.send_set_desktop_size(width, height)?;
                     Ok(())
                 } else {
                     self.cmd_tx
@@ -511,8 +538,9 @@ mod tests {
             assert_eq!(hs.pixel_format_msg[15], 8); // g_shift
             assert_eq!(hs.pixel_format_msg[16], 0); // b_shift
 
-            // Verify encoding order: CopyRect (1), Raw (0), DesktopSize (-223), QEMU Extended Key (-258).
-            assert_eq!(hs.encodings, vec![1, 0, -223, -258]);
+            // Verify encoding order: CopyRect (1), Raw (0), ExtendedDesktopSize (-308),
+            // DesktopSize (-223), QEMU Extended Key (-258).
+            assert_eq!(hs.encodings, vec![1, 0, -308, -223, -258]);
 
             let (inc, x, y, w, h) = read_update_request(&mut stream);
             assert_eq!((inc, x, y, w, h), (0, 0, 0, 4, 4));
@@ -863,5 +891,56 @@ mod tests {
         assert_eq!(session.target_fps(), 8);
         session.disconnect();
         server.join().unwrap();
+    }
+
+    #[test]
+    fn session_exposes_desktop_resize_capability_and_sends_set_desktop_size() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let hs = server_handshake(&mut stream, 800, 600, "ext-resize-session");
+            assert!(hs.encodings.contains(&rfb::ENCODING_EXTENDED_DESKTOP_SIZE));
+            let _ = read_update_request(&mut stream);
+
+            // Announce -308 with primary screen id 7 and flags 3.
+            let mut msg = vec![0u8, 0u8];
+            msg.extend_from_slice(&1u16.to_be_bytes());
+            write_rect_header(
+                &mut msg,
+                0,
+                0,
+                800,
+                600,
+                rfb::ENCODING_EXTENDED_DESKTOP_SIZE,
+            );
+            msg.extend_from_slice(&[1, 0, 0, 0]);
+            msg.extend_from_slice(&7u32.to_be_bytes());
+            msg.extend_from_slice(&0u16.to_be_bytes());
+            msg.extend_from_slice(&0u16.to_be_bytes());
+            msg.extend_from_slice(&800u16.to_be_bytes());
+            msg.extend_from_slice(&600u16.to_be_bytes());
+            msg.extend_from_slice(&3u32.to_be_bytes());
+            stream.write_all(&msg).unwrap();
+            stream.flush().unwrap();
+
+            let mut resize_req = [0u8; 24];
+            stream.read_exact(&mut resize_req).unwrap();
+            assert_eq!(resize_req, rfb::encode_set_desktop_size(1440, 904, 7, 3));
+        });
+
+        let mut session = VncDisplaySession::connect_addr(addr, 60, None);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !session.supports_desktop_resize() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(session.supports_desktop_resize());
+        session.send_set_desktop_size(1445, 907);
+        // Duplicate normalized size must be suppressed.
+        session.send_set_desktop_size(1440, 904);
+
+        server.join().unwrap();
+        session.disconnect();
     }
 }

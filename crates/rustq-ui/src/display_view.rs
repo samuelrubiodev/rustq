@@ -23,6 +23,19 @@ use rustq_platform::raw_keyboard::{
 
 const PREVIEW_POLL_MS: u64 = 100;
 const INTERACTIVE_POLL_MS: u64 = 16;
+const RESIZE_DEBOUNCE_MS: u64 = 250;
+
+/// Converts logical viewport bounds into a clamped, multiple-of-8 guest desktop size.
+fn compute_target_guest_size(bounds: Bounds<Pixels>) -> Option<(u16, u16)> {
+    let bw = f32::from(bounds.size.width);
+    let bh = f32::from(bounds.size.height);
+    if !bw.is_finite() || !bh.is_finite() || bw <= 0.0 || bh <= 0.0 {
+        return None;
+    }
+    let raw_w = bw.round().clamp(0.0, f32::from(u16::MAX)) as u16;
+    let raw_h = bh.round().clamp(0.0, f32::from(u16::MAX)) as u16;
+    Some(rustq_display::rfb::normalize_desktop_size(raw_w, raw_h))
+}
 
 const RFB_BTN_LEFT: u8 = 1 << 0;
 const RFB_BTN_MIDDLE: u8 = 1 << 1;
@@ -159,6 +172,9 @@ pub struct VmDisplayView {
     guest_size: (u32, u32),
     viewport_bounds: Arc<Mutex<Option<Bounds<Pixels>>>>,
     interactive_enabled: bool,
+    auto_resize: bool,
+    last_requested_viewport: Option<(u16, u16)>,
+    pending_resize_viewport: Option<(u16, u16)>,
     captured: bool,
     pending_capture: bool,
     buttons_mask: u8,
@@ -174,6 +190,7 @@ pub struct VmDisplayView {
     hud_cad_label: String,
     blur_sub: Option<Subscription>,
     _poll_task: Option<Task<()>>,
+    _resize_task: Option<Task<()>>,
 }
 
 impl EventEmitter<DisplayViewEvent> for VmDisplayView {}
@@ -196,6 +213,9 @@ impl VmDisplayView {
             guest_size: (0, 0),
             viewport_bounds: Arc::new(Mutex::new(None)),
             interactive_enabled: true,
+            auto_resize: false,
+            last_requested_viewport: None,
+            pending_resize_viewport: None,
             captured: false,
             pending_capture: false,
             buttons_mask: 0,
@@ -211,6 +231,7 @@ impl VmDisplayView {
             hud_cad_label: "Ctrl+Alt+Supr".to_string(),
             blur_sub: None,
             _poll_task: None,
+            _resize_task: None,
         }
     }
 
@@ -220,8 +241,9 @@ impl VmDisplayView {
         self.hud_cad_label = cad_label;
     }
 
-    /// Synchronizes the active display target `(vm_id, local_vnc_port)` and whether
-    /// interactive embedded control is enabled (`true` for `Embedded`, `false` for `ExternalQemu`).
+    /// Synchronizes the active display target `(vm_id, local_vnc_port)`, whether
+    /// interactive embedded control is enabled (`true` for `Embedded`, `false` for `ExternalQemu`),
+    /// and whether the guest desktop should auto-resize 1:1 to the viewport via RFB `SetDesktopSize`.
     ///
     /// Passing `None` immediately disconnects the RFB worker thread, releases capture,
     /// stops polling, and frees any cached GPU texture.
@@ -229,11 +251,22 @@ impl VmDisplayView {
         &mut self,
         target: Option<(String, u16)>,
         interactive_enabled: bool,
+        auto_resize: bool,
         cx: &mut Context<Self>,
     ) {
         self.interactive_enabled = interactive_enabled;
         if !interactive_enabled && self.captured {
             self.release_capture(cx);
+        }
+
+        if self.auto_resize != auto_resize {
+            self.auto_resize = auto_resize;
+            if !auto_resize {
+                self.pending_resize_viewport = None;
+                self._resize_task = None;
+            } else {
+                self.last_requested_viewport = None;
+            }
         }
 
         if self.target == target {
@@ -244,6 +277,13 @@ impl VmDisplayView {
         self.release_capture(cx);
         self.pending_capture = false;
         self._poll_task = None;
+        self._resize_task = None;
+        self.last_requested_viewport = None;
+        self.pending_resize_viewport = None;
+        *self
+            .viewport_bounds
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         self.session = None;
         self.last_generation = 0;
         self.last_state = DisplayConnectionState::Disconnected;
@@ -286,6 +326,7 @@ impl VmDisplayView {
                                 view.last_state = state;
                                 cx.notify();
                             }
+                            view.maybe_schedule_auto_resize(cx);
                             !matches!(
                                 state,
                                 DisplayConnectionState::Failed
@@ -304,12 +345,83 @@ impl VmDisplayView {
         cx.notify();
     }
 
+    fn maybe_schedule_auto_resize(&mut self, cx: &mut Context<Self>) {
+        if !self.auto_resize {
+            return;
+        }
+        let Some(session) = &self.session else {
+            return;
+        };
+        if session.state() != DisplayConnectionState::Connected
+            || !session.supports_desktop_resize()
+        {
+            return;
+        }
+        let bounds = *self
+            .viewport_bounds
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(bounds) = bounds else {
+            return;
+        };
+        let Some(desired) = compute_target_guest_size(bounds) else {
+            return;
+        };
+        if self.last_requested_viewport.is_none()
+            && self.guest_size == (u32::from(desired.0), u32::from(desired.1))
+        {
+            self.last_requested_viewport = Some(desired);
+            return;
+        }
+        if self.last_requested_viewport == Some(desired)
+            || self.pending_resize_viewport == Some(desired)
+        {
+            return;
+        }
+
+        // Replacing `_resize_task` cancels any previous debounce timer.
+        self.pending_resize_viewport = Some(desired);
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(RESIZE_DEBOUNCE_MS))
+                .await;
+            let _ = this.update(cx, |view, _cx| {
+                if view.pending_resize_viewport != Some(desired) {
+                    return;
+                }
+                view.pending_resize_viewport = None;
+                if !view.auto_resize {
+                    return;
+                }
+                let Some(session) = &view.session else {
+                    return;
+                };
+                if session.state() != DisplayConnectionState::Connected
+                    || !session.supports_desktop_resize()
+                {
+                    return;
+                }
+                // Record before sending to prevent loops if QEMU adjusts the returned size.
+                view.last_requested_viewport = Some(desired);
+                session.send_set_desktop_size(desired.0, desired.1);
+            });
+        });
+        self._resize_task = Some(task);
+    }
+
     /// Immediately disconnects the VNC session, releases capture, stops polling, and drops
     /// any cached GPU texture directly against `window` (used when tearing down a pop-out window).
     pub fn disconnect_in_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.release_capture(cx);
         self.pending_capture = false;
         self._poll_task = None;
+        self._resize_task = None;
+        self.last_requested_viewport = None;
+        self.pending_resize_viewport = None;
+        *self
+            .viewport_bounds
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         self.session = None;
         self.target = None;
         self.last_generation = 0;
@@ -1054,5 +1166,20 @@ mod tests {
         ));
         assert!(pressed.contains(&XT_KEYCODE_CONTROL_L));
         assert!(pressed.contains(&XT_KEYCODE_ALT_L));
+    }
+
+    #[test]
+    fn computes_clamped_multiple_of_eight_guest_size_from_viewport() {
+        let small = Bounds::new(point(px(0.0), px(0.0)), size(px(400.0), px(300.0)));
+        assert_eq!(super::compute_target_guest_size(small), Some((640, 400)));
+
+        let typical = Bounds::new(point(px(0.0), px(0.0)), size(px(1285.4), px(723.2)));
+        assert_eq!(super::compute_target_guest_size(typical), Some((1280, 720)));
+
+        let huge = Bounds::new(point(px(0.0), px(0.0)), size(px(5120.0), px(2880.0)));
+        assert_eq!(super::compute_target_guest_size(huge), Some((3840, 2160)));
+
+        let empty = Bounds::new(point(px(0.0), px(0.0)), size(px(0.0), px(720.0)));
+        assert_eq!(super::compute_target_guest_size(empty), None);
     }
 }

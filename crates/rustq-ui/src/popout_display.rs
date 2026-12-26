@@ -10,6 +10,7 @@ pub struct PopoutDisplayConfig {
     pub vm_id: String,
     pub vm_name: String,
     pub vnc_port: u16,
+    pub auto_resize: bool,
     pub hud_active: String,
     pub hud_cad: String,
 }
@@ -34,13 +35,14 @@ impl PopoutDisplayWindow {
             vm_id,
             vm_name,
             vnc_port,
+            auto_resize,
             hud_active,
             hud_cad,
         } = config;
         let display_view = cx.new(|cx| {
             let mut view = VmDisplayView::new(cx);
             view.set_hud_labels(hud_active, hud_cad);
-            view.sync_target(Some((vm_id.clone(), vnc_port)), true, cx);
+            view.sync_target(Some((vm_id.clone(), vnc_port)), true, auto_resize, cx);
             view.request_capture_on_next_render(cx);
             view
         });

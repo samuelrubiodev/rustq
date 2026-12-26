@@ -1968,7 +1968,11 @@ fn render_overview_tab(
                             .unwrap_or("tcg")
                             .to_uppercase(),
                         vm.architecture.label(),
-                        vm.guest_resolution.label()
+                        if vm.auto_guest_resolution {
+                            t.t("settings.guest_res_auto_short").to_string()
+                        } else {
+                            vm.guest_resolution.label()
+                        }
                     ),
                     div()
                         .flex()

@@ -127,6 +127,7 @@ mod tests {
             iso_path: Some(PathBuf::from("debian-12.iso")),
             accelerator: AcceleratorKind::Whpx,
             guest_resolution: Resolution::new(1920, 1080),
+            auto_guest_resolution: true,
             extra_disks: Vec::new(),
             firmware: FirmwareMode::Bios,
             boot_order: BootOrder::DiskThenIso,

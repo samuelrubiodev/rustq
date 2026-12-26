@@ -434,6 +434,8 @@ window_res_label = "Resolución preferida de la ventana"
 window_res_desc = "Tamaño inicial de la ventana de escritorio de RustQ al arrancar."
 guest_res_label = "Resolución preferida del invitado"
 guest_res_desc = "Resolución de pantalla predeterminada para las máquinas virtuales (independiente de la ventana)."
+guest_res_auto = "Automática (ajustar a ventana)"
+guest_res_auto_short = "Automática"
 
 section_engine = "Motor QEMU y almacenamiento"
 auto_detect_label = "Detección automática del motor"

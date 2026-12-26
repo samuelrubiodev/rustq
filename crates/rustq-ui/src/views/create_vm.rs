@@ -35,6 +35,7 @@ fn build_draft_spec(app: &RustQApp, display_name: &str, slug: &str) -> VmSpec {
         iso_path: draft.iso_path.clone(),
         accelerator: draft.accelerator,
         guest_resolution: draft.guest_resolution,
+        auto_guest_resolution: draft.auto_guest_resolution,
         extra_disks: Vec::new(),
         firmware: draft.firmware,
         boot_order: draft.boot_order,
@@ -515,7 +516,11 @@ pub fn render_create_vm(
                                                 NetworkMode::Isolated =>
                                                     t.t("ui.net_mode_isolated"),
                                             },
-                                            draft.guest_resolution.label()
+                                            if draft.auto_guest_resolution {
+                                                t.t("settings.guest_res_auto_short").to_string()
+                                            } else {
+                                                draft.guest_resolution.label()
+                                            }
                                         ),
                                         None,
                                         theme,
@@ -966,7 +971,11 @@ fn render_create_advanced_body(
                         )
                         .child(dropdown_trigger(
                             "create-res-dd",
-                            draft.guest_resolution.label(),
+                            if draft.auto_guest_resolution {
+                                t.t("settings.guest_res_auto_short").to_string()
+                            } else {
+                                draft.guest_resolution.label()
+                            },
                             res_open,
                             false,
                             theme,
@@ -984,6 +993,27 @@ fn render_create_advanced_body(
                             .flex()
                             .flex_col()
                             .gap(px(2.0))
+                            .child({
+                                let ent_auto = entity.clone();
+                                dropdown_option(
+                                    "create-res-auto",
+                                    t.t("settings.guest_res_auto").to_string(),
+                                    "",
+                                    draft.auto_guest_resolution,
+                                    theme,
+                                    move |_, cx| {
+                                        ent_auto.update(cx, |this, cx| {
+                                            this.update_vm_draft(
+                                                |d| d.auto_guest_resolution = true,
+                                                cx,
+                                            );
+                                            if this.create_res_dropdown_open {
+                                                this.toggle_create_res_dropdown(cx);
+                                            }
+                                        });
+                                    },
+                                )
+                            })
                             .children(GUEST_RESOLUTION_PRESETS.into_iter().map(|res| {
                                 let ent = entity.clone();
                                 dropdown_option(
@@ -993,11 +1023,17 @@ fn render_create_advanced_body(
                                     )),
                                     res.label(),
                                     "",
-                                    draft.guest_resolution == res,
+                                    !draft.auto_guest_resolution && draft.guest_resolution == res,
                                     theme,
                                     move |_, cx| {
                                         ent.update(cx, |this, cx| {
-                                            this.update_vm_draft(|d| d.guest_resolution = res, cx);
+                                            this.update_vm_draft(
+                                                |d| {
+                                                    d.auto_guest_resolution = false;
+                                                    d.guest_resolution = res;
+                                                },
+                                                cx,
+                                            );
                                             if this.create_res_dropdown_open {
                                                 this.toggle_create_res_dropdown(cx);
                                             }

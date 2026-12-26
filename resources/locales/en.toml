@@ -434,6 +434,8 @@ window_res_label = "Preferred Window Resolution"
 window_res_desc = "Initial desktop window dimensions when RustQ launches."
 guest_res_label = "Preferred Guest Resolution"
 guest_res_desc = "Default display resolution for virtual machines (independent from window size)."
+guest_res_auto = "Automatic (fit to window)"
+guest_res_auto_short = "Automatic"
 
 section_engine = "QEMU Engine & Storage"
 auto_detect_label = "Automatic Engine Detection"

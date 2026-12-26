@@ -9,7 +9,7 @@ use crate::app::{RustQApp, VmDetailTab};
 use crate::compat_ui;
 use crate::components::{
     ButtonVariant, Tone, banner, button, compat_pill, field_row, icon, icon_button, on_app,
-    segmented_option, soft_panel, tactile_slider, toggle_card,
+    segmented_option, soft_panel, tactile_slider, toggle_card, toggle_card_with_state,
 };
 use crate::theme::{ThemePalette, Tokens};
 use crate::views::{NavRoute, advanced, network_logs, storage_snapshots};
@@ -886,7 +886,7 @@ fn render_compat_popover(
         .left(px(2.0))
         .w(px(400.0))
         .max_h(px(460.0))
-        .overflow_y_scroll()
+        .overflow_hidden()
         .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .rounded(Tokens::RADIUS_SIDEBAR)
@@ -899,9 +899,10 @@ fn render_compat_popover(
         .flex()
         .flex_col()
         .gap(px(10.0))
-        // Header
+        // Header (pinned, never clipped)
         .child(
             div()
+                .flex_shrink_0()
                 .flex()
                 .items_center()
                 .justify_between()
@@ -926,118 +927,132 @@ fn render_compat_popover(
                         .on_click(cx.listener(|this, _, _, cx| this.close_popovers(cx))),
                 ),
         )
-        // Check rows
+        // Scrollable middle body (checks, strict hint, diagnostics, actions, recovery card)
         .child(
             div()
+                .id("compat-popover-scroll-body")
+                .flex_1()
+                .min_h_0()
+                .max_h(px(330.0))
+                .overflow_y_scroll()
                 .flex()
                 .flex_col()
-                .children(checks.into_iter().map(|(k, v)| {
+                .gap(px(10.0))
+                // Check rows
+                .child(
                     div()
                         .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(12.0))
-                        .py(px(4.0))
-                        .text_size(px(12.0))
-                        .child(div().text_color(theme.text_muted).child(k))
-                        .child(
+                        .flex_col()
+                        .children(checks.into_iter().map(|(k, v)| {
                             div()
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(theme.text_primary)
-                                .truncate()
-                                .min_w_0()
-                                .child(v),
-                        )
-                })),
-        )
-        // Strict-policy block explanation when auto-apply recommendations is disabled
-        .when(
-            resolution.readiness == LaunchReadiness::Blocked
-                && app.active_policy_mode() == PolicyMode::Strict,
-            |el| {
-                el.child(banner(
-                    t.t("ui.compat_popover_strict_blocked_hint").to_string(),
-                    Tone::Warning,
-                    "icons/alert-triangle.svg",
-                    theme,
-                ))
-            },
-        )
-        // Diagnostics list (if any)
-        .when(!diagnostics.is_empty(), |el| {
-            el.child(
-                div()
-                    .pt(px(6.0))
-                    .border_t_1()
-                    .border_color(theme.border_subtle)
-                    .flex()
-                    .flex_col()
-                    .gap(px(5.0))
-                    .children(diagnostics.into_iter().map(|(_severity, msg)| {
-                        div()
-                            .text_size(px(11.5))
-                            .text_color(theme.text_secondary)
-                            .child(format!("• {msg}"))
-                    })),
-            )
-        })
-        // 1-click rustq-compat recovery actions
-        .when(!pending_actions.is_empty(), |el| {
-            el.child(
-                div()
-                    .pt(px(6.0))
-                    .border_t_1()
-                    .border_color(theme.border_subtle)
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(6.0))
-                    .children(
-                        pending_actions
-                            .into_iter()
-                            .enumerate()
-                            .map(|(idx, action)| {
-                                let label = compat_ui::compat_action_label(action, t);
-                                let vm_id = vm.id.clone();
-                                button(
-                                    SharedString::from(format!("popover-compat-act-{idx}")),
-                                    label,
-                                    None,
-                                    ButtonVariant::Secondary,
-                                    theme,
-                                    on_app(cx, move |this, cx| {
-                                        this.apply_compat_action(&vm_id, action, cx);
-                                    }),
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(12.0))
+                                .py(px(4.0))
+                                .text_size(px(12.0))
+                                .child(div().text_color(theme.text_muted).child(k))
+                                .child(
+                                    div()
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(theme.text_primary)
+                                        .truncate()
+                                        .min_w_0()
+                                        .child(v),
                                 )
-                            }),
-                    ),
-            )
-        })
-        // Post-exit Diagnosis & Guided Recovery (when present)
-        .when(
-            app.vm_diagnoses.contains_key(&vm.id) || app.vm_recovery_sessions.contains_key(&vm.id),
-            |el| {
-                el.child(
-                    div()
-                        .pt(px(6.0))
-                        .border_t_1()
-                        .border_color(theme.border_subtle)
-                        .child(compat_ui::render_diagnosis_and_recovery_card(
-                            "popover-diag",
-                            &vm.id,
-                            app.vm_diagnoses.get(&vm.id),
-                            app.vm_recovery_sessions.get(&vm.id),
-                            app.active_recovery_trial.as_ref(),
-                            app.saved_settings.advanced_mode,
-                            theme,
-                            t,
-                            cx,
-                        )),
+                        })),
                 )
-            },
+                // Strict-policy block explanation when auto-apply recommendations is disabled
+                .when(
+                    resolution.readiness == LaunchReadiness::Blocked
+                        && app.active_policy_mode() == PolicyMode::Strict,
+                    |el| {
+                        el.child(banner(
+                            t.t("ui.compat_popover_strict_blocked_hint").to_string(),
+                            Tone::Warning,
+                            "icons/alert-triangle.svg",
+                            theme,
+                        ))
+                    },
+                )
+                // Diagnostics list (if any)
+                .when(!diagnostics.is_empty(), |el| {
+                    el.child(
+                        div()
+                            .pt(px(6.0))
+                            .border_t_1()
+                            .border_color(theme.border_subtle)
+                            .flex()
+                            .flex_col()
+                            .gap(px(5.0))
+                            .children(diagnostics.into_iter().map(|(_severity, msg)| {
+                                div()
+                                    .text_size(px(11.5))
+                                    .text_color(theme.text_secondary)
+                                    .child(format!("• {msg}"))
+                            })),
+                    )
+                })
+                // 1-click rustq-compat recovery actions
+                .when(!pending_actions.is_empty(), |el| {
+                    el.child(
+                        div()
+                            .pt(px(6.0))
+                            .border_t_1()
+                            .border_color(theme.border_subtle)
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(6.0))
+                            .children(
+                                pending_actions
+                                    .into_iter()
+                                    .enumerate()
+                                    .map(|(idx, action)| {
+                                        let label = compat_ui::compat_action_label(action, t);
+                                        let vm_id = vm.id.clone();
+                                        button(
+                                            SharedString::from(format!("popover-compat-act-{idx}")),
+                                            label,
+                                            None,
+                                            ButtonVariant::Secondary,
+                                            theme,
+                                            on_app(cx, move |this, cx| {
+                                                this.apply_compat_action(&vm_id, action, cx);
+                                            }),
+                                        )
+                                    }),
+                            ),
+                    )
+                })
+                // Post-exit Diagnosis & Guided Recovery (when present)
+                .when(
+                    app.vm_diagnoses.contains_key(&vm.id)
+                        || app.vm_recovery_sessions.contains_key(&vm.id),
+                    |el| {
+                        el.child(
+                            div()
+                                .pt(px(6.0))
+                                .border_t_1()
+                                .border_color(theme.border_subtle)
+                                .child(compat_ui::render_diagnosis_and_recovery_card(
+                                    "popover-diag",
+                                    &vm.id,
+                                    app.vm_diagnoses.get(&vm.id),
+                                    app.vm_recovery_sessions.get(&vm.id),
+                                    app.active_recovery_trial.as_ref(),
+                                    app.saved_settings.advanced_mode,
+                                    theme,
+                                    t,
+                                    cx,
+                                )),
+                        )
+                    },
+                ),
         )
-        // Footer close button
+        // Footer close button (pinned, never clipped)
         .child(
             div()
+                .flex_shrink_0()
                 .pt(px(6.0))
                 .border_t_1()
                 .border_color(theme.border_subtle)
@@ -1530,6 +1545,7 @@ fn render_launch_plan_cmd_card(
 fn render_hardware_split_tab(
     app: &RustQApp,
     vm: &VmSpec,
+    resolution: &CompatResolution,
     theme: &ThemePalette,
     cx: &mut Context<RustQApp>,
 ) -> impl IntoElement {
@@ -1571,6 +1587,15 @@ fn render_hardware_split_tab(
     let tpm_on = effective.security.tpm_enabled;
     let secboot_on = effective.security.secure_boot;
     let nat_on = effective.network.mode == NetworkMode::UserNat;
+    let qemu_facts = app.qemu_facts_for(effective.architecture);
+    let sec_caps = compat_ui::hardware_security_capabilities(
+        &qemu_facts,
+        effective.architecture,
+        resolution.plan.accelerator,
+        effective.guest_os,
+        effective.security.win11_assist,
+        t,
+    );
 
     div()
         .flex_1()
@@ -1702,10 +1727,12 @@ fn render_hardware_split_tab(
                             div()
                                 .flex()
                                 .gap(px(8.0))
-                                .child(toggle_card(
+                                .child(toggle_card_with_state(
                                     "toggle-hw-uefi",
                                     "UEFI (OVMF)",
+                                    sec_caps.uefi_reason.map(SharedString::from),
                                     uefi_on,
+                                    !sec_caps.uefi_available,
                                     theme,
                                     on_app(cx, move |this, cx| {
                                         this.apply_tactile_hardware_edit(
@@ -1721,10 +1748,12 @@ fn render_hardware_split_tab(
                                         );
                                     }),
                                 ))
-                                .child(toggle_card(
+                                .child(toggle_card_with_state(
                                     "toggle-hw-tpm",
                                     "TPM 2.0",
+                                    sec_caps.tpm_reason.map(SharedString::from),
                                     tpm_on,
+                                    !sec_caps.tpm_available,
                                     theme,
                                     on_app(cx, move |this, cx| {
                                         this.apply_tactile_hardware_edit(
@@ -1738,10 +1767,12 @@ fn render_hardware_split_tab(
                             div()
                                 .flex()
                                 .gap(px(8.0))
-                                .child(toggle_card(
+                                .child(toggle_card_with_state(
                                     "toggle-hw-secboot",
                                     "SecureBoot",
+                                    sec_caps.secure_boot_reason.map(SharedString::from),
                                     secboot_on,
+                                    !sec_caps.secure_boot_available,
                                     theme,
                                     on_app(cx, move |this, cx| {
                                         this.apply_tactile_hardware_edit(
@@ -2130,7 +2161,7 @@ fn render_advanced_stage(
                 render_overview_tab(app, vm, resolution, theme, cx).into_any_element()
             }
             VmDetailTab::Hardware => {
-                render_hardware_split_tab(app, vm, theme, cx).into_any_element()
+                render_hardware_split_tab(app, vm, resolution, theme, cx).into_any_element()
             }
             VmDetailTab::Storage => div()
                 .id("adv-storage-scroll")

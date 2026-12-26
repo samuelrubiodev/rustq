@@ -302,6 +302,10 @@ stage_stopped_label = "Detenida · lista para iniciar"
 start_vm = "Iniciar"
 stop_vm = "Forzar apagado"
 toggle_network_nat = "Red NAT"
+hw_tpm_unavailable = "No disponible (sin swtpm)"
+hw_tpm_win11_assist = "Asistencia Win11"
+hw_secboot_whpx_unsupported = "No soportado en WHPX"
+hw_unavailable = "No disponible"
 vm_directory = "Directorio de la máquina"
 
 [create_vm]

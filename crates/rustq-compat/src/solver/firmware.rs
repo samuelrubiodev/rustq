@@ -1,4 +1,4 @@
-use rustq_core::FirmwareMode;
+use rustq_core::{AssistMediaPolicy, FirmwareMode};
 
 use crate::contract::AcceleratorContract;
 use crate::facts::{FirmwareArtifact, FirmwareDeliveryBits};
@@ -251,10 +251,14 @@ pub fn resolve_firmware(
             .map(|r| format!("{}: {:?}", r.id, r.reasons))
             .collect::<Vec<_>>()
             .join("; ");
+        let assisted_bypass_configured = !req.spec.security.secure_boot
+            && guest.secure_boot == SecurityRequirement::RequiredOrAssistedBypass
+            && req.spec.security.win11_assist != AssistMediaPolicy::Disable;
         diagnostics.push(CompatDiagnostic {
             code: "COMPAT-SECBOOT-DEGRADED".to_string(),
             severity: match req.policy {
                 PolicyMode::Automatic => DiagnosticSeverity::Adaptation,
+                PolicyMode::Strict if assisted_bypass_configured => DiagnosticSeverity::Adaptation,
                 PolicyMode::Strict => DiagnosticSeverity::Blocker,
             },
             confidence: ConfidenceTier::Confirmed,

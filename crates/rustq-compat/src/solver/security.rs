@@ -153,10 +153,14 @@ pub fn resolve_security_and_assist(
             .find(|r| r.id == "native_tpm2")
             .map(|r| format!("{:?}", r.reasons))
             .unwrap_or_else(|| "unavailable".to_string());
+        let assisted_bypass_configured = !req.spec.security.tpm_enabled
+            && guest.tpm2 == SecurityRequirement::RequiredOrAssistedBypass
+            && req.spec.security.win11_assist != AssistMediaPolicy::Disable;
         diagnostics.push(CompatDiagnostic {
             code: "COMPAT-TPM-DEGRADED".to_string(),
             severity: match req.policy {
                 PolicyMode::Automatic => DiagnosticSeverity::Adaptation,
+                PolicyMode::Strict if assisted_bypass_configured => DiagnosticSeverity::Adaptation,
                 PolicyMode::Strict => DiagnosticSeverity::Blocker,
             },
             confidence: ConfidenceTier::Confirmed,

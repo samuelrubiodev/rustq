@@ -1327,9 +1327,15 @@ impl RustQApp {
                     || self.saved_settings.auto_detect_qemu != self.draft_settings.auto_detect_qemu;
                 let storage_changed =
                     self.saved_settings.vm_storage_dir != self.draft_settings.vm_storage_dir;
+                let compat_policy_changed = self.saved_settings.strict_compat_policy
+                    != self.draft_settings.strict_compat_policy
+                    || self.saved_settings.advanced_mode != self.draft_settings.advanced_mode;
                 self.saved_settings = self.draft_settings.clone();
                 if !self.saved_settings.advanced_mode {
                     self.ensure_simple_mode_tab();
+                }
+                if compat_policy_changed {
+                    self.invalidate_compat_cache_and_recompute_selected(cx);
                 }
                 self.vm_draft = VmDraft::from_settings(
                     &self.saved_settings,

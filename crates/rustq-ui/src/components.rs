@@ -466,24 +466,39 @@ pub fn toggle_card(
     theme: &ThemePalette,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    toggle_card_with_state(id, label, None, checked, false, theme, on_click)
+}
+
+/// Tactile toggle card with optional muted subtitle and `disabled` state for capability-gated controls.
+pub fn toggle_card_with_state(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    subtitle: Option<SharedString>,
+    checked: bool,
+    disabled: bool,
+    theme: &ThemePalette,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
+) -> impl IntoElement {
     let hover_border = theme.border_strong;
-    let track_bg = if checked {
+    let effective_checked = checked && !disabled;
+    let track_bg = if effective_checked {
         theme.accent
     } else {
         theme.slider_track
     };
-    let knob_bg = if checked {
+    let knob_bg = if effective_checked {
         theme.switch_knob_on
     } else {
         theme.switch_knob_off
     };
 
-    div()
+    let card = div()
         .id(id.into())
         .flex_1()
         .min_w_0()
-        .h(px(42.0))
+        .min_h(px(42.0))
         .px(px(12.0))
+        .py(px(6.0))
         .rounded(px(9.0))
         .bg(theme.sidebar_bg)
         .border_1()
@@ -492,16 +507,41 @@ pub fn toggle_card(
         .items_center()
         .justify_between()
         .gap(px(10.0))
-        .cursor_pointer()
-        .hover(move |s| s.border_color(hover_border))
+        .when(disabled, |el| el.opacity(0.55))
+        .when(!disabled, |el| {
+            el.cursor_pointer()
+                .hover(move |s| s.border_color(hover_border))
+        })
         .child(
             div()
-                .text_size(px(12.0))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(theme.text_primary)
-                .truncate()
+                .flex_1()
                 .min_w_0()
-                .child(label.into()),
+                .flex()
+                .flex_col()
+                .gap(px(1.0))
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(if disabled {
+                            theme.text_secondary
+                        } else {
+                            theme.text_primary
+                        })
+                        .truncate()
+                        .min_w_0()
+                        .child(label.into()),
+                )
+                .when_some(subtitle, |col, sub| {
+                    col.child(
+                        div()
+                            .text_size(px(10.5))
+                            .text_color(theme.text_muted)
+                            .truncate()
+                            .min_w_0()
+                            .child(sub),
+                    )
+                }),
         )
         .child(
             div()
@@ -513,8 +553,8 @@ pub fn toggle_card(
                 .flex()
                 .items_center()
                 .flex_shrink_0()
-                .when(checked, |el| el.justify_end())
-                .when(!checked, |el| el.justify_start())
+                .when(effective_checked, |el| el.justify_end())
+                .when(!effective_checked, |el| el.justify_start())
                 .child(
                     div()
                         .size(px(13.0))
@@ -528,8 +568,13 @@ pub fn toggle_card(
                             spread_radius: px(0.0),
                         }]),
                 ),
-        )
-        .on_click(move |_, window, cx| on_click(window, cx))
+        );
+
+    if disabled {
+        card
+    } else {
+        card.on_click(move |_, window, cx| on_click(window, cx))
+    }
 }
 
 /// Discrete tactile slider matching `proto-design` Hardware tab (`19px` readout, `5px` terracotta

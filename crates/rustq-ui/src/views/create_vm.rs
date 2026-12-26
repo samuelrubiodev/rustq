@@ -1,5 +1,5 @@
 use gpui::{Context, FontWeight, IntoElement, SharedString, div, prelude::*, px, relative};
-use rustq_compat::{AuxMediaPlan, DetectedIsoOs, LaunchReadiness};
+use rustq_compat::{AuxMediaPlan, CompatResolution, DetectedIsoOs, LaunchReadiness};
 use rustq_core::{
     AcceleratorKind, Architecture, AssistMediaPolicy, DiskFormat, FirmwareMode,
     GUEST_RESOLUTION_PRESETS, GuestOsProfile, NetworkMode, QemuTuningConfig, TpmModel, VmPreset,
@@ -7,6 +7,7 @@ use rustq_core::{
 };
 
 use crate::app::{RustQApp, slugify_preview};
+use crate::compat_ui;
 use crate::components::{
     ButtonVariant, TagTone, Tone, banner, compact_button, compat_pill_static, disclosure_row,
     dropdown_option, dropdown_trigger, icon, inspector_row, on_app, page_header, seg_inline,
@@ -420,6 +421,7 @@ pub fn render_create_vm(
                                     on_app(cx, |this, cx| this.toggle_create_advanced(cx)),
                                     render_create_advanced_body(
                                         app,
+                                        &resolution,
                                         show_assist_selector,
                                         theme,
                                         cx,
@@ -652,6 +654,7 @@ pub fn render_create_vm(
 
 fn render_create_advanced_body(
     app: &RustQApp,
+    resolution: &CompatResolution,
     show_assist_selector: bool,
     theme: &ThemePalette,
     cx: &mut Context<RustQApp>,
@@ -661,6 +664,17 @@ fn render_create_advanced_body(
     let entity = cx.entity().clone();
     let accel_open = app.create_accel_dropdown_open;
     let res_open = app.create_res_dropdown_open;
+    let qemu_facts = app.qemu_facts_for(draft.architecture);
+    let sec_caps = compat_ui::hardware_security_capabilities(
+        &qemu_facts,
+        draft.architecture,
+        resolution.plan.accelerator,
+        draft.guest_os,
+        draft.security.win11_assist,
+        t,
+    );
+    let secboot_disabled = draft.firmware != FirmwareMode::Uefi || !sec_caps.secure_boot_available;
+    let tpm_disabled = !sec_caps.tpm_available;
 
     div()
         .flex()
@@ -752,15 +766,34 @@ fn render_create_advanced_body(
                 .gap(px(12.0))
                 .child(
                     div()
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme.text_primary)
-                        .child("Secure Boot"),
+                        .flex()
+                        .flex_col()
+                        .gap(px(1.0))
+                        .min_w_0()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(if secboot_disabled {
+                                    theme.text_secondary
+                                } else {
+                                    theme.text_primary
+                                })
+                                .child("Secure Boot"),
+                        )
+                        .when_some(sec_caps.secure_boot_reason, |col, reason| {
+                            col.child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .text_color(theme.text_muted)
+                                    .child(reason),
+                            )
+                        }),
                 )
                 .child(tactile_switch(
                     "create-sw-secureboot",
-                    draft.security.secure_boot,
-                    draft.firmware != FirmwareMode::Uefi,
+                    draft.security.secure_boot && !secboot_disabled,
+                    secboot_disabled,
                     theme,
                     on_app(cx, |this, cx| {
                         this.update_vm_draft(
@@ -779,15 +812,34 @@ fn render_create_advanced_body(
                 .gap(px(12.0))
                 .child(
                     div()
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme.text_primary)
-                        .child("TPM 2.0"),
+                        .flex()
+                        .flex_col()
+                        .gap(px(1.0))
+                        .min_w_0()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(if tpm_disabled {
+                                    theme.text_secondary
+                                } else {
+                                    theme.text_primary
+                                })
+                                .child("TPM 2.0"),
+                        )
+                        .when_some(sec_caps.tpm_reason, |col, reason| {
+                            col.child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .text_color(theme.text_muted)
+                                    .child(reason),
+                            )
+                        }),
                 )
                 .child(tactile_switch(
                     "create-sw-tpm",
-                    draft.security.tpm_enabled,
-                    false,
+                    draft.security.tpm_enabled && !tpm_disabled,
+                    tpm_disabled,
                     theme,
                     on_app(cx, |this, cx| {
                         this.update_vm_draft(

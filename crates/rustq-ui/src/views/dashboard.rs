@@ -498,402 +498,433 @@ fn render_stage_bezel(
         bezel.flex_1().min_h_0()
     };
 
+    let show_embedded_dock = (is_running || is_paused) && !compact && !app.is_vm_popped_out(&vm.id);
+    let dock_visible = app.float_dock_expanded || is_paused || is_shutting_down;
+
+    let screen = div()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .bg(screen_bg)
+        .overflow_hidden()
+        .relative()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        // Subtle OS ambient geometry (non-embedded placeholder stage)
+        .when(is_windows, |el| {
+            el.child(
+                div()
+                    .absolute()
+                    .left(relative(0.28))
+                    .top(relative(0.18))
+                    .w(relative(0.44))
+                    .h(relative(0.64))
+                    .rounded(Tokens::RADIUS_PILL)
+                    .bg(rgba(0x1D4ED844)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(relative(0.36))
+                    .top(relative(0.26))
+                    .w(relative(0.32))
+                    .h(relative(0.46))
+                    .rounded(Tokens::RADIUS_PILL)
+                    .bg(rgba(0x38BDF838)),
+            )
+        })
+        .when(is_ubuntu, |el| {
+            el.child(
+                div()
+                    .absolute()
+                    .right(px(-40.0))
+                    .bottom(px(-40.0))
+                    .w(relative(0.55))
+                    .h(relative(0.75))
+                    .rounded(Tokens::RADIUS_PILL)
+                    .bg(rgba(0xE9542055)),
+            )
+        })
+        // Center status content
+        .child({
+            let is_popped_out = app.is_vm_popped_out(&vm.id);
+            if !is_running && !is_paused {
+                div()
+                    .absolute()
+                    .inset_0()
+                    .bg(rgba(0x0C0C10BD))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(12.0))
+                    .child(
+                        div()
+                            .size(px(44.0))
+                            .rounded(px(12.0))
+                            .bg(rgba(0xFFFFFF0D))
+                            .border_1()
+                            .border_color(rgba(0xFFFFFF1A))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(icon(os_icon, px(22.0), os_accent)),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .text_color(rgb(0xA1A1AA))
+                            .child(t.t("dashboard.stage_stopped_label").to_string()),
+                    )
+                    .child({
+                        let vm_id = vm.id.clone();
+                        button(
+                            if compact {
+                                "stage-compact-start"
+                            } else {
+                                "stage-simple-start"
+                            },
+                            format!("{} {}", t.t("dashboard.start_vm"), vm.name),
+                            Some("icons/play-fill.svg"),
+                            ButtonVariant::Primary,
+                            theme,
+                            on_app(cx, move |this, cx| this.start_vm(vm_id.clone(), cx)),
+                        )
+                    })
+                    .into_any_element()
+            } else if is_popped_out {
+                let vm_id_focus = vm.id.clone();
+                let vm_id_reembed = vm.id.clone();
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(10.0))
+                    .px(px(24.0))
+                    .child(
+                        div()
+                            .size(px(52.0))
+                            .rounded(px(14.0))
+                            .bg(rgba(0xFFFFFF12))
+                            .border_1()
+                            .border_color(rgba(0xFFFFFF22))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(icon(os_icon, px(26.0), os_accent)),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(14.0))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(rgb(0xF4F4F5))
+                            .child(vm.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .text_color(rgb(0xA1A1AA))
+                            .child(t.t("dashboard.popout_active_hint").to_string()),
+                    )
+                    .child(
+                        div()
+                            .mt(px(4.0))
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(button(
+                                if compact {
+                                    "stage-compact-focus-popout"
+                                } else {
+                                    "stage-simple-focus-popout"
+                                },
+                                t.t("dashboard.focus_popout_window").to_string(),
+                                Some("icons/monitor.svg"),
+                                ButtonVariant::Primary,
+                                theme,
+                                on_app(cx, move |this, cx| {
+                                    this.open_vm_display(vm_id_focus.clone(), cx);
+                                }),
+                            ))
+                            .child(button(
+                                if compact {
+                                    "stage-compact-reembed"
+                                } else {
+                                    "stage-simple-reembed"
+                                },
+                                t.t("dashboard.reembed_display").to_string(),
+                                None,
+                                ButtonVariant::Secondary,
+                                theme,
+                                on_app(cx, move |this, cx| {
+                                    this.close_popout_window(&vm_id_reembed, cx);
+                                }),
+                            )),
+                    )
+                    .into_any_element()
+            } else {
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(10.0))
+                    .px(px(24.0))
+                    .child(
+                        div()
+                            .size(px(52.0))
+                            .rounded(px(14.0))
+                            .bg(rgba(0xFFFFFF12))
+                            .border_1()
+                            .border_color(rgba(0xFFFFFF22))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(icon(os_icon, px(26.0), os_accent)),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(14.0))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(rgb(0xF4F4F5))
+                            .child(vm.name.clone()),
+                    )
+                    .child(div().text_size(px(12.0)).text_color(rgb(0xA1A1AA)).child(
+                        if is_shutting_down {
+                            t.t("dashboard.status_shutting_down").to_string()
+                        } else if is_paused {
+                            t.t("dashboard.stage_paused_hint").to_string()
+                        } else {
+                            t.t("dashboard.stage_running_hint").to_string()
+                        },
+                    ))
+                    .into_any_element()
+            }
+        })
+        // Live embedded VNC/RFB framebuffer layer (paused while popped out into its own window)
+        .when(
+            (is_running || is_paused) && !app.is_vm_popped_out(&vm.id),
+            |el| el.child(div().absolute().inset_0().child(app.display_view.clone())),
+        );
+
     bezel.child(
         div()
             .flex_1()
             .min_h_0()
             .w_full()
             .rounded(Tokens::RADIUS_CONTROL)
-            .bg(screen_bg)
             .overflow_hidden()
             .relative()
             .flex()
             .flex_col()
-            .items_center()
-            .justify_center()
-            // Subtle OS ambient geometry (non-embedded placeholder stage)
-            .when(is_windows, |el| {
-                el.child(
+            .child(screen)
+            // Dedicated 16 px bottom bezel strip outside the VNC framebuffer (0 px overlap)
+            .when(show_embedded_dock, |el| {
+                let app_for_strip = cx.entity().clone();
+                let strip = if dock_visible {
                     div()
-                        .absolute()
-                        .left(relative(0.28))
-                        .top(relative(0.18))
-                        .w(relative(0.44))
-                        .h(relative(0.64))
-                        .rounded(Tokens::RADIUS_PILL)
-                        .bg(rgba(0x1D4ED844)),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .left(relative(0.36))
-                        .top(relative(0.26))
-                        .w(relative(0.32))
-                        .h(relative(0.46))
-                        .rounded(Tokens::RADIUS_PILL)
-                        .bg(rgba(0x38BDF838)),
-                )
-            })
-            .when(is_ubuntu, |el| {
-                el.child(
-                    div()
-                        .absolute()
-                        .right(px(-40.0))
-                        .bottom(px(-40.0))
-                        .w(relative(0.55))
-                        .h(relative(0.75))
-                        .rounded(Tokens::RADIUS_PILL)
-                        .bg(rgba(0xE9542055)),
-                )
-            })
-            // Center status content
-            .child({
-                let is_popped_out = app.is_vm_popped_out(&vm.id);
-                if !is_running && !is_paused {
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .bg(rgba(0x0C0C10BD))
+                        .id("float-dock-trigger")
+                        .w_full()
+                        .h(px(16.0))
+                        .flex_shrink_0()
+                        .bg(theme.bezel_bg)
+                        .border_t_1()
+                        .border_color(theme.pill_float_border.opacity(0.45))
                         .flex()
-                        .flex_col()
                         .items_center()
                         .justify_center()
-                        .gap(px(12.0))
-                        .child(
-                            div()
-                                .size(px(44.0))
-                                .rounded(px(12.0))
-                                .bg(rgba(0xFFFFFF0D))
-                                .border_1()
-                                .border_color(rgba(0xFFFFFF1A))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(icon(os_icon, px(22.0), os_accent)),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(13.0))
-                                .text_color(rgb(0xA1A1AA))
-                                .child(t.t("dashboard.stage_stopped_label").to_string()),
-                        )
-                        .child({
-                            let vm_id = vm.id.clone();
-                            button(
-                                if compact {
-                                    "stage-compact-start"
-                                } else {
-                                    "stage-simple-start"
-                                },
-                                format!("{} {}", t.t("dashboard.start_vm"), vm.name),
-                                Some("icons/play-fill.svg"),
-                                ButtonVariant::Primary,
-                                theme,
-                                on_app(cx, move |this, cx| this.start_vm(vm_id.clone(), cx)),
-                            )
+                        .occlude()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_hover(move |hovered, _, cx| {
+                            let hovered = *hovered;
+                            app_for_strip.update(cx, |this, cx| {
+                                this.set_float_dock_hover(hovered, cx);
+                            });
                         })
-                        .into_any_element()
-                } else if is_popped_out {
-                    let vm_id_focus = vm.id.clone();
-                    let vm_id_reembed = vm.id.clone();
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .justify_center()
-                        .gap(px(10.0))
-                        .px(px(24.0))
                         .child(
                             div()
-                                .size(px(52.0))
-                                .rounded(px(14.0))
-                                .bg(rgba(0xFFFFFF12))
-                                .border_1()
-                                .border_color(rgba(0xFFFFFF22))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(icon(os_icon, px(26.0), os_accent)),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(14.0))
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(rgb(0xF4F4F5))
-                                .child(vm.name.clone()),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(12.0))
-                                .text_color(rgb(0xA1A1AA))
-                                .child(t.t("dashboard.popout_active_hint").to_string()),
-                        )
-                        .child(
-                            div()
-                                .mt(px(4.0))
-                                .flex()
-                                .items_center()
-                                .gap(px(8.0))
-                                .child(button(
-                                    if compact {
-                                        "stage-compact-focus-popout"
-                                    } else {
-                                        "stage-simple-focus-popout"
-                                    },
-                                    t.t("dashboard.focus_popout_window").to_string(),
-                                    Some("icons/monitor.svg"),
-                                    ButtonVariant::Primary,
-                                    theme,
-                                    on_app(cx, move |this, cx| {
-                                        this.open_vm_display(vm_id_focus.clone(), cx);
-                                    }),
-                                ))
-                                .child(button(
-                                    if compact {
-                                        "stage-compact-reembed"
-                                    } else {
-                                        "stage-simple-reembed"
-                                    },
-                                    t.t("dashboard.reembed_display").to_string(),
-                                    None,
-                                    ButtonVariant::Secondary,
-                                    theme,
-                                    on_app(cx, move |this, cx| {
-                                        this.close_popout_window(&vm_id_reembed, cx);
-                                    }),
-                                )),
+                                .w(px(44.0))
+                                .h(px(3.0))
+                                .rounded(Tokens::RADIUS_PILL)
+                                .bg(pill_fg.opacity(0.45)),
                         )
                         .into_any_element()
                 } else {
+                    let hint_text: SharedString =
+                        t.t("dashboard.vm_controls_hint").to_string().into();
+                    let tooltip_bg = theme.pill_float_bg;
+                    let tooltip_border = theme.pill_float_border;
+                    let tooltip_fg = pill_fg;
                     div()
+                        .id("float-dock-trigger")
+                        .group("float-dock-trigger-group")
+                        .w_full()
+                        .h(px(16.0))
+                        .flex_shrink_0()
+                        .bg(theme.bezel_bg)
+                        .border_t_1()
+                        .border_color(theme.pill_float_border.opacity(0.45))
                         .flex()
-                        .flex_col()
                         .items_center()
                         .justify_center()
-                        .gap(px(10.0))
-                        .px(px(24.0))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgba(0xFFFFFF0A)))
+                        .occlude()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_hover(move |hovered, _, cx| {
+                            if *hovered {
+                                app_for_strip.update(cx, |this, cx| {
+                                    this.set_float_dock_hover(true, cx);
+                                });
+                            }
+                        })
+                        .tooltip(move |_, cx| {
+                            let text = hint_text.clone();
+                            cx.new(move |_| DockHintTooltip {
+                                text,
+                                bg: tooltip_bg,
+                                border: tooltip_border,
+                                fg: tooltip_fg,
+                            })
+                            .into()
+                        })
                         .child(
                             div()
-                                .size(px(52.0))
-                                .rounded(px(14.0))
-                                .bg(rgba(0xFFFFFF12))
-                                .border_1()
-                                .border_color(rgba(0xFFFFFF22))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(icon(os_icon, px(26.0), os_accent)),
+                                .w(px(44.0))
+                                .h(px(3.0))
+                                .rounded(Tokens::RADIUS_PILL)
+                                .bg(pill_fg.opacity(0.32))
+                                .group_hover("float-dock-trigger-group", |s| {
+                                    s.bg(pill_fg.opacity(0.72))
+                                }),
                         )
-                        .child(
-                            div()
-                                .text_size(px(14.0))
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(rgb(0xF4F4F5))
-                                .child(vm.name.clone()),
-                        )
-                        .child(div().text_size(px(12.0)).text_color(rgb(0xA1A1AA)).child(
-                            if is_shutting_down {
-                                t.t("dashboard.status_shutting_down").to_string()
-                            } else if is_paused {
-                                t.t("dashboard.stage_paused_hint").to_string()
+                        .into_any_element()
+                };
+
+                el.child(strip).when(dock_visible, |el| {
+                    let anim_epoch = app.float_dock_anim_epoch;
+                    let app_for_panel = cx.entity().clone();
+                    let pill = div()
+                        .flex()
+                        .items_center()
+                        .gap(px(2.0))
+                        .px(px(5.0))
+                        .py(px(4.0))
+                        .rounded(Tokens::RADIUS_PILL)
+                        .bg(theme.pill_float_bg)
+                        .border_1()
+                        .border_color(theme.pill_float_border)
+                        .shadow(theme.shadow_float_pill())
+                        .child(float_pill_btn(
+                            "float-pause",
+                            if is_paused {
+                                "icons/play-fill.svg"
                             } else {
-                                t.t("dashboard.stage_running_hint").to_string()
+                                "icons/pause.svg"
+                            },
+                            if is_paused {
+                                t.t("dashboard.resume_vm").to_string()
+                            } else {
+                                t.t("dashboard.pause_vm").to_string()
+                            },
+                            pill_fg,
+                            float_btn_hover,
+                            {
+                                let vm_id = vm.id.clone();
+                                on_app(cx, move |this, cx| {
+                                    this.pause_or_resume_vm(vm_id.clone(), cx);
+                                })
                             },
                         ))
-                        .into_any_element()
-                }
-            })
-            // Live embedded VNC/RFB framebuffer layer (paused while popped out into its own window)
-            .when(
-                (is_running || is_paused) && !app.is_vm_popped_out(&vm.id),
-                |el| el.child(div().absolute().inset_0().child(app.display_view.clone())),
-            )
-            // Collapsible floating action dock (Simple Mode when running/paused and embedded)
-            .when(
-                (is_running || is_paused) && !compact && !app.is_vm_popped_out(&vm.id),
-                |el| {
-                    let dock_visible = app.float_dock_expanded || is_paused || is_shutting_down;
-                    let app_entity = cx.entity().clone();
-                    let dock_overlay = if dock_visible {
-                        let anim_epoch = app.float_dock_anim_epoch;
-                        let pill = div()
-                            .flex()
-                            .items_center()
-                            .gap(px(2.0))
-                            .px(px(5.0))
-                            .py(px(4.0))
-                            .rounded(Tokens::RADIUS_PILL)
-                            .bg(theme.pill_float_bg)
-                            .border_1()
-                            .border_color(theme.pill_float_border)
-                            .shadow(theme.shadow_float_pill())
-                            .child(float_pill_btn(
-                                "float-pause",
-                                if is_paused {
-                                    "icons/play-fill.svg"
-                                } else {
-                                    "icons/pause.svg"
-                                },
-                                if is_paused {
-                                    t.t("dashboard.resume_vm").to_string()
-                                } else {
-                                    t.t("dashboard.pause_vm").to_string()
-                                },
-                                pill_fg,
-                                float_btn_hover,
-                                {
-                                    let vm_id = vm.id.clone();
-                                    on_app(cx, move |this, cx| {
-                                        this.pause_or_resume_vm(vm_id.clone(), cx);
-                                    })
-                                },
-                            ))
-                            .child(float_pill_btn(
-                                "float-shutdown",
-                                "icons/power.svg",
-                                if is_shutting_down {
-                                    t.t("dashboard.force_stop_vm").to_string()
-                                } else {
-                                    t.t("dashboard.shutdown_acpi").to_string()
-                                },
-                                if is_shutting_down {
-                                    theme.danger
-                                } else {
-                                    pill_fg
-                                },
-                                float_btn_hover,
-                                {
-                                    let vm_id = vm.id.clone();
-                                    on_app(cx, move |this, cx| {
-                                        if is_shutting_down {
-                                            this.stop_vm(vm_id.clone(), cx);
-                                        } else {
-                                            this.shutdown_vm_acpi(vm_id.clone(), cx);
-                                        }
-                                    })
-                                },
-                            ))
-                            .child(float_pill_btn(
-                                "float-snapshot",
-                                "icons/camera.svg",
-                                t.t("dashboard.tab_snapshots").to_string(),
-                                pill_fg,
-                                float_btn_hover,
-                                on_app(cx, |this, cx| {
-                                    if !this.saved_settings.advanced_mode {
-                                        this.toggle_advanced_mode(cx);
+                        .child(float_pill_btn(
+                            "float-shutdown",
+                            "icons/power.svg",
+                            if is_shutting_down {
+                                t.t("dashboard.force_stop_vm").to_string()
+                            } else {
+                                t.t("dashboard.shutdown_acpi").to_string()
+                            },
+                            if is_shutting_down {
+                                theme.danger
+                            } else {
+                                pill_fg
+                            },
+                            float_btn_hover,
+                            {
+                                let vm_id = vm.id.clone();
+                                on_app(cx, move |this, cx| {
+                                    if is_shutting_down {
+                                        this.stop_vm(vm_id.clone(), cx);
+                                    } else {
+                                        this.shutdown_vm_acpi(vm_id.clone(), cx);
                                     }
-                                    this.set_vm_tab(VmDetailTab::Snapshots, cx);
-                                }),
-                            ))
-                            .child(float_pill_btn(
-                                "float-force-stop",
-                                "icons/refresh-cw.svg",
-                                t.t("dashboard.reset_qmp").to_string(),
-                                pill_fg,
-                                float_btn_hover,
-                                {
-                                    let vm_id = vm.id.clone();
-                                    on_app(cx, move |this, cx| {
-                                        this.reset_vm_qmp(vm_id.clone(), cx);
-                                    })
-                                },
-                            ))
-                            .with_animation(
-                                ("float-dock-pill-anim", anim_epoch),
-                                Animation::new(Duration::from_millis(160))
-                                    .with_easing(ease_out_quint()),
-                                |el, delta| {
-                                    el.opacity(delta).relative().top(px(10.0 * (1.0 - delta)))
-                                },
-                            );
-
-                        div()
-                            .id("float-dock-panel")
-                            .occlude()
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .on_hover(move |hovered, _, cx| {
-                                let hovered = *hovered;
-                                app_entity.update(cx, |this, cx| {
-                                    this.set_float_dock_hover(hovered, cx);
-                                });
-                            })
-                            .pb(px(14.0))
-                            .child(pill)
-                            .into_any_element()
-                    } else {
-                        let hint_text: SharedString =
-                            t.t("dashboard.vm_controls_hint").to_string().into();
-                        let tooltip_bg = theme.pill_float_bg;
-                        let tooltip_border = theme.pill_float_border;
-                        let tooltip_fg = pill_fg;
-                        div()
-                            .id("float-dock-trigger")
-                            .occlude()
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .on_hover(move |hovered, _, cx| {
-                                if *hovered {
-                                    app_entity.update(cx, |this, cx| {
-                                        this.set_float_dock_hover(true, cx);
-                                    });
-                                }
-                            })
-                            .w(px(84.0))
-                            .h(px(20.0))
-                            .flex()
-                            .items_end()
-                            .justify_center()
-                            .cursor_pointer()
-                            .tooltip(move |_, cx| {
-                                let text = hint_text.clone();
-                                cx.new(move |_| DockHintTooltip {
-                                    text,
-                                    bg: tooltip_bg,
-                                    border: tooltip_border,
-                                    fg: tooltip_fg,
                                 })
-                                .into()
-                            })
-                            .child(
-                                div()
-                                    .px(px(14.0))
-                                    .py(px(3.0))
-                                    .rounded(Tokens::RADIUS_PILL)
-                                    .bg(theme.pill_float_bg)
-                                    .border_1()
-                                    .border_color(theme.pill_float_border)
-                                    .shadow(theme.shadow_float_pill())
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(5.0))
-                                    .child(
-                                        div()
-                                            .w(px(24.0))
-                                            .h(px(2.5))
-                                            .rounded(Tokens::RADIUS_PILL)
-                                            .bg(pill_fg.opacity(0.6)),
-                                    )
-                                    .child(icon(
-                                        "icons/chevron-up.svg",
-                                        px(10.0),
-                                        pill_fg.opacity(0.75),
-                                    )),
-                            )
-                            .into_any_element()
-                    };
+                            },
+                        ))
+                        .child(float_pill_btn(
+                            "float-snapshot",
+                            "icons/camera.svg",
+                            t.t("dashboard.tab_snapshots").to_string(),
+                            pill_fg,
+                            float_btn_hover,
+                            on_app(cx, |this, cx| {
+                                if !this.saved_settings.advanced_mode {
+                                    this.toggle_advanced_mode(cx);
+                                }
+                                this.set_vm_tab(VmDetailTab::Snapshots, cx);
+                            }),
+                        ))
+                        .child(float_pill_btn(
+                            "float-force-stop",
+                            "icons/refresh-cw.svg",
+                            t.t("dashboard.reset_qmp").to_string(),
+                            pill_fg,
+                            float_btn_hover,
+                            {
+                                let vm_id = vm.id.clone();
+                                on_app(cx, move |this, cx| {
+                                    this.reset_vm_qmp(vm_id.clone(), cx);
+                                })
+                            },
+                        ))
+                        .with_animation(
+                            ("float-dock-pill-anim", anim_epoch),
+                            Animation::new(Duration::from_millis(160))
+                                .with_easing(ease_out_quint()),
+                            |el, delta| el.opacity(delta).relative().top(px(10.0 * (1.0 - delta))),
+                        );
 
+                    // Hover bridge covers down to the bottom strip so moving up never drops hover.
                     el.child(
                         div()
                             .absolute()
-                            .bottom(px(4.0))
+                            .bottom(px(0.0))
                             .left_0()
                             .right_0()
                             .flex()
                             .justify_center()
-                            .child(dock_overlay),
+                            .child(
+                                div()
+                                    .id("float-dock-panel")
+                                    .occlude()
+                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                        cx.stop_propagation()
+                                    })
+                                    .on_hover(move |hovered, _, cx| {
+                                        let hovered = *hovered;
+                                        app_for_panel.update(cx, |this, cx| {
+                                            this.set_float_dock_hover(hovered, cx);
+                                        });
+                                    })
+                                    .pb(px(8.0))
+                                    .child(pill),
+                            ),
                     )
-                },
-            ),
+                })
+            }),
     )
 }
 

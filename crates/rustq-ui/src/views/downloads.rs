@@ -1,7 +1,5 @@
 use gpui::{Context, IntoElement, div, prelude::*, px};
-use rustq_core::{
-    AcceleratorKind, QemuDetectionReport, QemuSource, RuntimeInstallLocation, RuntimeInstallStage,
-};
+use rustq_core::{QemuDetectionReport, QemuSource, RuntimeInstallLocation, RuntimeInstallStage};
 
 use crate::app::{EngineScanState, RuntimeActionState, RustQApp};
 use crate::components::{
@@ -114,58 +112,6 @@ fn kv_line(
         )
 }
 
-fn status_tile(
-    title: String,
-    subtitle: String,
-    dot_color: gpui::Hsla,
-    theme: &ThemePalette,
-) -> impl IntoElement {
-    div()
-        .flex_1()
-        .min_w_0()
-        .px(px(14.0))
-        .py(px(12.0))
-        .rounded(px(9.0))
-        .bg(theme.sidebar_bg)
-        .border_1()
-        .border_color(theme.border)
-        .flex()
-        .flex_col()
-        .gap(px(4.0))
-        .child(
-            div()
-                .min_w_0()
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .child(
-                    div()
-                        .size(px(6.0))
-                        .rounded(Tokens::RADIUS_PILL)
-                        .bg(dot_color)
-                        .flex_shrink_0(),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_xs()
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(theme.text_primary)
-                        .truncate()
-                        .child(title),
-                ),
-        )
-        .child(
-            div()
-                .min_w_0()
-                .text_size(px(11.0))
-                .text_color(theme.text_muted)
-                .truncate()
-                .child(subtitle),
-        )
-}
-
 pub fn render_downloads(
     app: &RustQApp,
     theme: &ThemePalette,
@@ -194,10 +140,6 @@ pub fn render_downloads(
         .directories()
         .config_dir
         .join("runtime-manifest.toml");
-
-    let resolved_accel = AcceleratorKind::Auto.resolve(&app.capabilities.available_accelerators);
-    let accel_label = resolved_accel.qemu_flag().unwrap_or("tcg").to_uppercase();
-    let accel_is_native = resolved_accel.qemu_flag().is_some();
 
     let is_installing = matches!(app.runtime_state, RuntimeActionState::Running(_));
     let plan_version = app
@@ -494,41 +436,6 @@ pub fn render_downloads(
                     },
                 ),
         )
-        .when(found_inst.is_some(), |this| {
-            let accel_dot = if accel_is_native {
-                theme.success
-            } else {
-                theme.warning
-            };
-            this.child(
-                div()
-                    .w_full()
-                    .flex()
-                    .gap(px(10.0))
-                    .child(status_tile(
-                        "qemu-system-x86_64".to_string(),
-                        t.t("ui.engine_tile_emulator").to_string(),
-                        theme.success,
-                        theme,
-                    ))
-                    .child(status_tile(
-                        "qemu-img".to_string(),
-                        t.t("ui.engine_tile_disk_tool").to_string(),
-                        theme.success,
-                        theme,
-                    ))
-                    .child(status_tile(
-                        format!("{} {accel_label}", t.t("ui.engine_tile_accel")),
-                        format!(
-                            "{} · {} vCPU",
-                            t.t("ui.engine_ready"),
-                            app.capabilities.logical_cpus
-                        ),
-                        accel_dot,
-                        theme,
-                    )),
-            )
-        })
         .child(
             settings_list(theme)
                 .child(settings_row(

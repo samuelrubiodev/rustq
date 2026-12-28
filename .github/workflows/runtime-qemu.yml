@@ -4,14 +4,14 @@ on:
   workflow_dispatch:
     inputs:
       qemu_version:
-        description: "Windows QEMU version label (Linux/macOS auto-detect their installed version)"
+        description: "Target QEMU version for Windows label and Linux source build (macOS uses latest Homebrew)"
         required: true
-        default: "11.1.0"
+        default: "11.2.0"
         type: string
       windows_installer_url:
         description: "Direct URL to official QEMU Windows x64 installer (.exe from qemu.weilnetz.de)"
         required: true
-        default: "https://qemu.weilnetz.de/w64/2026/qemu-w64-setup-20260811.exe"
+        default: "https://qemu.weilnetz.de/w64/2026/qemu-w64-setup-20261218.exe"
         type: string
 
 permissions:
@@ -73,15 +73,49 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install QEMU, OVMF, and packaging tools
+      - name: Install QEMU build dependencies, OVMF, and packaging tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 qemu-utils ovmf swtpm patchelf zip
+          sudo apt-get install -y \
+            build-essential ninja-build pkg-config python3 python3-venv \
+            libglib2.0-dev libpixman-1-dev libslirp-dev libfdt-dev \
+            zlib1g-dev libzstd-dev libpng-dev libjpeg-dev libusb-1.0-0-dev \
+            libgtk-3-dev libsdl2-dev libasound2-dev libpulse-dev \
+            libcap-ng-dev libattr1-dev libseccomp-dev \
+            ovmf swtpm patchelf zip curl xz-utils
+
+      - name: Download and build QEMU x86_64-softmmu from official tarball
+        env:
+          QEMU_VERSION: ${{ inputs.qemu_version }}
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://download.qemu.org/qemu-${QEMU_VERSION}.tar.xz" -o "/tmp/qemu-${QEMU_VERSION}.tar.xz"
+          tar -xf "/tmp/qemu-${QEMU_VERSION}.tar.xz" -C /tmp
+          cd "/tmp/qemu-${QEMU_VERSION}"
+          ./configure \
+            --prefix=/tmp/qemu-install \
+            --target-list=x86_64-softmmu \
+            --enable-kvm \
+            --enable-tools \
+            --enable-slirp \
+            --enable-vnc \
+            --enable-vnc-jpeg \
+            --enable-sdl \
+            --enable-gtk \
+            --enable-libusb \
+            --disable-docs \
+            --disable-guest-agent \
+            --disable-user \
+            --disable-linux-user \
+            --disable-bsd-user \
+            --disable-werror
+          ninja -C build -j"$(nproc)"
+          ninja -C build install
 
       - name: Build relocatable Linux x64 portable QEMU ZIP
         run: |
           chmod +x scripts/package-qemu-runtime.sh
-          ./scripts/package-qemu-runtime.sh --source /usr --version auto --output dist/runtime --platform linux-x86_64
+          ./scripts/package-qemu-runtime.sh --source /tmp/qemu-install --version auto --output dist/runtime --platform linux-x86_64
 
       - uses: actions/upload-artifact@v4
         with:

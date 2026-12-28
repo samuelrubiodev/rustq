@@ -2,22 +2,25 @@
 
 ## Crate Dependency Graph
 
-Dependencies are strictly acyclic and unidirectional, and all 7 crates enforce `#![forbid(unsafe_code)]`:
+Dependencies are strictly acyclic and unidirectional. All 8 workspace crates inherit `unsafe_code = "deny"` from the root workspace: every crate except `rustq-platform` enforces `#![forbid(unsafe_code)]`, while `rustq-platform` permits narrowly scoped, `// SAFETY:`-documented `#[allow(unsafe_code)]` only where OS FFI genuinely requires it (e.g., `raw_keyboard.rs`):
 
 ```text
 rustq-desktop
 ├── rustq-core
 ├── rustq-compat    ──▶ rustq-core
+├── rustq-display
 ├── rustq-platform  ──▶ rustq-core, rustq-compat
-├── rustq-qemu      ──▶ rustq-core, rustq-compat
+├── rustq-qemu      ──▶ rustq-core, rustq-compat  (dev-dep: rustq-platform)
 ├── rustq-runtime   ──▶ rustq-core
-└── rustq-ui        ──▶ rustq-core, rustq-compat
+└── rustq-ui        ──▶ rustq-core, rustq-compat, rustq-display, rustq-platform (keyboard helpers only)
 ```
 
 Key boundaries:
-- `rustq-core` and `rustq-runtime` never depend on `rustq-compat`.
+- `rustq-core`, `rustq-display`, and `rustq-runtime` never depend on `rustq-compat`.
 - `rustq-compat` is 100% pure (no `std::fs`, `std::process`, networking, or `#[cfg(target_os = "...")]`).
-- `rustq-ui` never depends on `rustq-platform` or `rustq-qemu`; all side effects go through traits in `rustq-core` and `rustq-compat`.
+- `rustq-display` is a pure-Rust RFB/VNC 3.8 client with no dependency on GPUI or OS-specific crates (`#![forbid(unsafe_code)]`).
+- `rustq-platform` is the only crate allowed to contain `#[cfg(target_os = "...")]` OS-specific implementations.
+- `rustq-ui` never depends on `rustq-qemu`, spawns processes, or performs direct filesystem/QEMU side effects. Its dependency on `rustq-platform` is restricted to native keyboard capture helpers (`raw_keyboard` and `linux_xkb`); all other side effects go through traits in `rustq-core` and `rustq-compat`.
 
 ## Key Architectural Decisions (ADRs)
 

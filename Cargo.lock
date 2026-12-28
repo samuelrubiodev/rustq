@@ -4569,7 +4569,7 @@ dependencies = [
 
 [[package]]
 name = "rustq-compat"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rustq-core",
  "serde",
@@ -4578,7 +4578,7 @@ dependencies = [
 
 [[package]]
 name = "rustq-core"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -4587,7 +4587,7 @@ dependencies = [
 
 [[package]]
 name = "rustq-desktop"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "rustq-compat",
@@ -4602,7 +4602,7 @@ dependencies = [
 
 [[package]]
 name = "rustq-display"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "thiserror 2.0.21",
  "tracing",
@@ -4610,7 +4610,7 @@ dependencies = [
 
 [[package]]
 name = "rustq-platform"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "dirs",
  "rustq-compat",
@@ -4623,7 +4623,7 @@ dependencies = [
 
 [[package]]
 name = "rustq-qemu"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rustq-compat",
  "rustq-core",
@@ -4637,7 +4637,7 @@ dependencies = [
 
 [[package]]
 name = "rustq-runtime"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "hex",
  "reqwest",
@@ -4652,7 +4652,7 @@ dependencies = [
 
 [[package]]
 name = "rustq-ui"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "gpui",

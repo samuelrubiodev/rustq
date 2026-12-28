@@ -29,6 +29,7 @@ use crate::i18n::Translator;
 use crate::popout_display::{PopoutDisplayConfig, PopoutDisplayWindow};
 use crate::text_input::TextInput;
 use crate::theme::{ThemePalette, Tokens};
+use crate::views::display_menu::{DisplayMenuCategory, TOP_MENU_BEZEL_HEIGHT, TOP_MENU_HIDE_DELAY};
 use crate::views::display_toolbar::DISPLAY_TOOLBAR_HEIGHT;
 use crate::views::{self, NavRoute};
 
@@ -268,9 +269,13 @@ pub struct RustQApp {
     pub popout_windows: HashMap<String, WindowHandle<PopoutDisplayWindow>>,
     popout_opening: HashSet<String>,
     pub(crate) float_dock_expanded: bool,
-    pub(crate) controls_menu_open: bool,
     float_dock_hide_task: Option<Task<()>>,
     pub(crate) float_dock_anim_epoch: u64,
+    pub(crate) top_menu_expanded: bool,
+    top_menu_hovered: bool,
+    top_menu_hide_task: Option<Task<()>>,
+    pub(crate) top_menu_anim_epoch: u64,
+    pub(crate) active_display_menu: Option<DisplayMenuCategory>,
 }
 
 impl RustQApp {
@@ -633,9 +638,13 @@ impl RustQApp {
             popout_windows: HashMap::new(),
             popout_opening: HashSet::new(),
             float_dock_expanded: false,
-            controls_menu_open: false,
             float_dock_hide_task: None,
             float_dock_anim_epoch: 0,
+            top_menu_expanded: false,
+            top_menu_hovered: false,
+            top_menu_hide_task: None,
+            top_menu_anim_epoch: 0,
+            active_display_menu: None,
         };
 
         app.trigger_qemu_scan(cx);
@@ -682,6 +691,7 @@ impl RustQApp {
                             }
                             if app.selected_vm_id.as_deref() == Some(exited_id.as_str()) {
                                 app.reset_float_dock();
+                                app.reset_top_display_menu();
                             }
                         }
                         app.close_stale_popout_windows(cx);
@@ -724,7 +734,6 @@ impl RustQApp {
     }
 
     /// Updates hover state for the embedded floating action dock with a 300 ms hide grace period.
-    /// Keeps the dock open while the `Controls` popover is expanded.
     pub fn set_float_dock_hover(&mut self, hovered: bool, cx: &mut Context<Self>) {
         if hovered {
             self.float_dock_hide_task = None;
@@ -734,7 +743,7 @@ impl RustQApp {
                 cx.notify();
             }
         } else {
-            if !self.float_dock_expanded || self.controls_menu_open {
+            if !self.float_dock_expanded {
                 self.float_dock_hide_task = None;
                 return;
             }
@@ -744,7 +753,7 @@ impl RustQApp {
                     .await;
                 let _ = this.update(cx, |app, cx| {
                     app.float_dock_hide_task = None;
-                    if app.float_dock_expanded && !app.controls_menu_open {
+                    if app.float_dock_expanded {
                         app.float_dock_expanded = false;
                         cx.notify();
                     }
@@ -753,37 +762,107 @@ impl RustQApp {
         }
     }
 
-    /// Toggles the scalable `Controls` popover attached to the embedded floating dock.
-    pub fn toggle_controls_menu(&mut self, cx: &mut Context<Self>) {
-        self.controls_menu_open = !self.controls_menu_open;
-        if self.controls_menu_open {
-            self.float_dock_hide_task = None;
-            self.float_dock_expanded = true;
+    /// Immediately collapses the embedded floating action dock and cancels any pending hide timer.
+    pub(crate) fn reset_float_dock(&mut self) {
+        self.float_dock_hide_task = None;
+        self.float_dock_expanded = false;
+    }
+
+    fn schedule_top_menu_hide(&mut self, cx: &mut Context<Self>) {
+        if !self.top_menu_expanded || self.active_display_menu.is_some() {
+            self.top_menu_hide_task = None;
+            return;
+        }
+        self.top_menu_hide_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(TOP_MENU_HIDE_DELAY).await;
+            let _ = this.update(cx, |app, cx| {
+                app.top_menu_hide_task = None;
+                if app.top_menu_expanded
+                    && !app.top_menu_hovered
+                    && app.active_display_menu.is_none()
+                {
+                    app.top_menu_expanded = false;
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    /// Updates hover state for the embedded top categorized display menu.
+    /// Keeps the menu open while a category popover is active.
+    pub fn set_top_menu_hover(&mut self, hovered: bool, cx: &mut Context<Self>) {
+        self.top_menu_hovered = hovered;
+        if hovered {
+            self.top_menu_hide_task = None;
+            if !self.top_menu_expanded {
+                self.top_menu_expanded = true;
+                self.top_menu_anim_epoch = self.top_menu_anim_epoch.wrapping_add(1);
+                cx.notify();
+            }
+        } else {
+            self.schedule_top_menu_hide(cx);
+        }
+    }
+
+    /// Opens a category popover inside the embedded top display menu, switches directly
+    /// to another category, or closes it when clicked again.
+    pub fn select_display_menu_category(
+        &mut self,
+        category: DisplayMenuCategory,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active_display_menu == Some(category) {
+            self.active_display_menu = None;
+            if !self.top_menu_hovered {
+                self.schedule_top_menu_hide(cx);
+            }
+        } else {
+            self.active_display_menu = Some(category);
+            self.top_menu_hide_task = None;
+            self.top_menu_expanded = true;
             self.compat_popover_open = false;
             self.quick_specs_popover_open = false;
         }
         cx.notify();
     }
 
-    /// Closes the embedded `Controls` popover if it is open.
-    pub fn close_controls_menu(&mut self, cx: &mut Context<Self>) {
-        if self.controls_menu_open {
-            self.controls_menu_open = false;
+    /// Closes the active category popover in the embedded top display menu and
+    /// schedules collapse after the grace period when the pointer is outside.
+    pub fn close_display_menu(&mut self, cx: &mut Context<Self>) {
+        if self.active_display_menu.is_some() {
+            self.active_display_menu = None;
+            if !self.top_menu_hovered {
+                self.schedule_top_menu_hide(cx);
+            }
             cx.notify();
         }
     }
 
-    /// Immediately collapses the embedded floating action dock and cancels any pending hide timer.
-    pub(crate) fn reset_float_dock(&mut self) {
-        self.float_dock_hide_task = None;
-        self.float_dock_expanded = false;
-        self.controls_menu_open = false;
+    /// Registers a window activation observer so losing focus closes the top display menu
+    /// and collapses the floating pill after the grace period.
+    pub fn observe_main_window_activation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.observe_window_activation(window, |this, window, cx| {
+            if !window.is_window_active() {
+                this.top_menu_hovered = false;
+                this.close_display_menu(cx);
+            }
+        })
+        .detach();
+    }
+
+    /// Immediately resets the embedded top display menu state and cancels any pending hide timer.
+    pub(crate) fn reset_top_display_menu(&mut self) {
+        self.top_menu_hide_task = None;
+        self.top_menu_expanded = false;
+        self.top_menu_hovered = false;
+        self.active_display_menu = None;
     }
 
     pub fn select_vm(&mut self, vm_id: String, cx: &mut Context<Self>) {
         if self.selected_vm_id.as_deref() != Some(vm_id.as_str()) {
             self.selected_vm_id = Some(vm_id);
             self.reset_float_dock();
+            self.reset_top_display_menu();
             self.editing_vm = None;
             self.confirm_delete_vm_id = None;
             self.show_vm_command = false;
@@ -911,9 +990,10 @@ impl RustQApp {
     }
 
     pub fn close_popovers(&mut self, cx: &mut Context<Self>) {
+        let had_display_menu = self.active_display_menu.is_some();
         let any_open = self.compat_popover_open
             || self.quick_specs_popover_open
-            || self.controls_menu_open
+            || had_display_menu
             || self.adv_cpu_dropdown_open
             || self.net_nic_dropdown_open
             || self.settings_res_dropdown_open
@@ -923,7 +1003,10 @@ impl RustQApp {
         if any_open {
             self.compat_popover_open = false;
             self.quick_specs_popover_open = false;
-            self.controls_menu_open = false;
+            self.active_display_menu = None;
+            if had_display_menu && !self.top_menu_hovered {
+                self.schedule_top_menu_hide(cx);
+            }
             self.adv_cpu_dropdown_open = false;
             self.net_nic_dropdown_open = false;
             self.settings_res_dropdown_open = false;
@@ -1162,6 +1245,7 @@ impl RustQApp {
         if route != NavRoute::Dashboard {
             self.editing_vm = None;
             self.reset_float_dock();
+            self.reset_top_display_menu();
             self.sync_display_preview(cx);
         } else {
             self.sync_running_vms(cx);
@@ -1880,11 +1964,13 @@ impl RustQApp {
                                 true,
                                 vm.clipboard_sharing,
                                 1280.0,
-                                720.0 + DISPLAY_TOOLBAR_HEIGHT,
+                                720.0 + DISPLAY_TOOLBAR_HEIGHT + TOP_MENU_BEZEL_HEIGHT,
                             )
                         } else {
                             let w = (vm.guest_resolution.width as f32).clamp(800.0, 1280.0);
-                            let h = (vm.guest_resolution.height as f32 + DISPLAY_TOOLBAR_HEIGHT)
+                            let h = (vm.guest_resolution.height as f32
+                                + DISPLAY_TOOLBAR_HEIGHT
+                                + TOP_MENU_BEZEL_HEIGHT)
                                 .clamp(540.0, 800.0);
                             (vm.name.clone(), false, vm.clipboard_sharing, w, h)
                         }
@@ -1895,7 +1981,7 @@ impl RustQApp {
                             true,
                             true,
                             1280.0,
-                            720.0 + DISPLAY_TOOLBAR_HEIGHT,
+                            720.0 + DISPLAY_TOOLBAR_HEIGHT + TOP_MENU_BEZEL_HEIGHT,
                         )
                     });
 
@@ -1909,6 +1995,7 @@ impl RustQApp {
                 // so we never hold two concurrent VNC clients for the same VM.
                 self.popout_opening.insert(vm_id.clone());
                 self.reset_float_dock();
+                self.reset_top_display_menu();
                 self.sync_display_preview(cx);
                 cx.notify();
 
@@ -2039,6 +2126,7 @@ impl RustQApp {
             }
             if self.selected_vm_id.as_deref() == Some(exited_id.as_str()) {
                 self.reset_float_dock();
+                self.reset_top_display_menu();
             }
         }
         self.close_stale_popout_windows(cx);
@@ -2267,6 +2355,7 @@ impl RustQApp {
         }
         if self.selected_vm_id.as_deref() == Some(vm_id.as_str()) {
             self.reset_float_dock();
+            self.reset_top_display_menu();
         }
         let runner = self.services.vm_runner.clone();
         let vm_id_for_cleanup = vm_id.clone();

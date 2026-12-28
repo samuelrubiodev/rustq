@@ -1,14 +1,17 @@
 use gpui::{
-    Context, Entity, IntoElement, MouseButton, Render, WeakEntity, Window, div, prelude::*, px, rgb,
+    Context, Entity, IntoElement, MouseButton, Render, Task, WeakEntity, Window, div, prelude::*,
+    px, rgb,
 };
 
 use crate::app::RustQApp;
 use crate::display_view::VmDisplayView;
 use crate::theme::{ThemePalette, Tokens};
+use crate::views::display_menu::{
+    DisplayMenuCallbacks, DisplayMenuCategory, DisplayMenuLabels, DisplayMenuState,
+    TOP_MENU_HIDE_DELAY, render_top_menu_overlay, render_top_menu_strip,
+};
 use crate::views::display_toolbar::{
-    ControlsPopoverLabels, ControlsPopoverState, DISPLAY_TOOLBAR_HEIGHT, DisplayToolbarButtonStyle,
-    display_controls_trigger, display_toolbar_button, display_toolbar_divider,
-    render_default_controls_popover, render_display_toolbar,
+    DisplayToolbarButtonStyle, display_toolbar_button, render_display_toolbar,
 };
 
 /// Parameters for opening an independent [`PopoutDisplayWindow`].
@@ -29,7 +32,11 @@ pub struct PopoutDisplayWindow {
     vm_name: String,
     display_view: Entity<VmDisplayView>,
     app: WeakEntity<RustQApp>,
-    controls_menu_open: bool,
+    top_menu_expanded: bool,
+    top_menu_hovered: bool,
+    top_menu_hide_task: Option<Task<()>>,
+    top_menu_anim_epoch: u64,
+    active_display_menu: Option<DisplayMenuCategory>,
 }
 
 impl PopoutDisplayWindow {
@@ -91,23 +98,85 @@ impl PopoutDisplayWindow {
             true
         });
 
+        cx.observe_window_activation(window, |this, window, cx| {
+            if !window.is_window_active() {
+                this.top_menu_hovered = false;
+                this.close_display_menu(cx);
+            }
+        })
+        .detach();
+
         Self {
             vm_id,
             vm_name,
             display_view,
             app,
-            controls_menu_open: false,
+            top_menu_expanded: false,
+            top_menu_hovered: false,
+            top_menu_hide_task: None,
+            top_menu_anim_epoch: 0,
+            active_display_menu: None,
         }
     }
 
-    fn toggle_controls_menu(&mut self, cx: &mut Context<Self>) {
-        self.controls_menu_open = !self.controls_menu_open;
+    fn schedule_top_menu_hide(&mut self, cx: &mut Context<Self>) {
+        if !self.top_menu_expanded || self.active_display_menu.is_some() {
+            self.top_menu_hide_task = None;
+            return;
+        }
+        self.top_menu_hide_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(TOP_MENU_HIDE_DELAY).await;
+            let _ = this.update(cx, |win, cx| {
+                win.top_menu_hide_task = None;
+                if win.top_menu_expanded
+                    && !win.top_menu_hovered
+                    && win.active_display_menu.is_none()
+                {
+                    win.top_menu_expanded = false;
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    fn set_top_menu_hover(&mut self, hovered: bool, cx: &mut Context<Self>) {
+        self.top_menu_hovered = hovered;
+        if hovered {
+            self.top_menu_hide_task = None;
+            if !self.top_menu_expanded {
+                self.top_menu_expanded = true;
+                self.top_menu_anim_epoch = self.top_menu_anim_epoch.wrapping_add(1);
+                cx.notify();
+            }
+        } else {
+            self.schedule_top_menu_hide(cx);
+        }
+    }
+
+    fn select_display_menu_category(
+        &mut self,
+        category: DisplayMenuCategory,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active_display_menu == Some(category) {
+            self.active_display_menu = None;
+            if !self.top_menu_hovered {
+                self.schedule_top_menu_hide(cx);
+            }
+        } else {
+            self.active_display_menu = Some(category);
+            self.top_menu_hide_task = None;
+            self.top_menu_expanded = true;
+        }
         cx.notify();
     }
 
-    fn close_controls_menu(&mut self, cx: &mut Context<Self>) {
-        if self.controls_menu_open {
-            self.controls_menu_open = false;
+    fn close_display_menu(&mut self, cx: &mut Context<Self>) {
+        if self.active_display_menu.is_some() {
+            self.active_display_menu = None;
+            if !self.top_menu_hovered {
+                self.schedule_top_menu_hide(cx);
+            }
             cx.notify();
         }
     }
@@ -138,7 +207,9 @@ impl Render for PopoutDisplayWindow {
             is_shutting_down,
             clipboard_sharing,
             auto_resize,
-            controls_label,
+            input_label,
+            display_label,
+            devices_label,
             clipboard_label,
             auto_resize_label,
             cad_label,
@@ -173,7 +244,9 @@ impl Render for PopoutDisplayWindow {
                     is_shutting_down,
                     clipboard_sharing,
                     auto_resize,
-                    t.t("dashboard.toolbar_controls").to_string(),
+                    t.t("dashboard.menu_input").to_string(),
+                    t.t("dashboard.menu_display").to_string(),
+                    t.t("dashboard.menu_devices").to_string(),
                     t.t("dashboard.toolbar_clipboard").to_string(),
                     t.t("dashboard.toolbar_auto_resize").to_string(),
                     t.t("dashboard.send_ctrl_alt_del").to_string(),
@@ -189,7 +262,9 @@ impl Render for PopoutDisplayWindow {
                     false,
                     true,
                     false,
-                    "Controles".to_string(),
+                    "Entrada".to_string(),
+                    "Pantalla".to_string(),
+                    "Dispositivos".to_string(),
                     "Portapapeles".to_string(),
                     "Auto-resolución 1:1".to_string(),
                     "Ctrl+Alt+Supr".to_string(),
@@ -204,8 +279,8 @@ impl Render for PopoutDisplayWindow {
         } else {
             theme.success
         };
-        let controls_open = self.controls_menu_open;
-        let has_active_control = clipboard_sharing || auto_resize;
+        let top_menu_open = self.active_display_menu.is_some();
+        let top_menu_visible = self.top_menu_expanded || top_menu_open;
 
         let app_for_clip = self.app.clone();
         let vm_id_clip = self.vm_id.clone();
@@ -216,7 +291,9 @@ impl Render for PopoutDisplayWindow {
         let vm_id_pause = self.vm_id.clone();
         let app_for_shutdown = self.app.clone();
         let vm_id_shutdown = self.vm_id.clone();
-        let popout_for_toggle = cx.entity().clone();
+        let popout_for_strip = cx.entity().clone();
+        let popout_for_hover = cx.entity().clone();
+        let popout_for_cat = cx.entity().clone();
         let popout_for_cad = cx.entity().clone();
         let popout_for_dismiss = cx.entity().clone();
         let popout_for_bar = cx.entity().clone();
@@ -247,19 +324,6 @@ impl Render for PopoutDisplayWindow {
             .flex()
             .items_center()
             .gap(px(4.0))
-            .child(display_controls_trigger(
-                "popout-display-controls",
-                controls_label,
-                controls_open,
-                has_active_control,
-                &theme,
-                move |_, cx| {
-                    popout_for_toggle.update(cx, |this, cx| {
-                        this.toggle_controls_menu(cx);
-                    });
-                },
-            ))
-            .child(display_toolbar_divider(&theme))
             .child(display_toolbar_button(
                 "popout-display-pause",
                 if is_paused {
@@ -309,36 +373,55 @@ impl Render for PopoutDisplayWindow {
                 },
             ));
 
-        let popover = controls_open.then(|| {
-            render_default_controls_popover(
-                ControlsPopoverState {
-                    id_prefix: "popout-controls",
-                    clipboard_sharing,
+        let top_overlay = top_menu_visible.then(|| {
+            render_top_menu_overlay(
+                DisplayMenuState {
+                    id_prefix: "popout-top-menu",
+                    anim_id: "popout-top-menu-pill-anim",
+                    expanded: self.top_menu_expanded,
+                    active_category: self.active_display_menu,
+                    anim_epoch: self.top_menu_anim_epoch,
                     auto_resize,
+                    clipboard_sharing,
+                    theme: &theme,
                 },
-                ControlsPopoverLabels {
-                    clipboard: clipboard_label,
-                    auto_resize: auto_resize_label,
+                DisplayMenuLabels {
+                    input_category: input_label,
+                    display_category: display_label,
+                    devices_category: devices_label,
                     ctrl_alt_del: cad_label,
+                    auto_resize: auto_resize_label,
+                    clipboard: clipboard_label,
                 },
-                &theme,
-                move |_, cx| {
-                    let _ = app_for_clip.update(cx, |app, cx| {
-                        app.toggle_vm_clipboard_sharing(vm_id_clip.clone(), cx);
-                    });
-                },
-                move |_, cx| {
-                    let _ = app_for_resize.update(cx, |app, cx| {
-                        app.toggle_vm_auto_guest_resolution(vm_id_resize.clone(), cx);
-                    });
-                },
-                move |_, cx| {
-                    display_for_cad.update(cx, |view, _| {
-                        view.send_ctrl_alt_del();
-                    });
-                    popout_for_cad.update(cx, |this, cx| {
-                        this.close_controls_menu(cx);
-                    });
+                DisplayMenuCallbacks {
+                    on_hover: Box::new(move |hovered, _, cx| {
+                        popout_for_hover.update(cx, |this, cx| {
+                            this.set_top_menu_hover(hovered, cx);
+                        });
+                    }),
+                    on_select_category: Box::new(move |category, _, cx| {
+                        popout_for_cat.update(cx, |this, cx| {
+                            this.select_display_menu_category(category, cx);
+                        });
+                    }),
+                    on_send_cad: Box::new(move |_, cx| {
+                        display_for_cad.update(cx, |view, _| {
+                            view.send_ctrl_alt_del();
+                        });
+                        popout_for_cad.update(cx, |this, cx| {
+                            this.close_display_menu(cx);
+                        });
+                    }),
+                    on_toggle_auto_resize: Box::new(move |_, cx| {
+                        let _ = app_for_resize.update(cx, |app, cx| {
+                            app.toggle_vm_auto_guest_resolution(vm_id_resize.clone(), cx);
+                        });
+                    }),
+                    on_toggle_clipboard: Box::new(move |_, cx| {
+                        let _ = app_for_clip.update(cx, |app, cx| {
+                            app.toggle_vm_clipboard_sharing(vm_id_clip.clone(), cx);
+                        });
+                    }),
                 },
             )
         });
@@ -351,7 +434,7 @@ impl Render for PopoutDisplayWindow {
             .bg(rgb(0x090A0E))
             .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                 popout_for_bar.update(cx, |this, cx| {
-                    this.close_controls_menu(cx);
+                    this.close_display_menu(cx);
                 });
             })
             .child(render_display_toolbar(left, right, &theme))
@@ -361,30 +444,41 @@ impl Render for PopoutDisplayWindow {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .child(self.display_view.clone())
-                    .when(controls_open, |el| {
-                        el.child(
-                            div()
-                                .id("popout-controls-dismiss")
-                                .absolute()
-                                .inset_0()
-                                .occlude()
-                                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                                    popout_for_dismiss.update(cx, |this, cx| {
-                                        this.close_controls_menu(cx);
-                                    });
-                                }),
-                        )
-                    }),
+                    .flex()
+                    .flex_col()
+                    .child(render_top_menu_strip(
+                        "popout-top-menu",
+                        top_menu_visible,
+                        &theme,
+                        move |hovered, _, cx| {
+                            popout_for_strip.update(cx, |this, cx| {
+                                this.set_top_menu_hover(hovered, cx);
+                            });
+                        },
+                    ))
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .child(self.display_view.clone())
+                            .when(top_menu_open, |el| {
+                                el.child(
+                                    div()
+                                        .id("popout-top-menu-dismiss")
+                                        .absolute()
+                                        .inset_0()
+                                        .occlude()
+                                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                            popout_for_dismiss.update(cx, |this, cx| {
+                                                this.close_display_menu(cx);
+                                            });
+                                        }),
+                                )
+                            }),
+                    )
+                    .when_some(top_overlay.flatten(), |el, ov| el.child(ov)),
             )
-            .when_some(popover, |el, p| {
-                el.child(
-                    div()
-                        .absolute()
-                        .top(px(DISPLAY_TOOLBAR_HEIGHT + 4.0))
-                        .right(px(12.0))
-                        .child(p),
-                )
-            })
     }
 }

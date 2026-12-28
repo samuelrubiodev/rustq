@@ -15,8 +15,9 @@ use crate::components::{
     toggle_card_with_state,
 };
 use crate::theme::{ThemePalette, Tokens};
-use crate::views::display_toolbar::{
-    ControlsPopoverLabels, ControlsPopoverState, render_default_controls_popover,
+use crate::views::display_menu::{
+    DisplayMenuCallbacks, DisplayMenuLabels, DisplayMenuState, render_top_menu_overlay,
+    render_top_menu_strip,
 };
 use crate::views::{NavRoute, advanced, network_logs, storage_snapshots};
 
@@ -502,8 +503,9 @@ fn render_stage_bezel(
     };
 
     let show_embedded_dock = (is_running || is_paused) && !compact && !app.is_vm_popped_out(&vm.id);
-    let controls_open = app.controls_menu_open;
-    let dock_visible = app.float_dock_expanded || controls_open || is_paused || is_shutting_down;
+    let top_menu_open = app.active_display_menu.is_some();
+    let top_menu_visible = app.top_menu_expanded || top_menu_open;
+    let dock_visible = app.float_dock_expanded || is_paused || is_shutting_down;
 
     let screen = div()
         .flex_1()
@@ -713,18 +715,18 @@ fn render_stage_bezel(
             (is_running || is_paused) && !app.is_vm_popped_out(&vm.id),
             |el| el.child(div().absolute().inset_0().child(app.display_view.clone())),
         )
-        // Transparent click-outside layer to dismiss the Controls popover without capturing input
-        .when(show_embedded_dock && controls_open, |el| {
+        // Transparent click-outside layer to dismiss the active top menu category popover
+        .when(show_embedded_dock && top_menu_open, |el| {
             let app_for_dismiss = cx.entity().clone();
             el.child(
                 div()
-                    .id("embedded-controls-dismiss")
+                    .id("embedded-top-menu-dismiss")
                     .absolute()
                     .inset_0()
                     .occlude()
                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         app_for_dismiss.update(cx, |this, cx| {
-                            this.close_controls_menu(cx);
+                            this.close_display_menu(cx);
                         });
                     }),
             )
@@ -740,6 +742,20 @@ fn render_stage_bezel(
             .relative()
             .flex()
             .flex_col()
+            // Dedicated 14 px top bezel strip outside the VNC framebuffer (0 px overlap)
+            .when(show_embedded_dock, |el| {
+                let app_for_top_strip = cx.entity().clone();
+                el.child(render_top_menu_strip(
+                    "embedded-top-menu",
+                    top_menu_visible,
+                    theme,
+                    move |hovered, _, cx| {
+                        app_for_top_strip.update(cx, |this, cx| {
+                            this.set_top_menu_hover(hovered, cx);
+                        });
+                    },
+                ))
+            })
             .child(screen)
             // Dedicated 16 px bottom bezel strip outside the VNC framebuffer (0 px overlap)
             .when(show_embedded_dock, |el| {
@@ -824,182 +840,191 @@ fn render_stage_bezel(
                         .into_any_element()
                 };
 
-                el.child(strip).when(dock_visible, |el| {
-                    let anim_epoch = app.float_dock_anim_epoch;
-                    let app_for_panel = cx.entity().clone();
-                    let has_active_control = vm.clipboard_sharing || vm.auto_guest_resolution;
-                    let pill = div()
-                        .flex()
-                        .items_center()
-                        .gap(px(2.0))
-                        .px(px(5.0))
-                        .py(px(4.0))
-                        .rounded(Tokens::RADIUS_PILL)
-                        .bg(theme.pill_float_bg)
-                        .border_1()
-                        .border_color(theme.pill_float_border)
-                        .shadow(theme.shadow_float_pill())
-                        .child(float_pill_btn(
-                            "float-pause",
-                            if is_paused {
-                                "icons/play-fill.svg"
-                            } else {
-                                "icons/pause.svg"
-                            },
-                            if is_paused {
-                                t.t("dashboard.resume_vm").to_string()
-                            } else {
-                                t.t("dashboard.pause_vm").to_string()
-                            },
-                            pill_fg,
-                            float_btn_hover,
-                            {
-                                let vm_id = vm.id.clone();
-                                on_app(cx, move |this, cx| {
-                                    this.pause_or_resume_vm(vm_id.clone(), cx);
-                                })
-                            },
-                        ))
-                        .child(float_pill_btn(
-                            "float-shutdown",
-                            "icons/power.svg",
-                            if is_shutting_down {
-                                t.t("dashboard.force_stop_vm").to_string()
-                            } else {
-                                t.t("dashboard.shutdown_acpi").to_string()
-                            },
-                            if is_shutting_down {
-                                theme.danger
-                            } else {
-                                pill_fg
-                            },
-                            float_btn_hover,
-                            {
-                                let vm_id = vm.id.clone();
-                                on_app(cx, move |this, cx| {
-                                    if is_shutting_down {
-                                        this.stop_vm(vm_id.clone(), cx);
-                                    } else {
-                                        this.shutdown_vm_acpi(vm_id.clone(), cx);
-                                    }
-                                })
-                            },
-                        ))
-                        .child(float_pill_btn(
-                            "float-force-stop",
-                            "icons/refresh-cw.svg",
-                            t.t("dashboard.reset_qmp").to_string(),
-                            pill_fg,
-                            float_btn_hover,
-                            {
-                                let vm_id = vm.id.clone();
-                                on_app(cx, move |this, cx| {
-                                    this.reset_vm_qmp(vm_id.clone(), cx);
-                                })
-                            },
-                        ))
-                        .child(
-                            div()
-                                .w(px(1.0))
-                                .h(px(16.0))
-                                .mx(px(3.0))
-                                .bg(theme.pill_float_border)
-                                .flex_shrink_0(),
-                        )
-                        .child(float_pill_btn(
-                            "float-snapshot",
-                            "icons/camera.svg",
-                            t.t("dashboard.tab_snapshots").to_string(),
-                            pill_fg,
-                            float_btn_hover,
-                            on_app(cx, |this, cx| {
-                                this.close_controls_menu(cx);
-                                if !this.saved_settings.advanced_mode {
-                                    this.toggle_advanced_mode(cx);
-                                }
-                                this.set_vm_tab(VmDetailTab::Snapshots, cx);
-                            }),
-                        ))
-                        .child(float_pill_controls_btn(
-                            t.t("dashboard.toolbar_controls").to_string(),
-                            controls_open,
-                            has_active_control,
-                            pill_fg,
-                            float_btn_hover,
-                            theme.accent,
-                            on_app(cx, |this, cx| {
-                                this.toggle_controls_menu(cx);
-                            }),
-                        ))
-                        .with_animation(
-                            ("float-dock-pill-anim", anim_epoch),
-                            Animation::new(Duration::from_millis(160))
-                                .with_easing(ease_out_quint()),
-                            |el, delta| el.opacity(delta).relative().top(px(10.0 * (1.0 - delta))),
-                        );
-
-                    let popover = controls_open.then(|| {
+                el.child(strip)
+                    .when(top_menu_visible, |el| {
+                        let app_for_hover = cx.entity().clone();
+                        let app_for_cat = cx.entity().clone();
                         let vm_id_clip = vm.id.clone();
                         let vm_id_resize = vm.id.clone();
-                        div().mb(px(8.0)).flex().justify_end().child(
-                            render_default_controls_popover(
-                                ControlsPopoverState {
-                                    id_prefix: "embedded-controls",
-                                    clipboard_sharing: vm.clipboard_sharing,
-                                    auto_resize: vm.auto_guest_resolution,
-                                },
-                                ControlsPopoverLabels {
-                                    clipboard: t.t("dashboard.toolbar_clipboard").to_string(),
-                                    auto_resize: t.t("dashboard.toolbar_auto_resize").to_string(),
-                                    ctrl_alt_del: t.t("dashboard.send_ctrl_alt_del").to_string(),
-                                },
+                        let overlay = render_top_menu_overlay(
+                            DisplayMenuState {
+                                id_prefix: "embedded-top-menu",
+                                anim_id: "embedded-top-menu-pill-anim",
+                                expanded: app.top_menu_expanded,
+                                active_category: app.active_display_menu,
+                                anim_epoch: app.top_menu_anim_epoch,
+                                auto_resize: vm.auto_guest_resolution,
+                                clipboard_sharing: vm.clipboard_sharing,
                                 theme,
-                                on_app(cx, move |this, cx| {
-                                    this.toggle_vm_clipboard_sharing(vm_id_clip.clone(), cx);
+                            },
+                            DisplayMenuLabels {
+                                input_category: t.t("dashboard.menu_input").to_string(),
+                                display_category: t.t("dashboard.menu_display").to_string(),
+                                devices_category: t.t("dashboard.menu_devices").to_string(),
+                                ctrl_alt_del: t.t("dashboard.send_ctrl_alt_del").to_string(),
+                                auto_resize: t.t("dashboard.toolbar_auto_resize").to_string(),
+                                clipboard: t.t("dashboard.toolbar_clipboard").to_string(),
+                            },
+                            DisplayMenuCallbacks {
+                                on_hover: Box::new(move |hovered, _, cx| {
+                                    app_for_hover.update(cx, |this, cx| {
+                                        this.set_top_menu_hover(hovered, cx);
+                                    });
                                 }),
-                                on_app(cx, move |this, cx| {
-                                    this.toggle_vm_auto_guest_resolution(vm_id_resize.clone(), cx);
+                                on_select_category: Box::new(move |category, _, cx| {
+                                    app_for_cat.update(cx, |this, cx| {
+                                        this.select_display_menu_category(category, cx);
+                                    });
                                 }),
-                                on_app(cx, |this, cx| {
+                                on_send_cad: Box::new(on_app(cx, |this, cx| {
                                     this.display_view.update(cx, |view, _| {
                                         view.send_ctrl_alt_del();
                                     });
-                                    this.close_controls_menu(cx);
-                                }),
-                            ),
-                        )
-                    });
-
-                    // Hover bridge covers down to the bottom strip so moving up never drops hover.
-                    el.child(
-                        div()
-                            .absolute()
-                            .bottom(px(0.0))
-                            .left_0()
-                            .right_0()
+                                    this.close_display_menu(cx);
+                                })),
+                                on_toggle_auto_resize: Box::new(on_app(cx, move |this, cx| {
+                                    this.toggle_vm_auto_guest_resolution(vm_id_resize.clone(), cx);
+                                })),
+                                on_toggle_clipboard: Box::new(on_app(cx, move |this, cx| {
+                                    this.toggle_vm_clipboard_sharing(vm_id_clip.clone(), cx);
+                                })),
+                            },
+                        );
+                        el.when_some(overlay, |el, ov| el.child(ov))
+                    })
+                    .when(dock_visible, |el| {
+                        let anim_epoch = app.float_dock_anim_epoch;
+                        let app_for_panel = cx.entity().clone();
+                        let pill = div()
                             .flex()
-                            .justify_center()
+                            .items_center()
+                            .gap(px(2.0))
+                            .px(px(5.0))
+                            .py(px(4.0))
+                            .rounded(Tokens::RADIUS_PILL)
+                            .bg(theme.pill_float_bg)
+                            .border_1()
+                            .border_color(theme.pill_float_border)
+                            .shadow(theme.shadow_float_pill())
+                            .child(float_pill_btn(
+                                "float-pause",
+                                if is_paused {
+                                    "icons/play-fill.svg"
+                                } else {
+                                    "icons/pause.svg"
+                                },
+                                if is_paused {
+                                    t.t("dashboard.resume_vm").to_string()
+                                } else {
+                                    t.t("dashboard.pause_vm").to_string()
+                                },
+                                pill_fg,
+                                float_btn_hover,
+                                {
+                                    let vm_id = vm.id.clone();
+                                    on_app(cx, move |this, cx| {
+                                        this.pause_or_resume_vm(vm_id.clone(), cx);
+                                    })
+                                },
+                            ))
+                            .child(float_pill_btn(
+                                "float-shutdown",
+                                "icons/power.svg",
+                                if is_shutting_down {
+                                    t.t("dashboard.force_stop_vm").to_string()
+                                } else {
+                                    t.t("dashboard.shutdown_acpi").to_string()
+                                },
+                                if is_shutting_down {
+                                    theme.danger
+                                } else {
+                                    pill_fg
+                                },
+                                float_btn_hover,
+                                {
+                                    let vm_id = vm.id.clone();
+                                    on_app(cx, move |this, cx| {
+                                        if is_shutting_down {
+                                            this.stop_vm(vm_id.clone(), cx);
+                                        } else {
+                                            this.shutdown_vm_acpi(vm_id.clone(), cx);
+                                        }
+                                    })
+                                },
+                            ))
+                            .child(float_pill_btn(
+                                "float-force-stop",
+                                "icons/refresh-cw.svg",
+                                t.t("dashboard.reset_qmp").to_string(),
+                                pill_fg,
+                                float_btn_hover,
+                                {
+                                    let vm_id = vm.id.clone();
+                                    on_app(cx, move |this, cx| {
+                                        this.reset_vm_qmp(vm_id.clone(), cx);
+                                    })
+                                },
+                            ))
                             .child(
                                 div()
-                                    .id("float-dock-panel")
-                                    .occlude()
-                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                        cx.stop_propagation()
-                                    })
-                                    .on_hover(move |hovered, _, cx| {
-                                        let hovered = *hovered;
-                                        app_for_panel.update(cx, |this, cx| {
-                                            this.set_float_dock_hover(hovered, cx);
-                                        });
-                                    })
-                                    .pb(px(8.0))
-                                    .flex()
-                                    .flex_col()
-                                    .when_some(popover, |el, p| el.child(p))
-                                    .child(pill),
-                            ),
-                    )
-                })
+                                    .w(px(1.0))
+                                    .h(px(16.0))
+                                    .mx(px(3.0))
+                                    .bg(theme.pill_float_border)
+                                    .flex_shrink_0(),
+                            )
+                            .child(float_pill_btn(
+                                "float-snapshot",
+                                "icons/camera.svg",
+                                t.t("dashboard.tab_snapshots").to_string(),
+                                pill_fg,
+                                float_btn_hover,
+                                on_app(cx, |this, cx| {
+                                    this.close_display_menu(cx);
+                                    if !this.saved_settings.advanced_mode {
+                                        this.toggle_advanced_mode(cx);
+                                    }
+                                    this.set_vm_tab(VmDetailTab::Snapshots, cx);
+                                }),
+                            ))
+                            .with_animation(
+                                ("float-dock-pill-anim", anim_epoch),
+                                Animation::new(Duration::from_millis(160))
+                                    .with_easing(ease_out_quint()),
+                                |el, delta| {
+                                    el.opacity(delta).relative().top(px(10.0 * (1.0 - delta)))
+                                },
+                            );
+
+                        // Hover bridge covers down to the bottom strip so moving up never drops hover.
+                        el.child(
+                            div()
+                                .absolute()
+                                .bottom(px(0.0))
+                                .left_0()
+                                .right_0()
+                                .flex()
+                                .justify_center()
+                                .child(
+                                    div()
+                                        .id("float-dock-panel")
+                                        .occlude()
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation()
+                                        })
+                                        .on_hover(move |hovered, _, cx| {
+                                            let hovered = *hovered;
+                                            app_for_panel.update(cx, |this, cx| {
+                                                this.set_float_dock_hover(hovered, cx);
+                                            });
+                                        })
+                                        .pb(px(8.0))
+                                        .flex()
+                                        .flex_col()
+                                        .child(pill),
+                                ),
+                        )
+                    })
             }),
     )
 }
@@ -1049,57 +1074,6 @@ fn float_pill_btn(
         .hover(move |s| s.bg(hover_bg))
         .child(icon(icon_path, px(13.0), fg))
         .child(label)
-        .on_click(move |_, window, cx| on_click(window, cx))
-}
-
-fn float_pill_controls_btn(
-    label: String,
-    open: bool,
-    has_active_feature: bool,
-    fg: gpui::Hsla,
-    hover_bg: gpui::Hsla,
-    accent: gpui::Hsla,
-    on_click: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
-) -> impl IntoElement {
-    let bg = if open {
-        hover_bg
-    } else {
-        gpui::transparent_black()
-    };
-    div()
-        .id("float-controls")
-        .px(px(11.0))
-        .py(px(6.0))
-        .rounded(Tokens::RADIUS_PILL)
-        .bg(bg)
-        .flex()
-        .items_center()
-        .gap(px(6.0))
-        .text_size(px(12.0))
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .text_color(fg)
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover_bg))
-        .child(icon("icons/sliders.svg", px(13.0), fg))
-        .child(label)
-        .when(has_active_feature, |el| {
-            el.child(
-                div()
-                    .size(px(5.0))
-                    .rounded(Tokens::RADIUS_PILL)
-                    .bg(accent)
-                    .flex_shrink_0(),
-            )
-        })
-        .child(icon(
-            if open {
-                "icons/chevron-down.svg"
-            } else {
-                "icons/chevron-up.svg"
-            },
-            px(11.0),
-            fg.opacity(0.75),
-        ))
         .on_click(move |_, window, cx| on_click(window, cx))
 }
 

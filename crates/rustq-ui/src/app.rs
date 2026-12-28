@@ -268,6 +268,7 @@ pub struct RustQApp {
     pub popout_windows: HashMap<String, WindowHandle<PopoutDisplayWindow>>,
     popout_opening: HashSet<String>,
     pub(crate) float_dock_expanded: bool,
+    pub(crate) controls_menu_open: bool,
     float_dock_hide_task: Option<Task<()>>,
     pub(crate) float_dock_anim_epoch: u64,
 }
@@ -632,6 +633,7 @@ impl RustQApp {
             popout_windows: HashMap::new(),
             popout_opening: HashSet::new(),
             float_dock_expanded: false,
+            controls_menu_open: false,
             float_dock_hide_task: None,
             float_dock_anim_epoch: 0,
         };
@@ -722,6 +724,7 @@ impl RustQApp {
     }
 
     /// Updates hover state for the embedded floating action dock with a 300 ms hide grace period.
+    /// Keeps the dock open while the `Controls` popover is expanded.
     pub fn set_float_dock_hover(&mut self, hovered: bool, cx: &mut Context<Self>) {
         if hovered {
             self.float_dock_hide_task = None;
@@ -731,7 +734,7 @@ impl RustQApp {
                 cx.notify();
             }
         } else {
-            if !self.float_dock_expanded {
+            if !self.float_dock_expanded || self.controls_menu_open {
                 self.float_dock_hide_task = None;
                 return;
             }
@@ -741,7 +744,7 @@ impl RustQApp {
                     .await;
                 let _ = this.update(cx, |app, cx| {
                     app.float_dock_hide_task = None;
-                    if app.float_dock_expanded {
+                    if app.float_dock_expanded && !app.controls_menu_open {
                         app.float_dock_expanded = false;
                         cx.notify();
                     }
@@ -750,10 +753,31 @@ impl RustQApp {
         }
     }
 
+    /// Toggles the scalable `Controls` popover attached to the embedded floating dock.
+    pub fn toggle_controls_menu(&mut self, cx: &mut Context<Self>) {
+        self.controls_menu_open = !self.controls_menu_open;
+        if self.controls_menu_open {
+            self.float_dock_hide_task = None;
+            self.float_dock_expanded = true;
+            self.compat_popover_open = false;
+            self.quick_specs_popover_open = false;
+        }
+        cx.notify();
+    }
+
+    /// Closes the embedded `Controls` popover if it is open.
+    pub fn close_controls_menu(&mut self, cx: &mut Context<Self>) {
+        if self.controls_menu_open {
+            self.controls_menu_open = false;
+            cx.notify();
+        }
+    }
+
     /// Immediately collapses the embedded floating action dock and cancels any pending hide timer.
     pub(crate) fn reset_float_dock(&mut self) {
         self.float_dock_hide_task = None;
         self.float_dock_expanded = false;
+        self.controls_menu_open = false;
     }
 
     pub fn select_vm(&mut self, vm_id: String, cx: &mut Context<Self>) {
@@ -889,6 +913,7 @@ impl RustQApp {
     pub fn close_popovers(&mut self, cx: &mut Context<Self>) {
         let any_open = self.compat_popover_open
             || self.quick_specs_popover_open
+            || self.controls_menu_open
             || self.adv_cpu_dropdown_open
             || self.net_nic_dropdown_open
             || self.settings_res_dropdown_open
@@ -898,6 +923,7 @@ impl RustQApp {
         if any_open {
             self.compat_popover_open = false;
             self.quick_specs_popover_open = false;
+            self.controls_menu_open = false;
             self.adv_cpu_dropdown_open = false;
             self.net_nic_dropdown_open = false;
             self.settings_res_dropdown_open = false;

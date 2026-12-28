@@ -16,8 +16,7 @@ use crate::components::{
 };
 use crate::theme::{ThemePalette, Tokens};
 use crate::views::display_toolbar::{
-    DisplayQuickActionLabels, DisplayQuickActionState, DisplayToolbarButtonStyle,
-    display_toolbar_button, render_display_quick_actions, render_display_toolbar,
+    ControlsPopoverLabels, ControlsPopoverState, render_default_controls_popover,
 };
 use crate::views::{NavRoute, advanced, network_logs, storage_snapshots};
 
@@ -502,9 +501,9 @@ fn render_stage_bezel(
         bezel.flex_1().min_h_0()
     };
 
-    let show_embedded_toolbar = (is_running || is_paused) && !app.is_vm_popped_out(&vm.id);
     let show_embedded_dock = (is_running || is_paused) && !compact && !app.is_vm_popped_out(&vm.id);
-    let dock_visible = app.float_dock_expanded || is_paused || is_shutting_down;
+    let controls_open = app.controls_menu_open;
+    let dock_visible = app.float_dock_expanded || controls_open || is_paused || is_shutting_down;
 
     let screen = div()
         .flex_1()
@@ -713,63 +712,23 @@ fn render_stage_bezel(
         .when(
             (is_running || is_paused) && !app.is_vm_popped_out(&vm.id),
             |el| el.child(div().absolute().inset_0().child(app.display_view.clone())),
-        );
-
-    let embedded_toolbar = show_embedded_toolbar.then(|| {
-        let vm_id_clip = vm.id.clone();
-        let vm_id_resize = vm.id.clone();
-        let vm_id_expand = vm.id.clone();
-        let left_actions = render_display_quick_actions(
-            DisplayQuickActionState {
-                id_prefix: if compact {
-                    "embedded-compact"
-                } else {
-                    "embedded-simple"
-                },
-                clipboard_sharing: vm.clipboard_sharing,
-                auto_resize: vm.auto_guest_resolution,
-            },
-            DisplayQuickActionLabels {
-                clipboard: t.t("dashboard.toolbar_clipboard").to_string(),
-                auto_resize: t.t("dashboard.toolbar_auto_resize").to_string(),
-                ctrl_alt_del: t.t("dashboard.send_ctrl_alt_del").to_string(),
-                snapshots: Some(t.t("dashboard.tab_snapshots").to_string()),
-            },
-            theme,
-            on_app(cx, move |this, cx| {
-                this.toggle_vm_clipboard_sharing(vm_id_clip.clone(), cx);
-            }),
-            on_app(cx, move |this, cx| {
-                this.toggle_vm_auto_guest_resolution(vm_id_resize.clone(), cx);
-            }),
-            on_app(cx, |this, cx| {
-                this.display_view.update(cx, |view, _| {
-                    view.send_ctrl_alt_del();
-                });
-            }),
-            Some(Box::new(on_app(cx, |this, cx| {
-                if !this.saved_settings.advanced_mode {
-                    this.toggle_advanced_mode(cx);
-                }
-                this.set_vm_tab(VmDetailTab::Snapshots, cx);
-            }))),
-        );
-        let right_actions = display_toolbar_button(
-            if compact {
-                "embedded-compact-expand"
-            } else {
-                "embedded-simple-expand"
-            },
-            "icons/maximize-2.svg",
-            t.t("dashboard.toolbar_expand").to_string(),
-            DisplayToolbarButtonStyle::Default,
-            theme,
-            on_app(cx, move |this, cx| {
-                this.open_vm_display(vm_id_expand.clone(), cx);
-            }),
-        );
-        render_display_toolbar(left_actions, right_actions, theme)
-    });
+        )
+        // Transparent click-outside layer to dismiss the Controls popover without capturing input
+        .when(show_embedded_dock && controls_open, |el| {
+            let app_for_dismiss = cx.entity().clone();
+            el.child(
+                div()
+                    .id("embedded-controls-dismiss")
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                        app_for_dismiss.update(cx, |this, cx| {
+                            this.close_controls_menu(cx);
+                        });
+                    }),
+            )
+        });
 
     bezel.child(
         div()
@@ -781,7 +740,6 @@ fn render_stage_bezel(
             .relative()
             .flex()
             .flex_col()
-            .when_some(embedded_toolbar, |el, toolbar| el.child(toolbar))
             .child(screen)
             // Dedicated 16 px bottom bezel strip outside the VNC framebuffer (0 px overlap)
             .when(show_embedded_dock, |el| {
@@ -869,6 +827,7 @@ fn render_stage_bezel(
                 el.child(strip).when(dock_visible, |el| {
                     let anim_epoch = app.float_dock_anim_epoch;
                     let app_for_panel = cx.entity().clone();
+                    let has_active_control = vm.clipboard_sharing || vm.auto_guest_resolution;
                     let pill = div()
                         .flex()
                         .items_center()
@@ -927,19 +886,6 @@ fn render_stage_bezel(
                             },
                         ))
                         .child(float_pill_btn(
-                            "float-snapshot",
-                            "icons/camera.svg",
-                            t.t("dashboard.tab_snapshots").to_string(),
-                            pill_fg,
-                            float_btn_hover,
-                            on_app(cx, |this, cx| {
-                                if !this.saved_settings.advanced_mode {
-                                    this.toggle_advanced_mode(cx);
-                                }
-                                this.set_vm_tab(VmDetailTab::Snapshots, cx);
-                            }),
-                        ))
-                        .child(float_pill_btn(
                             "float-force-stop",
                             "icons/refresh-cw.svg",
                             t.t("dashboard.reset_qmp").to_string(),
@@ -952,12 +898,77 @@ fn render_stage_bezel(
                                 })
                             },
                         ))
+                        .child(
+                            div()
+                                .w(px(1.0))
+                                .h(px(16.0))
+                                .mx(px(3.0))
+                                .bg(theme.pill_float_border)
+                                .flex_shrink_0(),
+                        )
+                        .child(float_pill_btn(
+                            "float-snapshot",
+                            "icons/camera.svg",
+                            t.t("dashboard.tab_snapshots").to_string(),
+                            pill_fg,
+                            float_btn_hover,
+                            on_app(cx, |this, cx| {
+                                this.close_controls_menu(cx);
+                                if !this.saved_settings.advanced_mode {
+                                    this.toggle_advanced_mode(cx);
+                                }
+                                this.set_vm_tab(VmDetailTab::Snapshots, cx);
+                            }),
+                        ))
+                        .child(float_pill_controls_btn(
+                            t.t("dashboard.toolbar_controls").to_string(),
+                            controls_open,
+                            has_active_control,
+                            pill_fg,
+                            float_btn_hover,
+                            theme.accent,
+                            on_app(cx, |this, cx| {
+                                this.toggle_controls_menu(cx);
+                            }),
+                        ))
                         .with_animation(
                             ("float-dock-pill-anim", anim_epoch),
                             Animation::new(Duration::from_millis(160))
                                 .with_easing(ease_out_quint()),
                             |el, delta| el.opacity(delta).relative().top(px(10.0 * (1.0 - delta))),
                         );
+
+                    let popover = controls_open.then(|| {
+                        let vm_id_clip = vm.id.clone();
+                        let vm_id_resize = vm.id.clone();
+                        div().mb(px(8.0)).flex().justify_end().child(
+                            render_default_controls_popover(
+                                ControlsPopoverState {
+                                    id_prefix: "embedded-controls",
+                                    clipboard_sharing: vm.clipboard_sharing,
+                                    auto_resize: vm.auto_guest_resolution,
+                                },
+                                ControlsPopoverLabels {
+                                    clipboard: t.t("dashboard.toolbar_clipboard").to_string(),
+                                    auto_resize: t.t("dashboard.toolbar_auto_resize").to_string(),
+                                    ctrl_alt_del: t.t("dashboard.send_ctrl_alt_del").to_string(),
+                                },
+                                theme,
+                                on_app(cx, move |this, cx| {
+                                    this.toggle_vm_clipboard_sharing(vm_id_clip.clone(), cx);
+                                }),
+                                on_app(cx, move |this, cx| {
+                                    this.toggle_vm_auto_guest_resolution(vm_id_resize.clone(), cx);
+                                }),
+                                on_app(cx, |this, cx| {
+                                    this.display_view.update(cx, |view, _| {
+                                        view.send_ctrl_alt_del();
+                                    });
+                                    this.close_controls_menu(cx);
+                                }),
+                            ),
+                        )
+                    });
 
                     // Hover bridge covers down to the bottom strip so moving up never drops hover.
                     el.child(
@@ -982,6 +993,9 @@ fn render_stage_bezel(
                                         });
                                     })
                                     .pb(px(8.0))
+                                    .flex()
+                                    .flex_col()
+                                    .when_some(popover, |el, p| el.child(p))
                                     .child(pill),
                             ),
                     )
@@ -1035,6 +1049,57 @@ fn float_pill_btn(
         .hover(move |s| s.bg(hover_bg))
         .child(icon(icon_path, px(13.0), fg))
         .child(label)
+        .on_click(move |_, window, cx| on_click(window, cx))
+}
+
+fn float_pill_controls_btn(
+    label: String,
+    open: bool,
+    has_active_feature: bool,
+    fg: gpui::Hsla,
+    hover_bg: gpui::Hsla,
+    accent: gpui::Hsla,
+    on_click: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
+) -> impl IntoElement {
+    let bg = if open {
+        hover_bg
+    } else {
+        gpui::transparent_black()
+    };
+    div()
+        .id("float-controls")
+        .px(px(11.0))
+        .py(px(6.0))
+        .rounded(Tokens::RADIUS_PILL)
+        .bg(bg)
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .text_size(px(12.0))
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .text_color(fg)
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover_bg))
+        .child(icon("icons/sliders.svg", px(13.0), fg))
+        .child(label)
+        .when(has_active_feature, |el| {
+            el.child(
+                div()
+                    .size(px(5.0))
+                    .rounded(Tokens::RADIUS_PILL)
+                    .bg(accent)
+                    .flex_shrink_0(),
+            )
+        })
+        .child(icon(
+            if open {
+                "icons/chevron-down.svg"
+            } else {
+                "icons/chevron-up.svg"
+            },
+            px(11.0),
+            fg.opacity(0.75),
+        ))
         .on_click(move |_, window, cx| on_click(window, cx))
 }
 

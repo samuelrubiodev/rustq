@@ -1,12 +1,14 @@
-use gpui::{Context, Entity, IntoElement, Render, WeakEntity, Window, div, prelude::*, px, rgb};
+use gpui::{
+    Context, Entity, IntoElement, MouseButton, Render, WeakEntity, Window, div, prelude::*, px, rgb,
+};
 
 use crate::app::RustQApp;
 use crate::display_view::VmDisplayView;
 use crate::theme::{ThemePalette, Tokens};
 use crate::views::display_toolbar::{
-    DisplayQuickActionLabels, DisplayQuickActionState, DisplayToolbarButtonStyle,
-    display_toolbar_button, display_toolbar_divider, render_display_quick_actions,
-    render_display_toolbar,
+    ControlsPopoverLabels, ControlsPopoverState, DISPLAY_TOOLBAR_HEIGHT, DisplayToolbarButtonStyle,
+    display_controls_trigger, display_toolbar_button, display_toolbar_divider,
+    render_default_controls_popover, render_display_toolbar,
 };
 
 /// Parameters for opening an independent [`PopoutDisplayWindow`].
@@ -27,6 +29,7 @@ pub struct PopoutDisplayWindow {
     vm_name: String,
     display_view: Entity<VmDisplayView>,
     app: WeakEntity<RustQApp>,
+    controls_menu_open: bool,
 }
 
 impl PopoutDisplayWindow {
@@ -93,6 +96,19 @@ impl PopoutDisplayWindow {
             vm_name,
             display_view,
             app,
+            controls_menu_open: false,
+        }
+    }
+
+    fn toggle_controls_menu(&mut self, cx: &mut Context<Self>) {
+        self.controls_menu_open = !self.controls_menu_open;
+        cx.notify();
+    }
+
+    fn close_controls_menu(&mut self, cx: &mut Context<Self>) {
+        if self.controls_menu_open {
+            self.controls_menu_open = false;
+            cx.notify();
         }
     }
 
@@ -122,6 +138,7 @@ impl Render for PopoutDisplayWindow {
             is_shutting_down,
             clipboard_sharing,
             auto_resize,
+            controls_label,
             clipboard_label,
             auto_resize_label,
             cad_label,
@@ -156,6 +173,7 @@ impl Render for PopoutDisplayWindow {
                     is_shutting_down,
                     clipboard_sharing,
                     auto_resize,
+                    t.t("dashboard.toolbar_controls").to_string(),
                     t.t("dashboard.toolbar_clipboard").to_string(),
                     t.t("dashboard.toolbar_auto_resize").to_string(),
                     t.t("dashboard.send_ctrl_alt_del").to_string(),
@@ -171,8 +189,9 @@ impl Render for PopoutDisplayWindow {
                     false,
                     true,
                     false,
+                    "Controles".to_string(),
                     "Portapapeles".to_string(),
-                    "Auto 1:1".to_string(),
+                    "Auto-resolución 1:1".to_string(),
                     "Ctrl+Alt+Supr".to_string(),
                     "Pausar".to_string(),
                     "Apagar".to_string(),
@@ -185,6 +204,8 @@ impl Render for PopoutDisplayWindow {
         } else {
             theme.success
         };
+        let controls_open = self.controls_menu_open;
+        let has_active_control = clipboard_sharing || auto_resize;
 
         let app_for_clip = self.app.clone();
         let vm_id_clip = self.vm_id.clone();
@@ -195,6 +216,10 @@ impl Render for PopoutDisplayWindow {
         let vm_id_pause = self.vm_id.clone();
         let app_for_shutdown = self.app.clone();
         let vm_id_shutdown = self.vm_id.clone();
+        let popout_for_toggle = cx.entity().clone();
+        let popout_for_cad = cx.entity().clone();
+        let popout_for_dismiss = cx.entity().clone();
+        let popout_for_bar = cx.entity().clone();
         let popout_entity = cx.entity().clone();
 
         let left = div()
@@ -204,63 +229,36 @@ impl Render for PopoutDisplayWindow {
             .min_w_0()
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .min_w_0()
-                    .max_w(px(160.0))
-                    .child(
-                        div()
-                            .size(px(6.0))
-                            .rounded(Tokens::RADIUS_PILL)
-                            .bg(dot_color)
-                            .flex_shrink_0(),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.0))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(theme.text_primary)
-                            .truncate()
-                            .child(self.vm_name.clone()),
-                    ),
+                    .size(px(6.0))
+                    .rounded(Tokens::RADIUS_PILL)
+                    .bg(dot_color)
+                    .flex_shrink_0(),
             )
-            .child(display_toolbar_divider(&theme))
-            .child(render_display_quick_actions(
-                DisplayQuickActionState {
-                    id_prefix: "popout-display",
-                    clipboard_sharing,
-                    auto_resize,
-                },
-                DisplayQuickActionLabels {
-                    clipboard: clipboard_label,
-                    auto_resize: auto_resize_label,
-                    ctrl_alt_del: cad_label,
-                    snapshots: None,
-                },
-                &theme,
-                move |_, cx| {
-                    let _ = app_for_clip.update(cx, |app, cx| {
-                        app.toggle_vm_clipboard_sharing(vm_id_clip.clone(), cx);
-                    });
-                },
-                move |_, cx| {
-                    let _ = app_for_resize.update(cx, |app, cx| {
-                        app.toggle_vm_auto_guest_resolution(vm_id_resize.clone(), cx);
-                    });
-                },
-                move |_, cx| {
-                    display_for_cad.update(cx, |view, _| {
-                        view.send_ctrl_alt_del();
-                    });
-                },
-                None,
-            ));
+            .child(
+                div()
+                    .text_size(px(12.5))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(theme.text_primary)
+                    .truncate()
+                    .child(self.vm_name.clone()),
+            );
 
         let right = div()
             .flex()
             .items_center()
             .gap(px(4.0))
+            .child(display_controls_trigger(
+                "popout-display-controls",
+                controls_label,
+                controls_open,
+                has_active_control,
+                &theme,
+                move |_, cx| {
+                    popout_for_toggle.update(cx, |this, cx| {
+                        this.toggle_controls_menu(cx);
+                    });
+                },
+            ))
             .child(display_toolbar_divider(&theme))
             .child(display_toolbar_button(
                 "popout-display-pause",
@@ -311,18 +309,82 @@ impl Render for PopoutDisplayWindow {
                 },
             ));
 
+        let popover = controls_open.then(|| {
+            render_default_controls_popover(
+                ControlsPopoverState {
+                    id_prefix: "popout-controls",
+                    clipboard_sharing,
+                    auto_resize,
+                },
+                ControlsPopoverLabels {
+                    clipboard: clipboard_label,
+                    auto_resize: auto_resize_label,
+                    ctrl_alt_del: cad_label,
+                },
+                &theme,
+                move |_, cx| {
+                    let _ = app_for_clip.update(cx, |app, cx| {
+                        app.toggle_vm_clipboard_sharing(vm_id_clip.clone(), cx);
+                    });
+                },
+                move |_, cx| {
+                    let _ = app_for_resize.update(cx, |app, cx| {
+                        app.toggle_vm_auto_guest_resolution(vm_id_resize.clone(), cx);
+                    });
+                },
+                move |_, cx| {
+                    display_for_cad.update(cx, |view, _| {
+                        view.send_ctrl_alt_del();
+                    });
+                    popout_for_cad.update(cx, |this, cx| {
+                        this.close_controls_menu(cx);
+                    });
+                },
+            )
+        });
+
         div()
+            .relative()
             .flex()
             .flex_col()
             .size_full()
             .bg(rgb(0x090A0E))
+            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                popout_for_bar.update(cx, |this, cx| {
+                    this.close_controls_menu(cx);
+                });
+            })
             .child(render_display_toolbar(left, right, &theme))
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .child(self.display_view.clone()),
+                    .child(self.display_view.clone())
+                    .when(controls_open, |el| {
+                        el.child(
+                            div()
+                                .id("popout-controls-dismiss")
+                                .absolute()
+                                .inset_0()
+                                .occlude()
+                                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                    popout_for_dismiss.update(cx, |this, cx| {
+                                        this.close_controls_menu(cx);
+                                    });
+                                }),
+                        )
+                    }),
             )
+            .when_some(popover, |el, p| {
+                el.child(
+                    div()
+                        .absolute()
+                        .top(px(DISPLAY_TOOLBAR_HEIGHT + 4.0))
+                        .right(px(12.0))
+                        .child(p),
+                )
+            })
     }
 }

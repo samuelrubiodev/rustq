@@ -12,13 +12,15 @@ use rustq_compat::{
     PolicyMode, ProbeCompleteness, QemuFacts, SemVer, TpmBackendBits, TpmPlan,
 };
 use rustq_core::{
-    AcceleratorKind, Architecture, CoreError, CoreResult, PlatformProvider, QemuInstallation,
-    VmProcessInfo, VmProcessManager, VmRunState, VmSpec,
+    AcceleratorKind, Architecture, CoreError, CoreResult, DisplayWindowMode, PlatformProvider,
+    QemuInstallation, VmProcessInfo, VmProcessManager, VmRunState, VmSpec,
 };
 
-use crate::emit::{EmittedFirmwarePaths, emit_launch_plan_with_paths};
+use crate::emit::{
+    EmittedFirmwarePaths, emit_launch_plan_with_display_mode, emit_launch_plan_with_paths,
+};
 use crate::firmware::OvmfLocator;
-use crate::qmp::QmpClient;
+use crate::qmp::{QmpClient, allocate_vnc_port};
 use crate::tpm::{SwtpmLocator, SwtpmProcess};
 use crate::win11_assist::{ensure_win11_assist_iso, vm_win11_assist_iso_path};
 
@@ -27,6 +29,8 @@ const MAX_LOG_LINES_PER_VM: usize = 500;
 struct ManagedVmProcess {
     child: Child,
     qmp_port: Option<u16>,
+    vnc_port: Option<u16>,
+    display_mode: DisplayWindowMode,
     paused: bool,
     swtpm: Option<SwtpmProcess>,
 }
@@ -266,6 +270,15 @@ impl PlannedVmLauncher for LocalVmProcessManager {
         installation: &QemuInstallation,
         plan: &LaunchPlan,
     ) -> CoreResult<VmProcessInfo> {
+        self.start_with_plan_mode(installation, plan, DisplayWindowMode::Embedded)
+    }
+
+    fn start_with_plan_mode(
+        &self,
+        installation: &QemuInstallation,
+        plan: &LaunchPlan,
+        display_mode: DisplayWindowMode,
+    ) -> CoreResult<VmProcessInfo> {
         let mut guard = self
             .children
             .lock()
@@ -378,13 +391,21 @@ impl PlannedVmLauncher for LocalVmProcessManager {
 
         let binary = self.resolve_system_binary(installation, plan.architecture)?;
         let qmp_port = QmpClient::allocate_ephemeral_port();
+        let vnc_port = allocate_vnc_port();
         let tpm_sock_ref = swtpm_process.as_ref().map(SwtpmProcess::socket_path);
         let firmware_paths = EmittedFirmwarePaths {
             combined_bios_path: combined_bios_path.as_deref(),
             nvram_path: nvram_path.as_deref(),
             assist_iso_path: assist_iso_path.as_deref(),
         };
-        let args = emit_launch_plan_with_paths(plan, qmp_port, tpm_sock_ref, firmware_paths);
+        let args = emit_launch_plan_with_display_mode(
+            plan,
+            qmp_port,
+            vnc_port,
+            tpm_sock_ref,
+            firmware_paths,
+            display_mode,
+        );
 
         Self::append_log(
             &self.logs,
@@ -392,17 +413,22 @@ impl PlannedVmLauncher for LocalVmProcessManager {
             format!("[rustq] launching: {} {}", binary.display(), args.join(" ")),
         );
 
-        let mut child = Command::new(&binary)
-            .args(&args)
+        let mut cmd = Command::new(&binary);
+        cmd.args(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|err| {
-                let msg = format!("failed to launch '{}': {err}", binary.display());
-                Self::append_log(&self.logs, &plan.vm_id, format!("[rustq] error: {msg}"));
-                CoreError::Qemu(msg)
-            })?;
+            .stderr(Stdio::piped());
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        let mut child = cmd.spawn().map_err(|err| {
+            let msg = format!("failed to launch '{}': {err}", binary.display());
+            Self::append_log(&self.logs, &plan.vm_id, format!("[rustq] error: {msg}"));
+            CoreError::Qemu(msg)
+        })?;
 
         if let Some(stdout) = child.stdout.take() {
             Self::spawn_stream_reader(Arc::clone(&self.logs), plan.vm_id.clone(), "stdout", stdout);
@@ -417,6 +443,8 @@ impl PlannedVmLauncher for LocalVmProcessManager {
             ManagedVmProcess {
                 child,
                 qmp_port,
+                vnc_port,
+                display_mode,
                 paused: false,
                 swtpm: swtpm_process,
             },
@@ -426,6 +454,8 @@ impl PlannedVmLauncher for LocalVmProcessManager {
             vm_id: plan.vm_id.clone(),
             pid,
             qmp_port,
+            vnc_port,
+            display_mode,
         })
     }
 
@@ -513,20 +543,43 @@ impl VmProcessManager for LocalVmProcessManager {
     }
 
     fn stop_vm(&self, vm_id: &str) -> CoreResult<()> {
-        let mut guard = self
-            .children
-            .lock()
-            .map_err(|_| CoreError::Qemu("VM process table lock poisoned".into()))?;
+        let mut proc = {
+            let mut guard = self
+                .children
+                .lock()
+                .map_err(|_| CoreError::Qemu("VM process table lock poisoned".into()))?;
+            guard.remove(vm_id)
+        };
 
-        if let Some(mut proc) = guard.remove(vm_id) {
+        if let Some(ref mut proc) = proc {
             if let Ok(None) = proc.child.try_wait() {
-                let _ = proc.child.kill();
-                let _ = proc.child.wait();
-                Self::append_log(
-                    &self.logs,
-                    vm_id,
-                    "[rustq] QEMU process force-stopped".into(),
-                );
+                let mut exited_cleanly = false;
+                if let Some(port) = proc.qmp_port
+                    && QmpClient::quit(port).is_ok()
+                {
+                    for _ in 0..20 {
+                        if !matches!(proc.child.try_wait(), Ok(None)) {
+                            exited_cleanly = true;
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                    }
+                }
+                if exited_cleanly {
+                    Self::append_log(
+                        &self.logs,
+                        vm_id,
+                        "[rustq] QEMU process stopped cleanly".into(),
+                    );
+                } else {
+                    let _ = proc.child.kill();
+                    let _ = proc.child.wait();
+                    Self::append_log(
+                        &self.logs,
+                        vm_id,
+                        "[rustq] QEMU process force-stopped".into(),
+                    );
+                }
             }
             if let Some(mut tpm) = proc.swtpm.take() {
                 tpm.stop();
@@ -537,11 +590,31 @@ impl VmProcessManager for LocalVmProcessManager {
     }
 
     fn shutdown_vm_acpi(&self, vm_id: &str) -> CoreResult<()> {
-        let port = self.qmp_port_for(vm_id)?;
+        let (port, was_paused) = {
+            let mut guard = self
+                .children
+                .lock()
+                .map_err(|_| CoreError::Qemu("VM process table lock poisoned".into()))?;
+            Self::prune_exited(&mut guard, &self.logs, &self.exit_codes);
+            let proc = guard.get_mut(vm_id).ok_or_else(|| {
+                CoreError::Qemu(format!("virtual machine '{vm_id}' is not running"))
+            })?;
+            let port = proc.qmp_port.ok_or_else(|| {
+                CoreError::Qemu(format!(
+                    "control endpoint is unavailable for virtual machine '{vm_id}'"
+                ))
+            })?;
+            let paused = proc.paused;
+            proc.paused = false;
+            (port, paused)
+        };
+        if was_paused {
+            let _ = QmpClient::resume(port);
+        }
         Self::append_log(
             &self.logs,
             vm_id,
-            "[rustq] QMP: sending system_powerdown (ACPI)".into(),
+            "[rustq] requesting graceful guest shutdown".into(),
         );
         QmpClient::system_powerdown(port)
     }
@@ -635,6 +708,29 @@ impl VmProcessManager for LocalVmProcessManager {
             .lock()
             .ok()
             .and_then(|guard| guard.get(vm_id).copied())
+    }
+
+    fn vnc_port(&self, vm_id: &str) -> Option<u16> {
+        let mut guard = self.children.lock().ok()?;
+        Self::prune_exited(&mut guard, &self.logs, &self.exit_codes);
+        guard.get(vm_id)?.vnc_port
+    }
+
+    fn pid(&self, vm_id: &str) -> Option<u32> {
+        let mut guard = self.children.lock().ok()?;
+        Self::prune_exited(&mut guard, &self.logs, &self.exit_codes);
+        guard.get(vm_id).map(|proc| proc.child.id())
+    }
+
+    fn display_mode(&self, vm_id: &str) -> DisplayWindowMode {
+        let Ok(mut guard) = self.children.lock() else {
+            return DisplayWindowMode::Embedded;
+        };
+        Self::prune_exited(&mut guard, &self.logs, &self.exit_codes);
+        guard
+            .get(vm_id)
+            .map(|proc| proc.display_mode)
+            .unwrap_or(DisplayWindowMode::Embedded)
     }
 
     fn command_preview(

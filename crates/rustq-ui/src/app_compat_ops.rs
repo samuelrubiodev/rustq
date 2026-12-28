@@ -45,6 +45,7 @@ impl RustQApp {
             self.ensure_simple_mode_tab();
         }
         let _ = self.services.settings_repo.save(&self.saved_settings);
+        self.invalidate_compat_cache_and_recompute_selected(cx);
         cx.notify();
     }
 
@@ -69,7 +70,24 @@ impl RustQApp {
         self.saved_settings.strict_compat_policy = strict;
         self.draft_settings.strict_compat_policy = strict;
         let _ = self.services.settings_repo.save(&self.saved_settings);
+        self.invalidate_compat_cache_and_recompute_selected(cx);
         cx.notify();
+    }
+
+    /// Invalidates cached `rustq-compat` derived state after a policy or mode change and
+    /// triggers immediate re-evaluation for the currently selected VM.
+    pub fn invalidate_compat_cache_and_recompute_selected(&mut self, cx: &mut Context<Self>) {
+        self.expanded_preflight_details.clear();
+        if self.active_recovery_trial.is_none() {
+            self.vm_recovery_sessions.clear();
+        }
+        if let Some(vm) = self.selected_vm().cloned() {
+            self.ensure_qemu_facts_probed(vm.architecture, cx);
+            if let Some(iso_path) = vm.iso_path.clone() {
+                self.ensure_iso_inspected(iso_path, false, cx);
+            }
+            let _ = self.resolve_compat(&vm);
+        }
     }
 
     /// Returns true if a background `QemuFacts` probe is currently running for `arch`.
@@ -456,6 +474,7 @@ impl RustQApp {
 
         let plan = resolution.plan.clone();
         let launcher = self.compat.planned_launcher.clone();
+        let display_mode = self.saved_settings.display_window_mode;
         let vm_id_owned = vm_id.to_string();
         let candidate_label = describe_recovery_mutation(&candidate.mutation, &self.translator);
 
@@ -477,10 +496,12 @@ impl RustQApp {
         cx.notify();
 
         cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { launcher.start_with_plan(&installation, &plan) })
-                .await;
+            let result =
+                cx.background_executor()
+                    .spawn(async move {
+                        launcher.start_with_plan_mode(&installation, &plan, display_mode)
+                    })
+                    .await;
 
             let _ = this.update(cx, |app, cx| {
                 match result {

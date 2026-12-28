@@ -27,7 +27,7 @@ use rustq_qemu::{
 const SECTOR_SIZE: usize = 2048;
 
 fn temp_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("rustq-phase3-qemu-{tag}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("rustq-qemu-assist-{tag}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("create temp dir");
     dir
@@ -422,6 +422,7 @@ fn iso_inspector_detects_win11_win10_linux_unknown_and_corrupted_safely() {
         iso_path: Some(linux_path.clone()),
         accelerator: AcceleratorKind::Auto,
         guest_resolution: Resolution::new(1920, 1080),
+        auto_guest_resolution: true,
         extra_disks: Vec::new(),
         firmware: FirmwareMode::Uefi,
         boot_order: BootOrder::IsoThenDisk,
@@ -572,6 +573,7 @@ fn emit_and_preview_attach_win11_assist_for_x86_64_and_aarch64_without_second_cd
         iso_path: Some(dir.join("win11-installer.iso")),
         accelerator: AcceleratorKind::Auto,
         guest_resolution: Resolution::new(1920, 1080),
+        auto_guest_resolution: true,
         extra_disks: Vec::new(),
         firmware: FirmwareMode::Uefi,
         boot_order: BootOrder::IsoThenDisk,
@@ -668,6 +670,7 @@ fn emit_launch_plan_respects_device_plan_usb_flags_and_fallback_gpu() {
         iso_path: None,
         accelerator: AcceleratorKind::Auto,
         guest_resolution: Resolution::new(1920, 1080),
+        auto_guest_resolution: true,
         extra_disks: Vec::new(),
         firmware: FirmwareMode::Bios,
         boot_order: BootOrder::default(),

@@ -11,5 +11,8 @@ description = "Core domain models, settings, validation, and service traits for 
 serde = { workspace = true }
 thiserror = { workspace = true }
 
+[dev-dependencies]
+toml = { workspace = true }
+
 [lints]
 workspace = true

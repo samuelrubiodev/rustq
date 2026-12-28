@@ -2,9 +2,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::domain::{
-    AcceleratorKind, AppDirectories, DiskFormat, DiskInfo, HostCapabilities, QemuDetectionReport,
-    QemuInstallation, RuntimeInstallPlan, RuntimeInstallStage, VmProcessInfo, VmRunState,
-    VmSnapshot, VmSpec,
+    AcceleratorKind, AppDirectories, DiskFormat, DiskInfo, DisplayWindowMode, HostCapabilities,
+    QemuDetectionReport, QemuInstallation, RuntimeInstallLocation, RuntimeInstallPlan,
+    RuntimeInstallStage, VmProcessInfo, VmRunState, VmSnapshot, VmSpec,
 };
 use crate::error::CoreResult;
 use crate::settings::AppSettings;
@@ -16,6 +16,33 @@ pub trait PlatformProvider: Send + Sync {
     fn executable_name(&self, stem: &str) -> String;
     fn well_known_qemu_dirs(&self) -> Vec<PathBuf>;
     fn system_path_dirs(&self) -> Vec<PathBuf>;
+    /// Persistent per-user runtime directory (e.g. `%LOCALAPPDATA%\RustQ\runtime\qemu`).
+    fn persistent_runtime_dir(&self) -> PathBuf {
+        self.directories().runtime_dir.clone()
+    }
+    /// Portable runtime directory next to the RustQ executable (e.g. `<exe_dir>\runtime\qemu`).
+    fn portable_runtime_dir(&self) -> PathBuf {
+        self.directories().runtime_dir.clone()
+    }
+    /// Resolves the managed QEMU runtime directory for the selected install location.
+    fn runtime_dir_for(&self, location: RuntimeInstallLocation) -> PathBuf {
+        match location {
+            RuntimeInstallLocation::Persistent => self.persistent_runtime_dir(),
+            RuntimeInstallLocation::Portable => self.portable_runtime_dir(),
+        }
+    }
+    /// Opens the given directory (or the parent directory of a file) in the host OS file manager.
+    fn open_in_file_manager(&self, _path: &Path) -> CoreResult<()> {
+        Err(crate::CoreError::Platform(
+            "opening file manager is not supported on this platform".into(),
+        ))
+    }
+    /// Brings the main native OS window belonging to `pid` to the foreground.
+    fn focus_window_by_pid(&self, _pid: u32) -> CoreResult<()> {
+        Err(crate::CoreError::Platform(
+            "focusing an external window by PID is not supported on this platform".into(),
+        ))
+    }
 }
 
 /// Persistence port for loading and saving application settings.
@@ -45,6 +72,24 @@ pub trait RuntimeManager: Send + Sync {
         expected_sha256: Option<&str>,
         on_progress: &(dyn Fn(RuntimeInstallStage) + Send + Sync),
     ) -> CoreResult<PathBuf>;
+    /// Installs the published portable runtime into an explicit target directory.
+    fn install_runtime_to(
+        &self,
+        _destination_dir: &Path,
+        on_progress: &(dyn Fn(RuntimeInstallStage) + Send + Sync),
+    ) -> CoreResult<PathBuf> {
+        self.install_runtime(on_progress)
+    }
+    /// Extracts and verifies a local portable QEMU archive into an explicit target directory.
+    fn install_from_local_archive_to(
+        &self,
+        archive_path: &Path,
+        _destination_dir: &Path,
+        expected_sha256: Option<&str>,
+        on_progress: &(dyn Fn(RuntimeInstallStage) + Send + Sync),
+    ) -> CoreResult<PathBuf> {
+        self.install_from_local_archive(archive_path, expected_sha256, on_progress)
+    }
 }
 
 /// Persistent catalog of configured virtual machines stored under the active machines directory.
@@ -99,6 +144,18 @@ pub trait VmProcessManager: Send + Sync {
     /// Returns the last observed process exit code for a VM, if available.
     fn last_exit_code(&self, _vm_id: &str) -> Option<i32> {
         None
+    }
+    /// Returns the local loopback VNC TCP port (`>= 5900`) for a running VM, if enabled.
+    fn vnc_port(&self, _vm_id: &str) -> Option<u16> {
+        None
+    }
+    /// Returns the live OS process ID for a running VM, if running.
+    fn pid(&self, _vm_id: &str) -> Option<u32> {
+        None
+    }
+    /// Returns the effective display presentation mode a running VM was launched with.
+    fn display_mode(&self, _vm_id: &str) -> DisplayWindowMode {
+        DisplayWindowMode::Embedded
     }
     fn command_preview(
         &self,

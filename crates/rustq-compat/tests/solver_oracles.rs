@@ -49,6 +49,7 @@ fn base_win11_vm() -> VmSpec {
         },
         guest_os: GuestOsProfile::Windows11,
         guest_resolution: Resolution::new(1920, 1080),
+        auto_guest_resolution: true,
         disk_size_gib: 64,
     }
 }

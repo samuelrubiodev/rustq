@@ -5,6 +5,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, CoreResult};
 
+fn default_true() -> bool {
+    true
+}
+
 /// Supported UI languages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -540,6 +544,7 @@ pub struct VmPresetValues {
     pub firmware: FirmwareMode,
     pub nic_model: NicModel,
     pub guest_resolution: Resolution,
+    pub auto_guest_resolution: bool,
     pub hyperv_enlightenments: bool,
 }
 
@@ -574,6 +579,7 @@ impl VmPreset {
                 firmware: FirmwareMode::Uefi,
                 nic_model: NicModel::VirtioNet,
                 guest_resolution: Resolution::new(1920, 1080),
+                auto_guest_resolution: true,
                 hyperv_enlightenments: false,
             },
             VmPreset::LinuxServer => VmPresetValues {
@@ -583,6 +589,7 @@ impl VmPreset {
                 firmware: FirmwareMode::Bios,
                 nic_model: NicModel::VirtioNet,
                 guest_resolution: Resolution::new(1280, 720),
+                auto_guest_resolution: true,
                 hyperv_enlightenments: false,
             },
             VmPreset::Windows => VmPresetValues {
@@ -592,6 +599,7 @@ impl VmPreset {
                 firmware: FirmwareMode::Uefi,
                 nic_model: NicModel::E1000,
                 guest_resolution: Resolution::new(1920, 1080),
+                auto_guest_resolution: true,
                 hyperv_enlightenments: true,
             },
             VmPreset::LightLab => VmPresetValues {
@@ -601,6 +609,7 @@ impl VmPreset {
                 firmware: FirmwareMode::Bios,
                 nic_model: NicModel::E1000,
                 guest_resolution: Resolution::new(1280, 720),
+                auto_guest_resolution: true,
                 hyperv_enlightenments: false,
             },
         }
@@ -705,12 +714,25 @@ pub enum VmRunState {
     Paused,
 }
 
+/// Where the guest VM graphical console is presented when running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DisplayWindowMode {
+    /// QEMU runs headless (`-display none`) and the console is rendered and controlled inside RustQ.
+    #[default]
+    Embedded,
+    /// QEMU opens its native host window (`sdl`/`gtk`/`cocoa`) alongside the embedded preview.
+    ExternalQemu,
+}
+
 /// Runtime metadata for a live QEMU process started by RustQ.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VmProcessInfo {
     pub vm_id: String,
     pub pid: u32,
     pub qmp_port: Option<u16>,
+    pub vnc_port: Option<u16>,
+    pub display_mode: DisplayWindowMode,
 }
 
 /// Secondary virtual data disk attached to a virtual machine.
@@ -770,6 +792,7 @@ pub struct CreateVmRequest {
     pub iso_path: Option<PathBuf>,
     pub accelerator: AcceleratorKind,
     pub guest_resolution: Resolution,
+    pub auto_guest_resolution: bool,
     pub storage_dir: PathBuf,
     pub firmware: FirmwareMode,
     pub boot_order: BootOrder,
@@ -802,6 +825,7 @@ impl CreateVmRequest {
             iso_path: self.iso_path.clone(),
             accelerator: self.accelerator,
             guest_resolution: self.guest_resolution,
+            auto_guest_resolution: self.auto_guest_resolution,
             extra_disks: Vec::new(),
             firmware: self.firmware,
             boot_order: self.boot_order,
@@ -829,6 +853,8 @@ pub struct VmSpec {
     pub iso_path: Option<PathBuf>,
     pub accelerator: AcceleratorKind,
     pub guest_resolution: Resolution,
+    #[serde(default = "default_true")]
+    pub auto_guest_resolution: bool,
     #[serde(default)]
     pub extra_disks: Vec<ExtraDiskSpec>,
     #[serde(default)]
@@ -935,6 +961,17 @@ pub enum QemuDetectionReport {
 pub enum StorageMode {
     Portable,
     Standard,
+}
+
+/// Target location where RustQ downloads and stores the managed portable QEMU runtime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum RuntimeInstallLocation {
+    /// Persistent per-user OS data directory (e.g. `%LOCALAPPDATA%\RustQ\runtime\qemu`).
+    #[default]
+    Persistent,
+    /// Portable directory next to the RustQ executable (e.g. `<exe_dir>\runtime\qemu`).
+    Portable,
 }
 
 /// Concrete directories resolved by the platform layer.

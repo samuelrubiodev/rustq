@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 pub mod compat_kb;
 pub mod installer;
 pub mod manifest;
@@ -299,11 +301,11 @@ echo ok
 }
 
 #[cfg(test)]
-mod phase4_settings_compat_tests {
+mod settings_compat_tests {
     use rustq_core::AppSettings;
 
     #[test]
-    fn legacy_settings_toml_defaults_phase4_fields() {
+    fn legacy_settings_toml_defaults_compat_fields() {
         let legacy_toml = r#"
 theme = "dark"
 language = "es"

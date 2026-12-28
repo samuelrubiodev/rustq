@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 pub mod domain;
 pub mod error;
 pub mod ports;
@@ -5,12 +7,12 @@ pub mod settings;
 
 pub use domain::{
     AcceleratorKind, AppDirectories, AppLanguage, Architecture, AssistMediaPolicy, BootOrder,
-    CpuModelPreset, CreateVmRequest, DiskFormat, DiskInfo, ExtraDiskSpec, FirmwareMode,
-    GUEST_RESOLUTION_PRESETS, GuestOsProfile, HostCapabilities, NetworkConfig, NetworkMode,
-    NicModel, OvmfFirmwarePaths, PortForwardRule, PortProtocol, QemuDetectionReport,
-    QemuInstallation, QemuSource, QemuTuningConfig, Resolution, RuntimeInstallPlan,
-    RuntimeInstallStage, SecurityConfig, StorageMode, ThemeMode, TpmModel, VmPreset,
-    VmPresetValues, VmProcessInfo, VmRunState, VmSnapshot, VmSpec, VmStatus,
+    CpuModelPreset, CreateVmRequest, DiskFormat, DiskInfo, DisplayWindowMode, ExtraDiskSpec,
+    FirmwareMode, GUEST_RESOLUTION_PRESETS, GuestOsProfile, HostCapabilities, NetworkConfig,
+    NetworkMode, NicModel, OvmfFirmwarePaths, PortForwardRule, PortProtocol, QemuDetectionReport,
+    QemuInstallation, QemuSource, QemuTuningConfig, Resolution, RuntimeInstallLocation,
+    RuntimeInstallPlan, RuntimeInstallStage, SecurityConfig, StorageMode, ThemeMode, TpmModel,
+    VmPreset, VmPresetValues, VmProcessInfo, VmRunState, VmSnapshot, VmSpec, VmStatus,
     WINDOW_RESOLUTION_PRESETS, WhpxIrqchipMode, format_bytes_human, slugify_vm_id, split_qemu_args,
 };
 pub use error::{CoreError, CoreResult};
@@ -80,6 +82,7 @@ mod tests {
             iso_path: None,
             accelerator: AcceleratorKind::Auto,
             guest_resolution: Resolution::new(1920, 1080),
+            auto_guest_resolution: true,
             extra_disks: Vec::new(),
             firmware: FirmwareMode::Bios,
             boot_order: BootOrder::DiskThenIso,
@@ -128,6 +131,7 @@ mod tests {
             iso_path: None,
             accelerator: AcceleratorKind::Auto,
             guest_resolution: Resolution::new(1920, 1080),
+            auto_guest_resolution: true,
             storage_dir: PathBuf::from("data/machines"),
             firmware: FirmwareMode::Uefi,
             boot_order: BootOrder::DiskThenIso,
@@ -286,5 +290,51 @@ mod tests {
                 "-no-reboot"
             ]
         );
+    }
+
+    #[test]
+    fn legacy_toml_without_auto_guest_resolution_defaults_to_true() {
+        let legacy_settings = r#"
+language = "es"
+theme = "dark"
+vm_storage_dir = "machines"
+auto_detect_qemu = true
+default_cpu_cores = 4
+default_memory_mib = 4096
+default_disk_size_gib = 40
+default_disk_format = "qcow2"
+preferred_accelerator = "auto"
+
+[window_resolution]
+width = 1280
+height = 800
+
+[guest_resolution]
+width = 1440
+height = 900
+"#;
+        let settings: AppSettings =
+            toml::from_str(legacy_settings).expect("legacy settings.toml must deserialize");
+        assert!(settings.auto_guest_resolution);
+        assert_eq!(settings.guest_resolution, Resolution::new(1440, 900));
+
+        let legacy_vm = r#"
+id = "legacy-vm"
+name = "Legacy VM"
+architecture = "x86_64"
+cpu_cores = 2
+memory_mib = 2048
+disk_path = "disk.qcow2"
+disk_format = "qcow2"
+disk_size_gib = 20
+accelerator = "auto"
+
+[guest_resolution]
+width = 1280
+height = 720
+"#;
+        let spec: VmSpec = toml::from_str(legacy_vm).expect("legacy vm.toml must deserialize");
+        assert!(spec.auto_guest_resolution);
+        assert_eq!(spec.guest_resolution, Resolution::new(1280, 720));
     }
 }

@@ -80,18 +80,23 @@ impl SwtpmProcess {
         }
 
         let args = Self::build_args(&state_dir, &socket_path);
-        let mut child = Command::new(swtpm_bin)
-            .args(&args)
+        let mut cmd = Command::new(swtpm_bin);
+        cmd.args(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|err| {
-                CoreError::Qemu(format!(
-                    "failed to launch swtpm TPM 2.0 emulator '{}': {err}",
-                    swtpm_bin.display()
-                ))
-            })?;
+            .stderr(Stdio::piped());
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        let mut child = cmd.spawn().map_err(|err| {
+            CoreError::Qemu(format!(
+                "failed to launch swtpm TPM 2.0 emulator '{}': {err}",
+                swtpm_bin.display()
+            ))
+        })?;
 
         let deadline = Instant::now() + Duration::from_secs(2);
         while Instant::now() < deadline {

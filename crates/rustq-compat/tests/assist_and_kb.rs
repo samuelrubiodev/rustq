@@ -99,17 +99,18 @@ fn qemu_no_tpm() -> QemuFacts {
 
 fn base_vm(guest_os: GuestOsProfile, memory_mib: u32, policy: AssistMediaPolicy) -> VmSpec {
     VmSpec {
-        id: "phase3-vm".to_string(),
-        name: "Phase 3 VM".to_string(),
+        id: "win11-assist-vm".to_string(),
+        name: "Win11 Assist VM".to_string(),
         architecture: Architecture::X86_64,
         cpu_cores: 4,
         memory_mib,
-        disk_path: PathBuf::from("machines/phase3-vm/disk.qcow2"),
+        disk_path: PathBuf::from("machines/win11-assist-vm/disk.qcow2"),
         disk_format: DiskFormat::Qcow2,
         disk_size_gib: 64,
         iso_path: Some(PathBuf::from("installer.iso")),
         accelerator: AcceleratorKind::Auto,
         guest_resolution: Resolution::new(1920, 1080),
+        auto_guest_resolution: true,
         extra_disks: Vec::new(),
         firmware: FirmwareMode::Uefi,
         boot_order: BootOrder::IsoThenDisk,

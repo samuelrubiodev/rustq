@@ -69,6 +69,11 @@ impl QmpClient {
         Self::execute(port, "system_powerdown").map(|_| ())
     }
 
+    /// Requests QEMU to flush virtual devices and exit cleanly (`quit`).
+    pub fn quit(port: u16) -> CoreResult<()> {
+        Self::execute(port, "quit").map(|_| ())
+    }
+
     /// Requests a guest system reset (`system_reset`).
     pub fn system_reset(port: u16) -> CoreResult<()> {
         Self::execute(port, "system_reset").map(|_| ())
@@ -166,6 +171,20 @@ fn extract_error_desc(resp: &str) -> Option<String> {
     None
 }
 
+/// Allocates an ephemeral loopback TCP port (`>= 5900`) on `127.0.0.1` for QEMU's local VNC server.
+///
+/// QEMU's `-vnc 127.0.0.1:<N>` listens on TCP port `5900 + N`, so ports below `5900` are rejected.
+pub fn allocate_vnc_port() -> Option<u16> {
+    for _ in 0..8 {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).ok()?;
+        let port = listener.local_addr().ok()?.port();
+        if port >= 5900 {
+            return Some(port);
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use std::thread;
@@ -236,6 +255,28 @@ mod tests {
 
         let err = QmpClient::system_powerdown(port).expect_err("should fail");
         assert!(err.to_string().contains("ACPI not supported"));
+        server.join().expect("server thread");
+    }
+
+    #[test]
+    fn qmp_client_quit_sends_quit_command() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind mock qmp");
+        let port = listener.local_addr().expect("addr").port();
+
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            writeln!(stream, "{{\"QMP\": {{}}}}").expect("greeting");
+            let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+            let mut line = String::new();
+            reader.read_line(&mut line).expect("cap");
+            writeln!(stream, "{{\"return\": {{}}}}").expect("cap resp");
+            line.clear();
+            reader.read_line(&mut line).expect("quit cmd");
+            assert!(line.contains("\"quit\""));
+            writeln!(stream, "{{\"return\": {{}}}}").expect("quit resp");
+        });
+
+        QmpClient::quit(port).expect("quit should succeed");
         server.join().expect("server thread");
     }
 }

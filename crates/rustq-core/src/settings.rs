@@ -2,8 +2,15 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::domain::{AcceleratorKind, AppLanguage, DiskFormat, Resolution, ThemeMode};
+use crate::domain::{
+    AcceleratorKind, AppLanguage, DiskFormat, DisplayWindowMode, Resolution,
+    RuntimeInstallLocation, ThemeMode,
+};
 use crate::error::{CoreError, CoreResult};
+
+fn default_true() -> bool {
+    true
+}
 
 /// Persistent user preferences stored in `settings.toml`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -17,6 +24,9 @@ pub struct AppSettings {
     pub window_resolution: Resolution,
     /// Preferred default display resolution for newly created guest VMs.
     pub guest_resolution: Resolution,
+    /// When enabled, dynamically fits the guest resolution to the console viewport via RFB resize.
+    #[serde(default = "default_true")]
+    pub auto_guest_resolution: bool,
     /// Root directory where virtual machine configurations and disks are stored.
     pub vm_storage_dir: PathBuf,
     /// Optional manually configured directory containing QEMU binaries.
@@ -39,6 +49,12 @@ pub struct AppSettings {
     /// When enabled alongside `advanced_mode`, runs `rustq-compat` in `PolicyMode::Strict`.
     #[serde(default)]
     pub strict_compat_policy: bool,
+    /// Where RustQ downloads and stores the managed portable QEMU runtime.
+    #[serde(default)]
+    pub runtime_install_location: RuntimeInstallLocation,
+    /// Where running VM consoles are presented (`embedded` inside RustQ or `external_qemu`).
+    #[serde(default)]
+    pub display_window_mode: DisplayWindowMode,
 }
 
 impl Default for AppSettings {
@@ -48,6 +64,7 @@ impl Default for AppSettings {
             theme: ThemeMode::Auto,
             window_resolution: Resolution::new(1280, 800),
             guest_resolution: Resolution::new(1920, 1080),
+            auto_guest_resolution: true,
             vm_storage_dir: PathBuf::from("data/machines"),
             manual_qemu_path: None,
             auto_detect_qemu: true,
@@ -58,6 +75,8 @@ impl Default for AppSettings {
             preferred_accelerator: AcceleratorKind::Auto,
             advanced_mode: false,
             strict_compat_policy: false,
+            runtime_install_location: RuntimeInstallLocation::Persistent,
+            display_window_mode: DisplayWindowMode::Embedded,
         }
     }
 }

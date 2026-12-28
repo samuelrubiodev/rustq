@@ -1,11 +1,15 @@
-use gpui::{Context, IntoElement, SharedString, div, prelude::*, px};
+use gpui::{Context, FontWeight, IntoElement, SharedString, div, prelude::*, px};
 use rustq_compat::{CpuTopology, CpuVendor};
-use rustq_core::{AcceleratorKind, Architecture, CpuModelPreset, VmSpec, WhpxIrqchipMode};
+use rustq_core::{
+    AcceleratorKind, Architecture, CpuModelPreset, GuestOsProfile, VmSpec, WhpxIrqchipMode,
+};
 
 use crate::app::RustQApp;
 use crate::compat_ui::render_decision_trace_panel;
 use crate::components::{
-    ButtonVariant, Tone, banner, button, icon, inspector_section_header, on_app, segmented_option,
+    ButtonVariant, TagTone, Tone, banner, compact_button, dropdown_option, dropdown_trigger, icon,
+    on_app, section_kicker, seg_inline, seg_inline_option, settings_list, settings_row,
+    settings_row_vertical, tactile_switch, tag,
 };
 use crate::theme::{ThemePalette, Tokens};
 
@@ -33,9 +37,16 @@ fn has_flag_sequence(args: &[String], tokens: &[&str]) -> bool {
             .any(|w| w.iter().map(String::as_str).eq(tokens.iter().copied()))
 }
 
-/// Renders the Advanced tab with Host CPU compatibility detection, visual QEMU parameter controls,
-/// interactive removable flag chips, one-click diagnostic quick fixes, live command preview,
-/// VM cloning, and danger zone.
+fn is_windows_guest(vm: &VmSpec) -> bool {
+    matches!(
+        vm.guest_os,
+        GuestOsProfile::Windows11 | GuestOsProfile::Windows10
+    )
+}
+
+/// Renders the Advanced tab with a compact neutral host CPU strip, a unified SettingsList
+/// (CPU dropdown, WHPX irqchip segmented control, Hyper-V tactile switch, extra QEMU args
+/// with quick-fix chips), collapsible QEMU command preview, VM cloning, and danger zone.
 pub fn render_advanced_tab(
     app: &RustQApp,
     vm: &VmSpec,
@@ -45,6 +56,7 @@ pub fn render_advanced_tab(
 ) -> impl IntoElement {
     let t = &app.translator;
     let tuning = &vm.qemu_tuning;
+    let is_windows = is_windows_guest(vm);
     let is_hybrid_host = matches!(app.host_facts.cpu.topology, CpuTopology::Hybrid { .. });
     let host_badge = host_cpu_badge_label(app.host_facts.arch, app.host_facts.cpu.vendor);
     let host_cpu_name = app
@@ -54,6 +66,7 @@ pub fn render_advanced_tab(
         .clone()
         .or_else(|| app.capabilities.cpu_model.clone())
         .unwrap_or_else(|| t.t("dashboard.adv_cpu_unknown").to_string());
+
     let resolution = app.resolve_compat(vm);
     let plan = &resolution.plan;
     let accel_flag = plan.accelerator.qemu_flag().unwrap_or("tcg");
@@ -63,6 +76,20 @@ pub fn render_advanced_tab(
         accel_flag.to_string()
     };
     let active_profile_summary = format!("-cpu {} · -accel {accel_summary}", plan.cpu.model);
+
+    let show_irqchip_row = cfg!(target_os = "windows")
+        || plan.accelerator == AcceleratorKind::Whpx
+        || tuning.whpx_irqchip != WhpxIrqchipMode::Auto;
+
+    let has_manual_overrides = tuning.cpu_model != CpuModelPreset::Auto
+        || tuning.whpx_irqchip != WhpxIrqchipMode::Auto
+        || !tuning.extra_args.is_empty();
+
+    let cpu_dropdown_label = if tuning.cpu_model == CpuModelPreset::Auto {
+        format!("Auto ({})", plan.cpu.model)
+    } else {
+        tuning.cpu_model.label().to_string()
+    };
 
     let cmd = build_qemu_preview(app, vm);
     let cmd_copy = cmd.clone();
@@ -94,613 +121,410 @@ pub fn render_advanced_tab(
     ];
 
     div()
-        .id("vm-advanced-scroll")
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
-        .p(px(24.0))
+        .w_full()
+        .max_w(px(780.0))
+        .p(px(4.0))
+        .pb(px(24.0))
+        .flex()
+        .flex_col()
+        .gap(px(16.0))
+        .when(is_running, |el| {
+            el.child(banner(
+                t.t("dashboard.adv_tuning_running_locked").to_string(),
+                Tone::Warning,
+                "icons/alert-triangle.svg",
+                theme,
+            ))
+        })
+        // 1. Neutral 1-line Host CPU Strip (no orange border)
         .child(
             div()
-                .max_w(px(760.0))
+                .w_full()
+                .px(px(14.0))
+                .py(px(10.0))
+                .rounded(px(10.0))
+                .bg(theme.sidebar_bg)
+                .border_1()
+                .border_color(theme.border)
                 .flex()
-                .flex_col()
-                .gap(px(20.0))
-                .when(is_running, |el| {
-                    el.child(banner(
-                        t.t("dashboard.adv_tuning_running_locked").to_string(),
-                        Tone::Warning,
-                        "icons/alert-triangle.svg",
+                .items_center()
+                .justify_between()
+                .gap(px(12.0))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .flex_1()
+                        .min_w_0()
+                        .child(icon("icons/cpu.svg", px(14.0), theme.text_secondary))
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(theme.text_primary)
+                                .min_w_0()
+                                .truncate()
+                                .child(host_cpu_name),
+                        )
+                        .child(if is_hybrid_host {
+                            tag(
+                                t.t("dashboard.adv_cpu_hybrid_badge").to_string(),
+                                TagTone::Warning,
+                                theme,
+                            )
+                        } else {
+                            tag(host_badge.to_string(), TagTone::Neutral, theme)
+                        })
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .text_color(theme.text_muted)
+                                .min_w_0()
+                                .truncate()
+                                .child(format!(
+                                    "{}: {active_profile_summary}",
+                                    t.t("ui.adv_host_auto_profile")
+                                )),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .when(!has_manual_overrides || is_running, |el| el.opacity(0.55))
+                        .child(compact_button(
+                            "adv-reset-tuning",
+                            t.t("ui.adv_reset_recommended").to_string(),
+                            Some("icons/refresh-cw.svg"),
+                            if has_manual_overrides && !is_running {
+                                ButtonVariant::SoftAccent
+                            } else {
+                                ButtonVariant::Secondary
+                            },
+                            theme,
+                            on_app(cx, move |this, cx| {
+                                if !is_running {
+                                    this.reset_vm_qemu_tuning(cx);
+                                }
+                            }),
+                        )),
+                ),
+        )
+        // 2. Unified SettingsList (4 rows)
+        .child(
+            settings_list(theme)
+                // Row 1: -cpu compact dropdown + inline option list
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(settings_row(
+                            t.t("ui.adv_cpu_title").to_string(),
+                            t.t("ui.adv_cpu_desc").to_string(),
+                            dropdown_trigger(
+                                "adv-cpu-dropdown",
+                                cpu_dropdown_label,
+                                app.adv_cpu_dropdown_open,
+                                is_running,
+                                theme,
+                                on_app(cx, move |this, cx| {
+                                    if !is_running {
+                                        this.toggle_adv_cpu_dropdown(cx);
+                                    }
+                                }),
+                            ),
+                            false,
+                            theme,
+                        ))
+                        .when(app.adv_cpu_dropdown_open && !is_running, |col| {
+                            col.child(
+                                div()
+                                    .px(px(14.0))
+                                    .py(px(8.0))
+                                    .bg(theme.control_bg)
+                                    .border_b_1()
+                                    .border_color(theme.border_subtle)
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.0))
+                                    .children(CpuModelPreset::ALL.into_iter().map(|preset| {
+                                        let label = if preset == CpuModelPreset::Auto {
+                                            format!("Auto ({})", plan.cpu.model)
+                                        } else {
+                                            preset.label().to_string()
+                                        };
+                                        let detail = match preset {
+                                            CpuModelPreset::Auto => {
+                                                t.t("ui.adv_host_auto_profile").to_string()
+                                            }
+                                            CpuModelPreset::Westmere => {
+                                                "SSE4.2 · POPCNT · AES-NI".to_string()
+                                            }
+                                            CpuModelPreset::SkylakeClient => {
+                                                "x86_64 modern".to_string()
+                                            }
+                                            CpuModelPreset::Haswell => {
+                                                "WHPX / AMD / Intel".to_string()
+                                            }
+                                            CpuModelPreset::Nehalem => "Legacy".to_string(),
+                                            CpuModelPreset::Max => "Accelerator max".to_string(),
+                                            CpuModelPreset::Host => {
+                                                "Passthrough (KVM/HVF)".to_string()
+                                            }
+                                            CpuModelPreset::Qemu64 => "Generic x86_64".to_string(),
+                                        };
+                                        dropdown_option(
+                                            SharedString::from(format!(
+                                                "adv-cpu-{}",
+                                                preset.label()
+                                            )),
+                                            label,
+                                            detail,
+                                            tuning.cpu_model == preset,
+                                            theme,
+                                            on_app(cx, move |this, cx| {
+                                                this.set_vm_cpu_model(preset, cx);
+                                                this.toggle_adv_cpu_dropdown(cx);
+                                            }),
+                                        )
+                                    })),
+                            )
+                        }),
+                )
+                // Row 2: WHPX kernel-irqchip segmented control
+                .when(show_irqchip_row, |list| {
+                    list.child(settings_row(
+                        t.t("ui.adv_irqchip_title").to_string(),
+                        t.t("ui.adv_irqchip_desc").to_string(),
+                        seg_inline(theme).children(
+                            [
+                                (WhpxIrqchipMode::Auto, "ui.adv_irqchip_auto"),
+                                (WhpxIrqchipMode::Off, "ui.adv_irqchip_off"),
+                                (WhpxIrqchipMode::On, "ui.adv_irqchip_on"),
+                            ]
+                            .into_iter()
+                            .map(|(mode, key)| {
+                                seg_inline_option(
+                                    SharedString::from(format!("adv-irqchip-{key}")),
+                                    t.t(key).to_string(),
+                                    tuning.whpx_irqchip == mode,
+                                    theme,
+                                    on_app(cx, move |this, cx| {
+                                        if !is_running {
+                                            this.set_vm_whpx_irqchip(mode, cx);
+                                        }
+                                    }),
+                                )
+                            }),
+                        ),
+                        false,
                         theme,
                     ))
                 })
+                // Row 3: Hyper-V enlightenments with contextual tag + standard tactile_switch
                 .child(
-                    // 1. Host CPU Detection & Compatibility Card
                     div()
-                        .rounded(Tokens::RADIUS_MD)
-                        .bg(theme.surface)
-                        .border_1()
-                        .border_color(if is_hybrid_host {
-                            theme.accent
-                        } else {
-                            theme.border
-                        })
-                        .p(px(16.0))
-                        .flex()
-                        .flex_col()
-                        .gap(px(10.0))
-                        .child(
+                        .when(!is_windows, |el| el.opacity(0.62))
+                        .child(settings_row(
+                            t.t("ui.adv_hyperv_title").to_string(),
+                            t.t("ui.adv_hyperv_desc").to_string(),
                             div()
                                 .flex()
                                 .items_center()
-                                .justify_between()
-                                .gap(px(12.0))
-                                .child(
+                                .gap(px(10.0))
+                                .child(if is_windows {
+                                    tag(
+                                        t.t("ui.adv_hyperv_recommended").to_string(),
+                                        TagTone::Accent,
+                                        theme,
+                                    )
+                                } else {
+                                    tag(
+                                        t.t("ui.adv_hyperv_windows_only").to_string(),
+                                        TagTone::Neutral,
+                                        theme,
+                                    )
+                                })
+                                .child(tactile_switch(
+                                    "adv-toggle-hyperv",
+                                    tuning.hyperv_enlightenments,
+                                    is_running || !is_windows,
+                                    theme,
+                                    on_app(cx, move |this, cx| {
+                                        if !is_running && is_windows {
+                                            this.toggle_vm_hyperv(cx);
+                                        }
+                                    }),
+                                )),
+                            false,
+                            theme,
+                        )),
+                )
+                // Row 4: Extra QEMU arguments (vertical) + quick-fix chips
+                .child(settings_row_vertical(
+                    t.t("ui.adv_extra_args_title").to_string(),
+                    t.t("ui.adv_extra_args_desc").to_string(),
+                    None,
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(10.0))
+                        .when(!extra_args.is_empty(), |col| {
+                            col.child(
+                                div()
+                                    .p(px(8.0))
+                                    .rounded(Tokens::RADIUS_SM)
+                                    .bg(theme.control_bg)
+                                    .border_1()
+                                    .border_color(theme.border_subtle)
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap(px(6.0))
+                                    .children(extra_args.iter().enumerate().map(|(idx, arg)| {
+                                        let arg_text = arg.clone();
+                                        div()
+                                            .id(SharedString::from(format!("adv-extra-arg-{idx}")))
+                                            .px(px(8.0))
+                                            .py(px(3.0))
+                                            .rounded(px(5.0))
+                                            .bg(theme.surface)
+                                            .border_1()
+                                            .border_color(theme.border)
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(5.0))
+                                            .text_size(px(11.0))
+                                            .text_color(theme.text_primary)
+                                            .when(!is_running, |el| el.cursor_pointer())
+                                            .child(arg_text)
+                                            .when(!is_running, |el| {
+                                                el.child(icon(
+                                                    "icons/x.svg",
+                                                    px(10.0),
+                                                    theme.text_muted,
+                                                ))
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.remove_vm_extra_qemu_arg(idx, cx);
+                                                }))
+                                            })
+                                    })),
+                            )
+                        })
+                        .when(!is_running, |col| {
+                            col.child(div().flex().flex_wrap().gap(px(6.0)).children(
+                                quick_fixes.into_iter().map(|(id_slug, key, tokens)| {
+                                    let active = has_flag_sequence(&extra_args, tokens);
+                                    let owned_tokens: Vec<String> =
+                                        tokens.iter().map(|s| (*s).to_string()).collect();
                                     div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(8.0))
-                                        .child(icon("icons/cpu.svg", px(15.0), theme.accent))
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                .text_color(theme.text_primary)
-                                                .child(
-                                                    t.t("dashboard.adv_cpu_card_title").to_string(),
-                                                ),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .px(px(8.0))
-                                        .py(px(3.0))
-                                        .rounded(px(999.0))
-                                        .bg(if is_hybrid_host {
-                                            theme.warning_subtle
+                                        .id(SharedString::from(format!("adv-quick-{id_slug}")))
+                                        .px(px(9.0))
+                                        .py(px(4.0))
+                                        .rounded(px(6.0))
+                                        .bg(if active {
+                                            theme.accent_subtle
                                         } else {
                                             theme.control_bg
                                         })
                                         .border_1()
-                                        .border_color(if is_hybrid_host {
-                                            theme.warning
+                                        .border_color(if active {
+                                            theme.accent_border
                                         } else {
                                             theme.border
                                         })
-                                        .text_size(px(10.5))
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(if is_hybrid_host {
-                                            theme.warning
+                                        .text_size(px(11.0))
+                                        .font_weight(if active {
+                                            FontWeight::SEMIBOLD
+                                        } else {
+                                            FontWeight::MEDIUM
+                                        })
+                                        .text_color(if active {
+                                            theme.accent
                                         } else {
                                             theme.text_secondary
                                         })
-                                        .child(if is_hybrid_host {
-                                            t.t("dashboard.adv_cpu_hybrid_badge").to_string()
-                                        } else {
-                                            format!(
-                                                "{}: {}",
-                                                t.t("dashboard.adv_cpu_standard_badge"),
-                                                host_badge
-                                            )
+                                        .cursor_pointer()
+                                        .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+                                        .child(format!(
+                                            "{} {}",
+                                            if active { "✓" } else { "+" },
+                                            t.t(key)
+                                        ))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.toggle_quick_qemu_flag(owned_tokens.clone(), cx);
+                                        }))
+                                }),
+                            ))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .child(
+                                        div().flex_1().min_w_0().child(app.qemu_arg_input.clone()),
+                                    )
+                                    .child(compact_button(
+                                        "adv-add-qemu-arg",
+                                        t.t("dashboard.adv_extra_args_add").to_string(),
+                                        Some("icons/plus.svg"),
+                                        ButtonVariant::Secondary,
+                                        theme,
+                                        on_app(cx, |this, cx| {
+                                            this.add_vm_extra_qemu_args_from_input(cx);
                                         }),
-                                ),
-                        )
+                                    )),
+                            )
+                        }),
+                    true,
+                    theme,
+                )),
+        )
+        // 3. Collapsible Resulting QEMU Command card (zero QMP jargon)
+        .child(
+            div()
+                .w_full()
+                .rounded(px(10.0))
+                .bg(theme.sidebar_bg)
+                .border_1()
+                .border_color(theme.border)
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .id("adv-toggle-cmd-row")
+                        .px(px(14.0))
+                        .py(px(10.0))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(10.0))
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover_bg))
                         .child(
                             div()
-                                .text_sm()
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(theme.text_primary)
-                                .child(host_cpu_name),
-                        )
-                        .child(
-                            div()
-                                .px(px(10.0))
-                                .py(px(7.0))
-                                .rounded(Tokens::RADIUS_SM)
-                                .bg(theme.control_bg)
-                                .border_1()
-                                .border_color(theme.border_subtle)
                                 .flex()
-                                .flex_wrap()
                                 .items_center()
                                 .gap(px(8.0))
+                                .child(icon(
+                                    if app.show_vm_command {
+                                        "icons/chevron-down.svg"
+                                    } else {
+                                        "icons/chevron-right.svg"
+                                    },
+                                    px(13.0),
+                                    theme.text_muted,
+                                ))
                                 .child(
                                     div()
-                                        .text_size(px(11.0))
-                                        .text_color(theme.text_muted)
-                                        .child(t.t("dashboard.adv_cpu_auto_summary").to_string()),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(11.0))
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(theme.accent)
-                                        .child(active_profile_summary),
+                                        .text_xs()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(theme.text_primary)
+                                        .child(t.t("ui.adv_cmd_title").to_string()),
                                 ),
-                        ),
-                )
-                .child(
-                    // 2. Visual QEMU Parameters Studio Card
-                    div()
-                        .rounded(Tokens::RADIUS_MD)
-                        .bg(theme.surface)
-                        .border_1()
-                        .border_color(theme.border)
-                        .overflow_hidden()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            // Card header
-                            div()
-                                .px(px(16.0))
-                                .py(px(12.0))
-                                .border_b_1()
-                                .border_color(theme.border_subtle)
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .gap(px(12.0))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(8.0))
-                                        .child(icon("icons/sliders.svg", px(14.0), theme.accent))
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                .text_color(theme.text_primary)
-                                                .child(
-                                                    t.t("dashboard.adv_tuning_title").to_string(),
-                                                ),
-                                        ),
-                                )
-                                .when(!is_running, |row| {
-                                    row.child(button(
-                                        "adv-reset-tuning",
-                                        t.t("dashboard.adv_reset_tuning").to_string(),
-                                        Some("icons/refresh-cw.svg"),
-                                        ButtonVariant::Ghost,
-                                        theme,
-                                        on_app(cx, |this, cx| this.reset_vm_qemu_tuning(cx)),
-                                    ))
-                                }),
                         )
-                        .child(
-                            div()
-                                .p(px(16.0))
-                                .flex()
-                                .flex_col()
-                                .gap(px(16.0))
-                                .child(
-                                    // CPU Model selector
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .gap(px(7.0))
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .font_weight(gpui::FontWeight::MEDIUM)
-                                                .text_color(theme.text_secondary)
-                                                .child(
-                                                    t.t("dashboard.adv_cpu_model_label")
-                                                        .to_string(),
-                                                ),
-                                        )
-                                        .child(div().flex().flex_wrap().gap(px(6.0)).children(
-                                            CpuModelPreset::ALL.into_iter().map(|preset| {
-                                                segmented_option(
-                                                    SharedString::from(format!(
-                                                        "adv-cpu-{}",
-                                                        preset.label()
-                                                    )),
-                                                    preset.label().to_string(),
-                                                    tuning.cpu_model == preset,
-                                                    theme,
-                                                    on_app(cx, move |this, cx| {
-                                                        if !is_running {
-                                                            this.set_vm_cpu_model(preset, cx);
-                                                        }
-                                                    }),
-                                                )
-                                            }),
-                                        ))
-                                        .child(
-                                            div()
-                                                .text_size(px(11.0))
-                                                .text_color(theme.text_muted)
-                                                .child(
-                                                    t.t("dashboard.adv_cpu_model_hint").to_string(),
-                                                ),
-                                        ),
-                                )
-                                .child(div().w_full().h(px(1.0)).bg(theme.border_subtle))
-                                .child(
-                                    // WHPX kernel-irqchip & Hyper-V enlightenments
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .gap(px(12.0))
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .flex_col()
-                                                .gap(px(6.0))
-                                                .child(
-                                                    div()
-                                                        .text_xs()
-                                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                                        .text_color(theme.text_secondary)
-                                                        .child(
-                                                            t.t("dashboard.adv_whpx_irqchip_label")
-                                                                .to_string(),
-                                                        ),
-                                                )
-                                                .child(
-                                                    div().flex().flex_wrap().gap(px(6.0)).children(
-                                                        [
-                                                            (
-                                                                WhpxIrqchipMode::Auto,
-                                                                "dashboard.adv_whpx_auto",
-                                                            ),
-                                                            (
-                                                                WhpxIrqchipMode::Off,
-                                                                "dashboard.adv_whpx_off",
-                                                            ),
-                                                            (
-                                                                WhpxIrqchipMode::On,
-                                                                "dashboard.adv_whpx_on",
-                                                            ),
-                                                        ]
-                                                        .into_iter()
-                                                        .map(|(mode, key)| {
-                                                            segmented_option(
-                                                                SharedString::from(format!(
-                                                                    "adv-irqchip-{key}"
-                                                                )),
-                                                                t.t(key).to_string(),
-                                                                tuning.whpx_irqchip == mode,
-                                                                theme,
-                                                                on_app(cx, move |this, cx| {
-                                                                    if !is_running {
-                                                                        this.set_vm_whpx_irqchip(
-                                                                            mode, cx,
-                                                                        );
-                                                                    }
-                                                                }),
-                                                            )
-                                                        }),
-                                                    ),
-                                                ),
-                                        )
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .justify_between()
-                                                .gap(px(12.0))
-                                                .px(px(12.0))
-                                                .py(px(10.0))
-                                                .rounded(Tokens::RADIUS_SM)
-                                                .bg(theme.control_bg)
-                                                .border_1()
-                                                .border_color(if tuning.hyperv_enlightenments {
-                                                    theme.accent
-                                                } else {
-                                                    theme.border_subtle
-                                                })
-                                                .child(
-                                                    div()
-                                                        .flex()
-                                                        .flex_col()
-                                                        .gap(px(2.0))
-                                                        .child(
-                                                            div()
-                                                                .text_xs()
-                                                                .font_weight(
-                                                                    gpui::FontWeight::MEDIUM,
-                                                                )
-                                                                .text_color(theme.text_primary)
-                                                                .child(
-                                                                    t.t("dashboard.adv_hyperv_label")
-                                                                        .to_string(),
-                                                                ),
-                                                        )
-                                                        .child(
-                                                            div()
-                                                                .text_size(px(11.0))
-                                                                .text_color(
-                                                                    if tuning.hyperv_enlightenments
-                                                                    {
-                                                                        theme.accent
-                                                                    } else {
-                                                                        theme.text_muted
-                                                                    },
-                                                                )
-                                                                .child(
-                                                                    if tuning.hyperv_enlightenments
-                                                                    {
-                                                                        t.t("dashboard.adv_hyperv_on")
-                                                                            .to_string()
-                                                                    } else {
-                                                                        t.t("dashboard.adv_hyperv_off")
-                                                                            .to_string()
-                                                                    },
-                                                                ),
-                                                        ),
-                                                )
-                                                .child(segmented_option(
-                                                    "adv-toggle-hyperv",
-                                                    if tuning.hyperv_enlightenments {
-                                                        "ON"
-                                                    } else {
-                                                        "OFF"
-                                                    },
-                                                    tuning.hyperv_enlightenments,
-                                                    theme,
-                                                    on_app(cx, move |this, cx| {
-                                                        if !is_running {
-                                                            this.toggle_vm_hyperv(cx);
-                                                        }
-                                                    }),
-                                                )),
-                                        ),
-                                )
-                                .child(div().w_full().h(px(1.0)).bg(theme.border_subtle))
-                                .child(
-                                    // Extra QEMU arguments: visual chips + 1-click quick fixes + input
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .gap(px(10.0))
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .font_weight(gpui::FontWeight::MEDIUM)
-                                                .text_color(theme.text_secondary)
-                                                .child(
-                                                    t.t("dashboard.adv_extra_args_label")
-                                                        .to_string(),
-                                                ),
-                                        )
-                                        .child(if extra_args.is_empty() {
-                                            div()
-                                                .px(px(12.0))
-                                                .py(px(10.0))
-                                                .rounded(Tokens::RADIUS_SM)
-                                                .bg(theme.control_bg)
-                                                .border_1()
-                                                .border_color(theme.border_subtle)
-                                                .text_xs()
-                                                .text_color(theme.text_muted)
-                                                .child(
-                                                    t.t("dashboard.adv_extra_args_empty")
-                                                        .to_string(),
-                                                )
-                                                .into_any_element()
-                                        } else {
-                                            div()
-                                                .p(px(10.0))
-                                                .rounded(Tokens::RADIUS_SM)
-                                                .bg(theme.control_bg)
-                                                .border_1()
-                                                .border_color(theme.border_subtle)
-                                                .flex()
-                                                .flex_wrap()
-                                                .gap(px(6.0))
-                                                .children(extra_args.iter().enumerate().map(
-                                                    |(idx, arg)| {
-                                                        let is_flag = arg.starts_with('-');
-                                                        div()
-                                                            .id(SharedString::from(format!(
-                                                                "adv-arg-chip-{idx}"
-                                                            )))
-                                                            .px(px(9.0))
-                                                            .py(px(4.0))
-                                                            .rounded(px(999.0))
-                                                            .bg(theme.surface_elevated)
-                                                            .border_1()
-                                                            .border_color(if is_flag {
-                                                                theme.accent
-                                                            } else {
-                                                                theme.border_strong
-                                                            })
-                                                            .flex()
-                                                            .items_center()
-                                                            .gap(px(6.0))
-                                                            .child(
-                                                                div()
-                                                                    .text_size(px(11.0))
-                                                                    .font_weight(if is_flag {
-                                                                        gpui::FontWeight::SEMIBOLD
-                                                                    } else {
-                                                                        gpui::FontWeight::NORMAL
-                                                                    })
-                                                                    .text_color(if is_flag {
-                                                                        theme.accent
-                                                                    } else {
-                                                                        theme.text_primary
-                                                                    })
-                                                                    .child(arg.clone()),
-                                                            )
-                                                            .when(!is_running, |chip| {
-                                                                chip.cursor_pointer()
-                                                                    .hover(move |s| s.bg(hover_bg))
-                                                                    .child(
-                                                                        div()
-                                                                            .text_size(px(11.0))
-                                                                            .text_color(
-                                                                                theme.text_muted,
-                                                                            )
-                                                                            .child("×"),
-                                                                    )
-                                                                    .on_click(cx.listener(
-                                                                        move |this, _, _, cx| {
-                                                                            this.remove_vm_extra_qemu_arg(
-                                                                                idx, cx,
-                                                                            );
-                                                                        },
-                                                                    ))
-                                                            })
-                                                    },
-                                                ))
-                                                .into_any_element()
-                                        })
-                                        .when(!is_running, |col| {
-                                            col.child(
-                                                // Quick-fix diagnostic chips
-                                                div()
-                                                    .flex()
-                                                    .flex_col()
-                                                    .gap(px(6.0))
-                                                    .child(
-                                                        div()
-                                                            .text_size(px(11.0))
-                                                            .text_color(theme.text_muted)
-                                                            .child(
-                                                                t.t("dashboard.adv_quick_fixes_label")
-                                                                    .to_string(),
-                                                            ),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .flex()
-                                                            .flex_wrap()
-                                                            .gap(px(6.0))
-                                                            .children(quick_fixes.into_iter().map(
-                                                                |(id_slug, key, tokens)| {
-                                                                    let active = has_flag_sequence(
-                                                                        &extra_args,
-                                                                        tokens,
-                                                                    );
-                                                                    let owned_tokens: Vec<String> =
-                                                                        tokens
-                                                                            .iter()
-                                                                            .map(|s| {
-                                                                                (*s).to_string()
-                                                                            })
-                                                                            .collect();
-                                                                    div()
-                                                                        .id(SharedString::from(
-                                                                            format!(
-                                                                                "adv-quick-{id_slug}"
-                                                                            ),
-                                                                        ))
-                                                                        .px(px(10.0))
-                                                                        .py(px(5.0))
-                                                                        .rounded(Tokens::RADIUS_SM)
-                                                                        .bg(if active {
-                                                                            theme.accent_subtle
-                                                                        } else {
-                                                                            theme.control_bg
-                                                                        })
-                                                                        .border_1()
-                                                                        .border_color(if active {
-                                                                            theme.accent
-                                                                        } else {
-                                                                            theme.border
-                                                                        })
-                                                                        .text_size(px(11.0))
-                                                                        .font_weight(if active {
-                                                                            gpui::FontWeight::SEMIBOLD
-                                                                        } else {
-                                                                            gpui::FontWeight::MEDIUM
-                                                                        })
-                                                                        .text_color(if active {
-                                                                            theme.accent
-                                                                        } else {
-                                                                            theme.text_secondary
-                                                                        })
-                                                                        .cursor_pointer()
-                                                                        .hover(move |s| {
-                                                                            s.bg(hover_bg)
-                                                                                .text_color(
-                                                                                    hover_fg,
-                                                                                )
-                                                                        })
-                                                                        .child(format!(
-                                                                            "{} {}",
-                                                                            if active {
-                                                                                "✓"
-                                                                            } else {
-                                                                                "+"
-                                                                            },
-                                                                            t.t(key)
-                                                                        ))
-                                                                        .on_click(cx.listener(
-                                                                            move |this, _, _, cx| {
-                                                                                this.toggle_quick_qemu_flag(
-                                                                                    owned_tokens
-                                                                                        .clone(),
-                                                                                    cx,
-                                                                                );
-                                                                            },
-                                                                        ))
-                                                                },
-                                                            )),
-                                                    ),
-                                            )
-                                            .child(
-                                                // Inline add custom argument bar
-                                                div()
-                                                    .flex()
-                                                    .items_center()
-                                                    .gap(px(8.0))
-                                                    .child(
-                                                        div()
-                                                            .flex_1()
-                                                            .min_w_0()
-                                                            .child(app.qemu_arg_input.clone()),
-                                                    )
-                                                    .child(button(
-                                                        "adv-add-qemu-arg",
-                                                        t.t("dashboard.adv_extra_args_add")
-                                                            .to_string(),
-                                                        Some("icons/plus.svg"),
-                                                        ButtonVariant::Primary,
-                                                        theme,
-                                                        on_app(cx, |this, cx| {
-                                                            this.add_vm_extra_qemu_args_from_input(
-                                                                cx,
-                                                            );
-                                                        }),
-                                                    )),
-                                            )
-                                        }),
-                                ),
-                        ),
-                )
-                .child(
-                    // 3. Resulting QEMU Command Preview
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.0))
-                        .child(inspector_section_header(
-                            t.t("dashboard.view_command").to_string(),
-                            theme,
-                        ))
-                        .child(
-                            div()
-                                .p(px(14.0))
-                                .rounded(Tokens::RADIUS_MD)
-                                .bg(theme.terminal_bg)
-                                .border_1()
-                                .border_color(theme.border)
-                                .text_xs()
-                                .text_color(theme.text_secondary)
-                                .child(cmd),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(10.5))
-                                .text_color(theme.text_muted)
-                                .child(t.t("compat.qmp_dynamic_note").to_string()),
-                        )
-                        .child(div().flex().child(button(
+                        .child(compact_button(
                             "adv-copy-cmd",
-                            t.t("dashboard.action_copy").to_string(),
+                            t.t("ui.adv_copy").to_string(),
                             Some("icons/copy.svg"),
                             ButtonVariant::Secondary,
                             theme,
@@ -712,57 +536,68 @@ pub fn render_advanced_tab(
                                     cx,
                                 );
                             }),
-                        ))),
-                )
-                .when(app.saved_settings.advanced_mode, |el| {
-                    el.child(render_decision_trace_panel(
-                        &resolution,
-                        app.show_decision_trace,
-                        theme,
-                        t,
-                        cx,
-                    ))
-                })
-                .child(
-                    // 4. Clone VM
-                    div()
-                        .pt(px(12.0))
-                        .border_t_1()
-                        .border_color(theme.border)
-                        .flex()
-                        .flex_col()
-                        .gap(px(10.0))
-                        .child(inspector_section_header(
-                            t.t("dashboard.section_clone_vm").to_string(),
-                            theme,
                         ))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(theme.text_secondary)
-                                .child(t.t("dashboard.clone_vm_desc").to_string()),
-                        )
-                        .when(is_running, |el| {
-                            el.child(banner(
-                                t.t("dashboard.clone_vm_running_warning").to_string(),
-                                Tone::Warning,
-                                "icons/alert-triangle.svg",
-                                theme,
-                            ))
-                        })
-                        .when(!is_running, |el| {
-                            el.child(
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.toggle_vm_command(cx);
+                        })),
+                )
+                .when(app.show_vm_command, |card| {
+                    card.child(
+                        div()
+                            .px(px(14.0))
+                            .py(px(12.0))
+                            .bg(theme.terminal_bg)
+                            .border_t_1()
+                            .border_color(theme.border_subtle)
+                            .text_xs()
+                            .text_color(theme.terminal_fg)
+                            .child(cmd),
+                    )
+                }),
+        )
+        .when(
+            app.saved_settings.advanced_mode && app.show_decision_trace,
+            |el| {
+                el.child(render_decision_trace_panel(
+                    &resolution,
+                    app.show_decision_trace,
+                    theme,
+                    t,
+                    cx,
+                ))
+            },
+        )
+        // 4. Clone VM & Danger Zone in clean SettingsList
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(section_kicker(
+                    t.t("dashboard.section_clone_vm").to_string(),
+                    theme,
+                ))
+                .child(
+                    settings_list(theme)
+                        .child(settings_row(
+                            t.t("dashboard.section_clone_vm").to_string(),
+                            t.t("dashboard.clone_vm_desc").to_string(),
+                            if is_running {
+                                tag(
+                                    t.t("dashboard.status_running").to_string(),
+                                    TagTone::Warning,
+                                    theme,
+                                )
+                                .into_any_element()
+                            } else {
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap(px(10.0))
+                                    .gap(px(8.0))
                                     .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .child(app.clone_vm_name_input.clone()),
+                                        div().w(px(180.0)).child(app.clone_vm_name_input.clone()),
                                     )
-                                    .child(button(
+                                    .child(compact_button(
                                         "adv-clone-vm",
                                         t.t("dashboard.action_clone_vm").to_string(),
                                         Some("icons/plus-square.svg"),
@@ -771,58 +606,55 @@ pub fn render_advanced_tab(
                                         on_app(cx, |this, cx| {
                                             this.clone_selected_vm(cx);
                                         }),
-                                    )),
-                            )
-                        }),
-                )
-                .child(
-                    // 5. Danger Zone
-                    div()
-                        .pt(px(12.0))
-                        .border_t_1()
-                        .border_color(theme.border)
-                        .flex()
-                        .flex_col()
-                        .gap(px(10.0))
-                        .child(inspector_section_header(
-                            t.t("dashboard.danger_zone").to_string(),
+                                    ))
+                                    .into_any_element()
+                            },
+                            false,
                             theme,
                         ))
-                        .child(if confirming {
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(10.0))
-                                .child(button(
-                                    "adv-confirm-delete",
-                                    t.t("dashboard.action_confirm_delete").to_string(),
+                        .child(settings_row(
+                            t.t("dashboard.delete_vm").to_string(),
+                            t.t("dashboard.delete_vm_hint").to_string(),
+                            if confirming {
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .child(compact_button(
+                                        "adv-del-confirm",
+                                        t.t("dashboard.confirm_delete").to_string(),
+                                        Some("icons/trash.svg"),
+                                        ButtonVariant::Danger,
+                                        theme,
+                                        on_app(cx, move |this, cx| {
+                                            this.confirm_delete_vm(vm_id_confirm.clone(), cx);
+                                        }),
+                                    ))
+                                    .child(compact_button(
+                                        "adv-del-cancel",
+                                        t.t("ui.adv_cancel").to_string(),
+                                        None,
+                                        ButtonVariant::Ghost,
+                                        theme,
+                                        on_app(cx, |this, cx| this.cancel_delete_vm(cx)),
+                                    ))
+                                    .into_any_element()
+                            } else {
+                                compact_button(
+                                    "adv-del-request",
+                                    t.t("dashboard.delete_vm").to_string(),
                                     Some("icons/trash.svg"),
-                                    ButtonVariant::Danger,
+                                    ButtonVariant::DangerGhost,
                                     theme,
                                     on_app(cx, move |this, cx| {
-                                        this.confirm_delete_vm(vm_id_confirm.clone(), cx);
+                                        this.request_delete_vm(vm_id.clone(), cx);
                                     }),
-                                ))
-                                .child(button(
-                                    "adv-cancel-delete",
-                                    t.t("dashboard.action_cancel").to_string(),
-                                    None,
-                                    ButtonVariant::Secondary,
-                                    theme,
-                                    on_app(cx, |this, cx| this.cancel_delete_vm(cx)),
-                                ))
-                        } else {
-                            div().flex().child(button(
-                                "adv-request-delete",
-                                t.t("dashboard.action_delete_vm").to_string(),
-                                Some("icons/trash.svg"),
-                                ButtonVariant::Danger,
-                                theme,
-                                on_app(cx, move |this, cx| {
-                                    this.request_delete_vm(vm_id.clone(), cx);
-                                }),
-                            ))
-                        }),
+                                )
+                                .into_any_element()
+                            },
+                            true,
+                            theme,
+                        )),
                 ),
         )
 }

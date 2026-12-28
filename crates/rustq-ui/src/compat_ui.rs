@@ -2,12 +2,15 @@ use std::collections::HashSet;
 
 use gpui::{Context, IntoElement, SharedString, div, prelude::*, px};
 use rustq_compat::{
-    AuxMediaPlan, CauseCertainty, CompatActionKind, CompatDiagnostic, CompatResolution,
-    DetectedIsoOs, DiagnosedCause, DiagnosisReport, DiagnosticSeverity, FirmwarePlan, IsoFacts,
-    IsoInspectionConfidence, LaunchReadiness, PolicyMode, QemuFacts, RecoveryMutation,
-    RecoverySession, TpmBackendBits, sanitize_logs_for_issue,
+    AcceleratorContract, AuxMediaPlan, CauseCertainty, CompatActionKind, CompatDiagnostic,
+    CompatResolution, DetectedIsoOs, DeviceBits, DiagnosedCause, DiagnosisReport,
+    DiagnosticSeverity, FirmwareArtifact, FirmwareDeliveryBits, FirmwarePlan, IsoFacts,
+    IsoInspectionConfidence, LaunchReadiness, PolicyMode, ProbeCompleteness, QemuFacts,
+    RecoveryMutation, RecoverySession, TpmBackendBits, sanitize_logs_for_issue,
 };
-use rustq_core::{AcceleratorKind, AppSettings, GuestOsProfile, WhpxIrqchipMode};
+use rustq_core::{
+    AcceleratorKind, AppSettings, Architecture, AssistMediaPolicy, GuestOsProfile, WhpxIrqchipMode,
+};
 
 use crate::app::{ActiveRecoveryTrial, RecoveryTrialState, RustQApp};
 use crate::components::{ButtonVariant, Tone, button, icon, on_app};
@@ -158,6 +161,102 @@ pub fn tpm_probe_badge(qemu: &QemuFacts, t: &Translator) -> (String, Tone) {
         }
     } else {
         (t.t("compat.tpm_unavailable").to_string(), Tone::Warning)
+    }
+}
+
+/// Probed host/QEMU availability for the Hardware security switches (`UEFI`, `TPM 2.0`, `SecureBoot`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HardwareSecurityCapabilities {
+    pub uefi_available: bool,
+    pub uefi_reason: Option<String>,
+    pub tpm_available: bool,
+    pub tpm_reason: Option<String>,
+    pub secure_boot_available: bool,
+    pub secure_boot_reason: Option<String>,
+}
+
+/// Evaluates whether `UEFI (OVMF)`, `TPM 2.0`, and `SecureBoot` can actually be enabled on the
+/// active host/QEMU/accelerator combination, returning concise localized reasons when unavailable.
+pub fn hardware_security_capabilities(
+    qemu: &QemuFacts,
+    arch: Architecture,
+    effective_accel: AcceleratorKind,
+    guest_os: GuestOsProfile,
+    win11_assist: AssistMediaPolicy,
+    t: &Translator,
+) -> HardwareSecurityCapabilities {
+    let contract = AcceleratorContract::for_kind(effective_accel);
+    let is_fallback = qemu.completeness == ProbeCompleteness::FallbackOnly;
+
+    let fw_compatible_delivery = |fw: &FirmwareArtifact| {
+        (contract.supports_split_pflash
+            && fw
+                .delivery_modes
+                .contains(FirmwareDeliveryBits::SPLIT_PFLASH))
+            || fw
+                .delivery_modes
+                .contains(FirmwareDeliveryBits::COMBINED_BIOS)
+    };
+
+    let uefi_available = is_fallback
+        || qemu.firmwares.iter().any(|fw| {
+            fw.arch == arch
+                && (!fw.requires_smm || contract.supports_smm)
+                && fw_compatible_delivery(fw)
+        });
+    let uefi_reason = (!uefi_available).then(|| t.t("dashboard.hw_unavailable").to_string());
+
+    let tpm_available = if is_fallback {
+        false
+    } else {
+        let tpmdev_ok = !qemu.probe_succeeded("-tpmdev help")
+            || qemu.tpm_backends.contains(TpmBackendBits::EMULATOR);
+        let devices_probed =
+            qemu.probe_succeeded("-device help") && qemu.devices != DeviceBits::EMPTY;
+        let has_tpm_device = match arch {
+            Architecture::X86_64 => {
+                qemu.devices.contains(DeviceBits::TPM_CRB)
+                    || qemu.devices.contains(DeviceBits::TPM_TIS)
+            }
+            Architecture::Aarch64 => qemu.devices.contains(DeviceBits::TPM_TIS_DEVICE),
+        };
+        qemu.swtpm.is_some() && tpmdev_ok && (!devices_probed || has_tpm_device)
+    };
+    let tpm_reason = (!tpm_available).then(|| {
+        if guest_os == GuestOsProfile::Windows11 && win11_assist != AssistMediaPolicy::Disable {
+            t.t("dashboard.hw_tpm_win11_assist").to_string()
+        } else {
+            t.t("dashboard.hw_tpm_unavailable").to_string()
+        }
+    });
+
+    let secure_boot_available = if effective_accel == AcceleratorKind::Whpx {
+        false
+    } else if is_fallback {
+        true
+    } else {
+        qemu.firmwares.iter().any(|fw| {
+            fw.arch == arch
+                && fw.secure_boot
+                && (!fw.requires_smm || contract.supports_smm)
+                && fw_compatible_delivery(fw)
+        })
+    };
+    let secure_boot_reason = (!secure_boot_available).then(|| {
+        if effective_accel == AcceleratorKind::Whpx {
+            t.t("dashboard.hw_secboot_whpx_unsupported").to_string()
+        } else {
+            t.t("dashboard.hw_unavailable").to_string()
+        }
+    });
+
+    HardwareSecurityCapabilities {
+        uefi_available,
+        uefi_reason,
+        tpm_available,
+        tpm_reason,
+        secure_boot_available,
+        secure_boot_reason,
     }
 }
 
@@ -1459,6 +1558,7 @@ mod tests {
             iso_path: None,
             accelerator: AcceleratorKind::Auto,
             guest_resolution: Resolution::new(1280, 720),
+            auto_guest_resolution: true,
             extra_disks: Vec::new(),
             firmware: FirmwareMode::Uefi,
             boot_order: BootOrder::DiskThenIso,
@@ -1525,5 +1625,120 @@ mod tests {
             short_os_label(GuestOsProfile::Windows11, Some(&win11_iso), &t_es),
             "Windows 11"
         );
+    }
+
+    #[test]
+    fn hardware_security_capabilities_gates_tpm_and_secboot_by_host_and_qemu() {
+        use std::collections::BTreeSet;
+        use std::path::PathBuf;
+
+        use rustq_compat::{
+            AccelBits, BinaryFingerprint, DeviceBits, DisplayBits, FirmwareArtifact,
+            FirmwareDeliveryBits, FirmwareMetaSource, ProbeCompleteness, QemuFacts, SemVer,
+            SwtpmFacts, TpmBackendBits,
+        };
+        use rustq_core::{AcceleratorKind, Architecture, AssistMediaPolicy, GuestOsProfile};
+
+        use super::hardware_security_capabilities;
+
+        let t_es = Translator::new(AppLanguage::Es);
+
+        let std_ovmf = FirmwareArtifact {
+            id: "ovmf-std".to_string(),
+            arch: Architecture::X86_64,
+            code_path: PathBuf::from("/usr/share/OVMF/OVMF_CODE.fd"),
+            vars_template_path: Some(PathBuf::from("/usr/share/OVMF/OVMF_VARS.fd")),
+            secure_boot: false,
+            requires_smm: false,
+            enrolled_ms_keys: false,
+            delivery_modes: FirmwareDeliveryBits::COMBINED_BIOS
+                .union(FirmwareDeliveryBits::SPLIT_PFLASH),
+            metadata_source: FirmwareMetaSource::QemuJsonDescriptor,
+        };
+        let sec_ovmf = FirmwareArtifact {
+            id: "ovmf-secboot".to_string(),
+            arch: Architecture::X86_64,
+            code_path: PathBuf::from("/usr/share/OVMF/OVMF_CODE.secboot.fd"),
+            vars_template_path: Some(PathBuf::from("/usr/share/OVMF/OVMF_VARS.ms.fd")),
+            secure_boot: true,
+            requires_smm: true,
+            enrolled_ms_keys: true,
+            delivery_modes: FirmwareDeliveryBits::SPLIT_PFLASH,
+            metadata_source: FirmwareMetaSource::QemuJsonDescriptor,
+        };
+
+        // 1. Windows + WHPX without swtpm -> UEFI enabled, TPM & SecureBoot disabled
+        let whpx_qemu = QemuFacts {
+            fingerprint: BinaryFingerprint {
+                path: PathBuf::from("qemu-system-x86_64.exe"),
+                size_bytes: 1,
+                mtime_unix_secs: 1,
+            },
+            version: SemVer::new(9, 2, 0),
+            target_arch: Architecture::X86_64,
+            completeness: ProbeCompleteness::Complete,
+            accelerators: AccelBits::WHPX.union(AccelBits::TCG),
+            machines: BTreeSet::new(),
+            cpu_models: BTreeSet::new(),
+            devices: DeviceBits::VIRTIO_VGA,
+            tpm_backends: TpmBackendBits::EMPTY,
+            displays: DisplayBits::GTK,
+            firmwares: vec![std_ovmf.clone(), sec_ovmf.clone()],
+            swtpm: None,
+        };
+        let whpx_win11 = hardware_security_capabilities(
+            &whpx_qemu,
+            Architecture::X86_64,
+            AcceleratorKind::Whpx,
+            GuestOsProfile::Windows11,
+            AssistMediaPolicy::Auto,
+            &t_es,
+        );
+        assert!(whpx_win11.uefi_available);
+        assert!(!whpx_win11.tpm_available);
+        assert_eq!(whpx_win11.tpm_reason.as_deref(), Some("Asistencia Win11"));
+        assert!(!whpx_win11.secure_boot_available);
+        assert_eq!(
+            whpx_win11.secure_boot_reason.as_deref(),
+            Some("No soportado en WHPX")
+        );
+
+        let whpx_linux = hardware_security_capabilities(
+            &whpx_qemu,
+            Architecture::X86_64,
+            AcceleratorKind::Whpx,
+            GuestOsProfile::LinuxModern,
+            AssistMediaPolicy::Auto,
+            &t_es,
+        );
+        assert!(!whpx_linux.tpm_available);
+        assert_eq!(
+            whpx_linux.tpm_reason.as_deref(),
+            Some("No disponible (sin swtpm)")
+        );
+
+        // 2. Linux + KVM with swtpm + SecureBoot OVMF -> UEFI, TPM, and SecureBoot all enabled
+        let kvm_qemu = QemuFacts {
+            devices: DeviceBits::VIRTIO_VGA.union(DeviceBits::TPM_CRB),
+            tpm_backends: TpmBackendBits::EMULATOR,
+            swtpm: Some(SwtpmFacts {
+                binary_path: PathBuf::from("/usr/bin/swtpm"),
+                version: Some(SemVer::new(0, 8, 0)),
+            }),
+            ..whpx_qemu
+        };
+        let kvm_caps = hardware_security_capabilities(
+            &kvm_qemu,
+            Architecture::X86_64,
+            AcceleratorKind::Kvm,
+            GuestOsProfile::Windows11,
+            AssistMediaPolicy::Auto,
+            &t_es,
+        );
+        assert!(kvm_caps.uefi_available);
+        assert!(kvm_caps.tpm_available);
+        assert!(kvm_caps.tpm_reason.is_none());
+        assert!(kvm_caps.secure_boot_available);
+        assert!(kvm_caps.secure_boot_reason.is_none());
     }
 }

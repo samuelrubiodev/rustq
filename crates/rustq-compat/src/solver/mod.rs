@@ -1,7 +1,14 @@
-pub mod axes;
+pub mod accelerator;
+pub mod candidates;
+pub mod constraints;
+pub mod cpu;
 pub mod cpu_algebra;
 pub mod cpu_catalog;
+pub mod devices;
+pub mod firmware;
+pub mod machine;
 pub mod rank;
+pub mod security;
 
 use crate::contract::AcceleratorContract;
 use crate::guest::GuestRequirements;
@@ -21,18 +28,18 @@ pub fn solve(kb: &KbRegistry, req: &CompatRequest<'_>) -> CompatResolution {
 
     // Axis 1: Accelerator
     let (accelerator, whpx_irqchip_off) =
-        axes::resolve_accelerator(req, &mut diagnostics, &mut trace);
+        accelerator::resolve_accelerator(req, &mut diagnostics, &mut trace);
     let contract = AcceleratorContract::for_kind(accelerator);
 
     // Evaluate declarative KB rules conditioned on resolved accelerator + facts
-    let kb_effects = axes::evaluate_kb(kb, req, accelerator, contract, &guest, &mut trace);
+    let kb_effects = constraints::evaluate_kb(kb, req, accelerator, contract, &guest, &mut trace);
     diagnostics.extend(kb_effects.diagnostics.iter().cloned());
 
     // Axis 2: Base Machine
-    let base_machine = axes::resolve_machine(req, &mut diagnostics, &mut trace);
+    let base_machine = machine::resolve_machine(req, &mut diagnostics, &mut trace);
 
     // Axis 3: Firmware (+ derived machine SMM / S3 flags)
-    let fw_res = axes::resolve_firmware(
+    let fw_res = firmware::resolve_firmware(
         req,
         contract,
         &guest,
@@ -43,12 +50,8 @@ pub fn solve(kb: &KbRegistry, req: &CompatRequest<'_>) -> CompatResolution {
     );
 
     // Axis 4: Security / TPM & Auxiliary Assist Media
-    let firmware_has_secure_boot = matches!(
-        fw_res.plan,
-        crate::plan::FirmwarePlan::SplitPflash { secure: true, .. }
-            | crate::plan::FirmwarePlan::CombinedBios { secure: true, .. }
-    );
-    let (tpm, auxiliary_media) = axes::resolve_security_and_assist(
+    let firmware_has_secure_boot = constraints::firmware_has_secure_boot(&fw_res.plan);
+    let (tpm, auxiliary_media) = security::resolve_security_and_assist(
         req,
         &guest,
         &kb_effects,
@@ -59,7 +62,7 @@ pub fn solve(kb: &KbRegistry, req: &CompatRequest<'_>) -> CompatResolution {
     );
 
     // Axis 5: CPU Model + Flag Algebra
-    let cpu = axes::resolve_cpu(
+    let cpu = cpu::resolve_cpu(
         req,
         contract,
         &guest,
@@ -73,7 +76,7 @@ pub fn solve(kb: &KbRegistry, req: &CompatRequest<'_>) -> CompatResolution {
         .iter()
         .any(|m| matches!(m, AuxMediaPlan::Win11UnattendIso { .. }));
     let devices =
-        axes::resolve_devices(req, &guest, has_win11_assist, &mut diagnostics, &mut trace);
+        devices::resolve_devices(req, &guest, has_win11_assist, &mut diagnostics, &mut trace);
 
     // Axis 7: Structural Preflight Checks
     run_preflight_checks(req, &guest, &mut diagnostics);

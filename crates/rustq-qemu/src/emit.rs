@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use rustq_compat::{AuxMediaPlan, FirmwarePlan, LaunchPlan, RtcBase, TpmPlan};
-use rustq_core::{Architecture, BootOrder, NetworkMode};
+use rustq_core::{Architecture, BootOrder, DisplayWindowMode, NetworkMode};
 
 /// Resolved per-VM firmware artifact paths supplied by the runtime launcher or previewer.
 ///
@@ -26,11 +26,61 @@ pub fn emit_launch_plan(
 
 /// Pure emitter that translates a resolved [`LaunchPlan`] into deterministic `qemu-system-*` CLI args
 /// using caller-resolved per-VM firmware paths.
+///
+/// Passes `vnc_port: None` so command previews stay free of ephemeral VNC flags.
 pub fn emit_launch_plan_with_paths(
     plan: &LaunchPlan,
     qmp_port: Option<u16>,
     tpm_socket: Option<&Path>,
     firmware_paths: EmittedFirmwarePaths<'_>,
+) -> Vec<String> {
+    emit_launch_plan_with_display_mode(
+        plan,
+        qmp_port,
+        None,
+        tpm_socket,
+        firmware_paths,
+        DisplayWindowMode::ExternalQemu,
+    )
+}
+
+/// Pure emitter that translates a resolved [`LaunchPlan`] into deterministic `qemu-system-*` CLI args
+/// using caller-resolved per-VM firmware paths and an optional local loopback VNC port (`>= 5900`).
+///
+/// Preserves the plan's native `-display <backend>` flag. Use [`emit_launch_plan_with_display_mode`]
+/// when launching in [`DisplayWindowMode::Embedded`] to force `-display none` whenever VNC is active.
+pub fn emit_launch_plan_full(
+    plan: &LaunchPlan,
+    qmp_port: Option<u16>,
+    vnc_port: Option<u16>,
+    tpm_socket: Option<&Path>,
+    firmware_paths: EmittedFirmwarePaths<'_>,
+) -> Vec<String> {
+    emit_launch_plan_with_display_mode(
+        plan,
+        qmp_port,
+        vnc_port,
+        tpm_socket,
+        firmware_paths,
+        DisplayWindowMode::ExternalQemu,
+    )
+}
+
+/// Pure emitter that translates a resolved [`LaunchPlan`] into deterministic `qemu-system-*` CLI args
+/// using caller-resolved per-VM firmware paths, an optional local loopback VNC port (`>= 5900`),
+/// and the requested [`DisplayWindowMode`].
+///
+/// When `display_mode == DisplayWindowMode::Embedded` and `vnc_port` is `Some(port)` with
+/// `port >= 5900`, emits `-display none` instead of the plan's native display backend so no
+/// redundant external QEMU window opens. When `vnc_port` is absent (or `< 5900`), the plan's
+/// native `-display <backend>` is preserved so the VM is never left blind.
+pub fn emit_launch_plan_with_display_mode(
+    plan: &LaunchPlan,
+    qmp_port: Option<u16>,
+    vnc_port: Option<u16>,
+    tpm_socket: Option<&Path>,
+    firmware_paths: EmittedFirmwarePaths<'_>,
+    display_mode: DisplayWindowMode,
 ) -> Vec<String> {
     let mut args = vec!["-name".to_string(), plan.vm_name.clone()];
 
@@ -169,12 +219,17 @@ pub fn emit_launch_plan_with_paths(
         args.push(plan.devices.gpu_device.clone());
     }
 
-    args.push("-display".to_string());
-    args.push(
+    let display_arg = if display_mode == DisplayWindowMode::Embedded
+        && vnc_port.is_some_and(|port| port >= 5900)
+    {
+        "none".to_string()
+    } else {
         plan.devices
             .display_backend
-            .qemu_arg(plan.devices.zoom_to_fit),
-    );
+            .qemu_arg(plan.devices.zoom_to_fit)
+    };
+    args.push("-display".to_string());
+    args.push(display_arg);
 
     if plan.devices.rtc_base == RtcBase::Localtime {
         args.push("-rtc".to_string());
@@ -238,6 +293,14 @@ pub fn emit_launch_plan_with_paths(
     if let Some(port) = qmp_port {
         args.push("-qmp".to_string());
         args.push(format!("tcp:127.0.0.1:{port},server=on,wait=off"));
+    }
+
+    if let Some(port) = vnc_port
+        && port >= 5900
+    {
+        let display_num = port - 5900;
+        args.push("-vnc".to_string());
+        args.push(format!("127.0.0.1:{display_num},share=force-shared"));
     }
 
     args

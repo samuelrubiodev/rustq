@@ -286,6 +286,7 @@ fn v6_emit_launch_plan_deterministic_linux_kvm() {
         iso_path: Some(PathBuf::from("debian.iso")),
         accelerator: AcceleratorKind::Kvm,
         guest_resolution: Resolution::new(1920, 1080),
+        auto_guest_resolution: true,
         extra_disks: Vec::new(),
         firmware: FirmwareMode::Bios,
         boot_order: BootOrder::DiskThenIso,

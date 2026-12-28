@@ -9,7 +9,8 @@
 
 ## Features
 
-- **Modern GPUI Desktop Interface**: Custom frameless titlebar, industrial dark/light/auto themes, unified SVG iconography, native OS file/folder pickers, dashboard status filters (`All` / `Running` / `Stopped`), and keyboard shortcuts (`Ctrl+N`, `Ctrl+,`, `Ctrl+1`–`3`).
+- **Modern GPUI Desktop Interface (Simple & Advanced Modes)**: Custom frameless titlebar, industrial dark/light/auto themes, redesigned **Simple** and **Advanced** modes, unified SVG iconography, native OS file/folder pickers, dashboard status filters (`All` / `Running` / `Stopped`), and keyboard shortcuts (`Ctrl+N`, `Ctrl+,`, `Ctrl+1`–`3`).
+- **Integrated Live VNC/RFB Display & Pop-Out Window (`rustq-display`)**: Pure-Rust RFB 3.8 display client embedded directly in the desktop UI with an independent native **pop-out window** option, automatic 1:1 dynamic guest resolution (`ExtendedDesktopSize` `-308`), and physical XT keyboard capture (`QEMU Extended Key Event` `-258` on Windows and Linux Wayland/X11).
 - **Pure Compatibility Engine (`rustq-compat`)**: Probes live host hardware (`HostFacts`), QEMU binary capabilities (`QemuFacts` with fingerprint caching), and guest ISOs (`IsoFacts` via a pure-Rust ISO-9660/Joliet + UDF + GPT/MBR El Torito inspector) to resolve a unified `LaunchPlan` across 6 axes, backed by evidence-based diagnostics, safe single-variable recovery, and a 3-layer declarative Knowledge Base (`embedded < remote < local`).
 - **Windows 11 Assist ISO Generator**: Automatically detects when a Windows 11 guest lacks host/QEMU TPM (`CONFIG_TPM=n`) or SMM Secure Boot support and generates a deterministic, pure-Rust `autounattend.xml` assist ISO with zero external tools.
 - **Fast VM Creation & Quick Profiles**: Guided creation flow with built-in profiles (**Linux Desktop**, **Linux Server**, **Windows**, **Light Lab**), adaptive host CPU/RAM presets, real `qemu-img` virtual disk provisioning (`qcow2` / `raw`), and live `qemu-system-*` command preview emitted from the same `LaunchPlan` used at launch.
@@ -23,7 +24,7 @@
 
 ## Architecture
 
-RustQ is organized as a 7-crate Cargo Workspace with unidirectional dependencies and `#![forbid(unsafe_code)]`:
+RustQ is organized as an 8-crate Cargo Workspace with unidirectional dependencies. Every crate except `rustq-platform` enforces `#![forbid(unsafe_code)]`; `rustq-platform` inherits `unsafe_code = "deny"` and allows narrowly scoped, `// SAFETY:`-documented `#[allow(unsafe_code)]` only where OS FFI genuinely requires it (such as `raw_keyboard.rs`):
 
 ```text
 rustq/
@@ -32,10 +33,11 @@ rustq/
 ├── crates/
 │   ├── rustq-core/         # Pure domain models, settings, validation, service traits
 │   ├── rustq-compat/       # 100% pure compatibility solver, diagnostics, recovery & default-kb.toml
-│   ├── rustq-platform/     # OS paths, portable.flag, HostFacts probing, TOML persistence
+│   ├── rustq-display/      # Pure-Rust RFB/VNC 3.8 live display client, ExtendedDesktopSize & XT keys
+│   ├── rustq-platform/     # OS paths, portable.flag, HostFacts probing, TOML persistence, keyboard helpers
 │   ├── rustq-qemu/         # QEMU detector/prober, ISO inspector, Win11 assist ISO, QMP & VM runner
 │   ├── rustq-runtime/      # Pinned runtime manifest, SHA-256 verifier, remote compat-kb sync
-│   └── rustq-ui/           # GPUI views, design system, themes, SVG icons, i18n
+│   └── rustq-ui/           # GPUI views, embedded/pop-out display, design system, themes, SVG icons, i18n
 ├── resources/
 │   ├── icons/              # Unified SVG icon family
 │   └── locales/            # es.toml and en.toml translations

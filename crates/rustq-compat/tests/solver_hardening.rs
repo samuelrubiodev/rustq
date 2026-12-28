@@ -29,6 +29,7 @@ fn base_spec(name: &str) -> VmSpec {
         iso_path: None,
         accelerator: AcceleratorKind::Auto,
         guest_resolution: Resolution::new(1920, 1080),
+        auto_guest_resolution: true,
         extra_disks: Vec::new(),
         firmware: FirmwareMode::Uefi,
         boot_order: BootOrder::default(),
@@ -669,4 +670,70 @@ fn h13_arm64_win11_assist_without_usb_controller_blocks() {
     assert!(res.diagnostics.iter().any(|d| {
         d.code == "COMPAT-DEV-USB-MISSING-FOR-ASSIST" && d.severity == DiagnosticSeverity::Blocker
     }));
+}
+
+/// 14. Win11 already configured with UEFI + tpm_enabled=false + secure_boot=false + Win11 assist enabled
+///     on a Windows/WHPX host without swtpm/SMM must NOT be Blocked in PolicyMode::Strict.
+#[test]
+fn h14_win11_strict_mode_with_assist_and_disabled_secboot_tpm_is_not_blocked_on_whpx() {
+    let engine = DefaultCompatEngine::new();
+    let host = host_windows_whpx();
+    let mut qemu = full_qemu_x86();
+    qemu.tpm_backends = TpmBackendBits::EMPTY;
+    qemu.swtpm = None;
+
+    let mut spec = win11_spec();
+    spec.firmware = FirmwareMode::Uefi;
+    spec.security.tpm_enabled = false;
+    spec.security.secure_boot = false;
+    spec.security.win11_assist = AssistMediaPolicy::Auto;
+
+    let res_strict = engine.resolve(&CompatRequest {
+        host: &host,
+        qemu: &qemu,
+        spec: &spec,
+        iso_facts: None,
+        policy: PolicyMode::Strict,
+    });
+    assert_ne!(
+        res_strict.readiness,
+        LaunchReadiness::Blocked,
+        "Win11 with UEFI + disabled TPM/SecureBoot + assist enabled should not block in Strict mode on WHPX: {:?}",
+        res_strict.diagnostics
+    );
+    assert_eq!(res_strict.readiness, LaunchReadiness::ReadyWithAdaptations);
+    assert!(
+        res_strict.plan.auxiliary_media.iter().any(|m| matches!(
+            m,
+            AuxMediaPlan::Win11UnattendIso {
+                bypass_tpm: true,
+                bypass_secboot: true,
+                ..
+            }
+        )),
+        "Win11 assist ISO must still be attached"
+    );
+
+    // If the user explicitly pins tpm_enabled=true or disables win11_assist, Strict mode MUST still block.
+    let mut pinned_tpm = spec.clone();
+    pinned_tpm.security.tpm_enabled = true;
+    let res_pinned_tpm = engine.resolve(&CompatRequest {
+        host: &host,
+        qemu: &qemu,
+        spec: &pinned_tpm,
+        iso_facts: None,
+        policy: PolicyMode::Strict,
+    });
+    assert_eq!(res_pinned_tpm.readiness, LaunchReadiness::Blocked);
+
+    let mut assist_disabled = spec;
+    assist_disabled.security.win11_assist = AssistMediaPolicy::Disable;
+    let res_assist_disabled = engine.resolve(&CompatRequest {
+        host: &host,
+        qemu: &qemu,
+        spec: &assist_disabled,
+        iso_facts: None,
+        policy: PolicyMode::Strict,
+    });
+    assert_eq!(res_assist_disabled.readiness, LaunchReadiness::Blocked);
 }

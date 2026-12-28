@@ -261,6 +261,22 @@ impl VmDisplayView {
         }
     }
 
+    /// Enables or disables automatic 1:1 guest desktop resizing via RFB `SetDesktopSize`.
+    pub fn set_auto_resize(&mut self, auto_resize: bool, cx: &mut Context<Self>) {
+        if self.auto_resize == auto_resize {
+            return;
+        }
+        self.auto_resize = auto_resize;
+        if !auto_resize {
+            self.pending_resize_viewport = None;
+            self._resize_task = None;
+        } else {
+            self.last_requested_viewport = None;
+            self.maybe_schedule_auto_resize(cx);
+        }
+        cx.notify();
+    }
+
     fn sync_clipboard_from_guest(&mut self, cx: &mut Context<Self>) {
         if !self.clipboard_sharing_enabled {
             return;
@@ -321,6 +337,9 @@ impl VmDisplayView {
                 self._resize_task = None;
             } else {
                 self.last_requested_viewport = None;
+                if self.target == target {
+                    self.maybe_schedule_auto_resize(cx);
+                }
             }
         }
 

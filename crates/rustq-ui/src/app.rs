@@ -29,6 +29,7 @@ use crate::i18n::Translator;
 use crate::popout_display::{PopoutDisplayConfig, PopoutDisplayWindow};
 use crate::text_input::TextInput;
 use crate::theme::{ThemePalette, Tokens};
+use crate::views::display_toolbar::DISPLAY_TOOLBAR_HEIGHT;
 use crate::views::{self, NavRoute};
 
 #[derive(Debug, Clone)]
@@ -1708,6 +1709,67 @@ impl RustQApp {
         cx.notify();
     }
 
+    /// Toggles bidirectional clipboard sharing (`vm.clipboard_sharing`) immediately,
+    /// persists it to `vm.toml`, and syncs active display viewers.
+    pub fn toggle_vm_clipboard_sharing(&mut self, vm_id: String, cx: &mut Context<Self>) {
+        let Some(index) = self.machines.iter().position(|vm| vm.id == vm_id) else {
+            return;
+        };
+        let next = !self.machines[index].clipboard_sharing;
+        self.machines[index].clipboard_sharing = next;
+        let spec = self.machines[index].clone();
+        if let Some(draft) = self.editing_vm.as_mut()
+            && draft.id == vm_id
+        {
+            draft.clipboard_sharing = next;
+        }
+        self.sync_display_preview(cx);
+        self.persist_vm_spec_async(spec, cx);
+        cx.notify();
+    }
+
+    /// Toggles automatic 1:1 guest desktop resizing (`vm.auto_guest_resolution`) immediately,
+    /// persists it to `vm.toml`, and syncs active display viewers.
+    pub fn toggle_vm_auto_guest_resolution(&mut self, vm_id: String, cx: &mut Context<Self>) {
+        let Some(index) = self.machines.iter().position(|vm| vm.id == vm_id) else {
+            return;
+        };
+        let next = !self.machines[index].auto_guest_resolution;
+        self.machines[index].auto_guest_resolution = next;
+        let spec = self.machines[index].clone();
+        if let Some(draft) = self.editing_vm.as_mut()
+            && draft.id == vm_id
+        {
+            draft.auto_guest_resolution = next;
+        }
+        self.sync_display_preview(cx);
+        self.persist_vm_spec_async(spec, cx);
+        cx.notify();
+    }
+
+    fn persist_vm_spec_async(&mut self, spec: VmSpec, cx: &mut Context<Self>) {
+        let catalog = self.services.machine_catalog.clone();
+        let storage_dir = self.saved_settings.vm_storage_dir.clone();
+        cx.spawn(async move |this, cx| {
+            let vm_id = spec.id.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move { catalog.save_machine(&storage_dir, &spec) })
+                .await;
+            if let Err(err) = result {
+                error!(id = %vm_id, "failed to persist VM display option: {err}");
+                let _ = this.update(cx, |app, cx| {
+                    app.dashboard_notice = Some(FeedbackNotice {
+                        message: err.to_string(),
+                        tone: Tone::Danger,
+                    });
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     pub fn sync_display_preview(&mut self, cx: &mut Context<Self>) {
         let hud_active = self
             .translator
@@ -1792,15 +1854,24 @@ impl RustQApp {
                                 true,
                                 vm.clipboard_sharing,
                                 1280.0,
-                                720.0 + 36.0,
+                                720.0 + DISPLAY_TOOLBAR_HEIGHT,
                             )
                         } else {
                             let w = (vm.guest_resolution.width as f32).clamp(800.0, 1280.0);
-                            let h = (vm.guest_resolution.height as f32 + 36.0).clamp(540.0, 800.0);
+                            let h = (vm.guest_resolution.height as f32 + DISPLAY_TOOLBAR_HEIGHT)
+                                .clamp(540.0, 800.0);
                             (vm.name.clone(), false, vm.clipboard_sharing, w, h)
                         }
                     })
-                    .unwrap_or_else(|| (vm_id.clone(), true, true, 1280.0, 720.0 + 36.0));
+                    .unwrap_or_else(|| {
+                        (
+                            vm_id.clone(),
+                            true,
+                            true,
+                            1280.0,
+                            720.0 + DISPLAY_TOOLBAR_HEIGHT,
+                        )
+                    });
 
                 let hud_active = self
                     .translator

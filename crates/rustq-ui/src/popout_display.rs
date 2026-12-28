@@ -1,9 +1,13 @@
 use gpui::{Context, Entity, IntoElement, Render, WeakEntity, Window, div, prelude::*, px, rgb};
 
 use crate::app::RustQApp;
-use crate::components::{ButtonVariant, compact_button};
 use crate::display_view::VmDisplayView;
 use crate::theme::{ThemePalette, Tokens};
+use crate::views::display_toolbar::{
+    DisplayQuickActionLabels, DisplayQuickActionState, DisplayToolbarButtonStyle,
+    display_toolbar_button, display_toolbar_divider, render_display_quick_actions,
+    render_display_toolbar,
+};
 
 /// Parameters for opening an independent [`PopoutDisplayWindow`].
 pub struct PopoutDisplayConfig {
@@ -51,7 +55,24 @@ impl PopoutDisplayWindow {
         });
 
         if let Some(app_entity) = app.upgrade() {
-            cx.observe(&app_entity, |_, _, cx| cx.notify()).detach();
+            let display_view_for_obs = display_view.clone();
+            let vm_id_for_obs = vm_id.clone();
+            cx.observe(&app_entity, move |_, app, cx| {
+                let live = app
+                    .read(cx)
+                    .machines
+                    .iter()
+                    .find(|vm| vm.id == vm_id_for_obs)
+                    .map(|vm| (vm.clipboard_sharing, vm.auto_guest_resolution));
+                if let Some((clipboard_sharing, auto_resize)) = live {
+                    display_view_for_obs.update(cx, |view, cx| {
+                        view.set_clipboard_sharing(clipboard_sharing);
+                        view.set_auto_resize(auto_resize, cx);
+                    });
+                }
+                cx.notify();
+            })
+            .detach();
         }
 
         let close_display = display_view.clone();
@@ -99,6 +120,10 @@ impl Render for PopoutDisplayWindow {
             theme,
             is_paused,
             is_shutting_down,
+            clipboard_sharing,
+            auto_resize,
+            clipboard_label,
+            auto_resize_label,
             cad_label,
             pause_label,
             shutdown_label,
@@ -109,6 +134,12 @@ impl Render for PopoutDisplayWindow {
                 let t = &app.translator;
                 let is_paused = app.paused_vm_ids.contains(&self.vm_id);
                 let is_shutting_down = app.shutting_down_vm_ids.contains(&self.vm_id);
+                let (clipboard_sharing, auto_resize) = app
+                    .machines
+                    .iter()
+                    .find(|vm| vm.id == self.vm_id)
+                    .map(|vm| (vm.clipboard_sharing, vm.auto_guest_resolution))
+                    .unwrap_or((true, false));
                 let pause_label = if is_paused {
                     t.t("dashboard.resume_vm").to_string()
                 } else {
@@ -123,6 +154,10 @@ impl Render for PopoutDisplayWindow {
                     app.active_theme(window),
                     is_paused,
                     is_shutting_down,
+                    clipboard_sharing,
+                    auto_resize,
+                    t.t("dashboard.toolbar_clipboard").to_string(),
+                    t.t("dashboard.toolbar_auto_resize").to_string(),
                     t.t("dashboard.send_ctrl_alt_del").to_string(),
                     pause_label,
                     shutdown_label,
@@ -134,6 +169,10 @@ impl Render for PopoutDisplayWindow {
                     ThemePalette::dark(),
                     false,
                     false,
+                    true,
+                    false,
+                    "Portapapeles".to_string(),
+                    "Auto 1:1".to_string(),
                     "Ctrl+Alt+Supr".to_string(),
                     "Pausar".to_string(),
                     "Apagar".to_string(),
@@ -147,6 +186,10 @@ impl Render for PopoutDisplayWindow {
             theme.success
         };
 
+        let app_for_clip = self.app.clone();
+        let vm_id_clip = self.vm_id.clone();
+        let app_for_resize = self.app.clone();
+        let vm_id_resize = self.vm_id.clone();
         let display_for_cad = self.display_view.clone();
         let app_for_pause = self.app.clone();
         let vm_id_pause = self.vm_id.clone();
@@ -154,113 +197,126 @@ impl Render for PopoutDisplayWindow {
         let vm_id_shutdown = self.vm_id.clone();
         let popout_entity = cx.entity().clone();
 
+        let left = div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .min_w_0()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .min_w_0()
+                    .max_w(px(160.0))
+                    .child(
+                        div()
+                            .size(px(6.0))
+                            .rounded(Tokens::RADIUS_PILL)
+                            .bg(dot_color)
+                            .flex_shrink_0(),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(theme.text_primary)
+                            .truncate()
+                            .child(self.vm_name.clone()),
+                    ),
+            )
+            .child(display_toolbar_divider(&theme))
+            .child(render_display_quick_actions(
+                DisplayQuickActionState {
+                    id_prefix: "popout-display",
+                    clipboard_sharing,
+                    auto_resize,
+                },
+                DisplayQuickActionLabels {
+                    clipboard: clipboard_label,
+                    auto_resize: auto_resize_label,
+                    ctrl_alt_del: cad_label,
+                    snapshots: None,
+                },
+                &theme,
+                move |_, cx| {
+                    let _ = app_for_clip.update(cx, |app, cx| {
+                        app.toggle_vm_clipboard_sharing(vm_id_clip.clone(), cx);
+                    });
+                },
+                move |_, cx| {
+                    let _ = app_for_resize.update(cx, |app, cx| {
+                        app.toggle_vm_auto_guest_resolution(vm_id_resize.clone(), cx);
+                    });
+                },
+                move |_, cx| {
+                    display_for_cad.update(cx, |view, _| {
+                        view.send_ctrl_alt_del();
+                    });
+                },
+                None,
+            ));
+
+        let right = div()
+            .flex()
+            .items_center()
+            .gap(px(4.0))
+            .child(display_toolbar_divider(&theme))
+            .child(display_toolbar_button(
+                "popout-display-pause",
+                if is_paused {
+                    "icons/play-fill.svg"
+                } else {
+                    "icons/pause.svg"
+                },
+                pause_label,
+                DisplayToolbarButtonStyle::Default,
+                &theme,
+                move |_, cx| {
+                    let _ = app_for_pause.update(cx, |app, cx| {
+                        app.pause_or_resume_vm(vm_id_pause.clone(), cx);
+                    });
+                },
+            ))
+            .child(display_toolbar_button(
+                "popout-display-shutdown",
+                "icons/power.svg",
+                shutdown_label,
+                if is_shutting_down {
+                    DisplayToolbarButtonStyle::Danger
+                } else {
+                    DisplayToolbarButtonStyle::Default
+                },
+                &theme,
+                move |_, cx| {
+                    let _ = app_for_shutdown.update(cx, |app, cx| {
+                        if is_shutting_down {
+                            app.stop_vm(vm_id_shutdown.clone(), cx);
+                        } else {
+                            app.shutdown_vm_acpi(vm_id_shutdown.clone(), cx);
+                        }
+                    });
+                },
+            ))
+            .child(display_toolbar_button(
+                "popout-display-reembed",
+                "icons/monitor.svg",
+                reembed_label,
+                DisplayToolbarButtonStyle::Primary,
+                &theme,
+                move |window, cx| {
+                    popout_entity.update(cx, |this, cx| {
+                        this.reembed(window, cx);
+                    });
+                },
+            ));
+
         div()
             .flex()
             .flex_col()
             .size_full()
             .bg(rgb(0x090A0E))
-            .child(
-                div()
-                    .h(px(36.0))
-                    .flex_shrink_0()
-                    .px(px(12.0))
-                    .bg(theme.surface)
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(10.0))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(7.0))
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .size(px(6.0))
-                                    .rounded(Tokens::RADIUS_PILL)
-                                    .bg(dot_color)
-                                    .flex_shrink_0(),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(13.0))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(theme.text_primary)
-                                    .truncate()
-                                    .child(self.vm_name.clone()),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.0))
-                            .flex_shrink_0()
-                            .child(compact_button(
-                                "popout-display-cad",
-                                cad_label,
-                                None,
-                                ButtonVariant::Secondary,
-                                &theme,
-                                move |_, cx| {
-                                    display_for_cad.update(cx, |view, _| {
-                                        view.send_ctrl_alt_del();
-                                    });
-                                },
-                            ))
-                            .child(compact_button(
-                                "popout-display-pause",
-                                pause_label,
-                                Some(if is_paused {
-                                    "icons/play-fill.svg"
-                                } else {
-                                    "icons/pause.svg"
-                                }),
-                                ButtonVariant::Secondary,
-                                &theme,
-                                move |_, cx| {
-                                    let _ = app_for_pause.update(cx, |app, cx| {
-                                        app.pause_or_resume_vm(vm_id_pause.clone(), cx);
-                                    });
-                                },
-                            ))
-                            .child(compact_button(
-                                "popout-display-shutdown",
-                                shutdown_label,
-                                Some("icons/power.svg"),
-                                if is_shutting_down {
-                                    ButtonVariant::Danger
-                                } else {
-                                    ButtonVariant::Secondary
-                                },
-                                &theme,
-                                move |_, cx| {
-                                    let _ = app_for_shutdown.update(cx, |app, cx| {
-                                        if is_shutting_down {
-                                            app.stop_vm(vm_id_shutdown.clone(), cx);
-                                        } else {
-                                            app.shutdown_vm_acpi(vm_id_shutdown.clone(), cx);
-                                        }
-                                    });
-                                },
-                            ))
-                            .child(compact_button(
-                                "popout-display-reembed",
-                                reembed_label,
-                                None,
-                                ButtonVariant::Primary,
-                                &theme,
-                                move |window, cx| {
-                                    popout_entity.update(cx, |this, cx| {
-                                        this.reembed(window, cx);
-                                    });
-                                },
-                            )),
-                    ),
-            )
+            .child(render_display_toolbar(left, right, &theme))
             .child(
                 div()
                     .flex_1()

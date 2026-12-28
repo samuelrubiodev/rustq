@@ -172,6 +172,14 @@ const ICON_ENTRIES: &[(&str, &[u8])] = &[
         include_bytes!("../../../resources/icons/copy.svg"),
     ),
     (
+        "icons/clipboard.svg",
+        include_bytes!("../../../resources/icons/clipboard.svg"),
+    ),
+    (
+        "icons/keyboard.svg",
+        include_bytes!("../../../resources/icons/keyboard.svg"),
+    ),
+    (
         "icons/info.svg",
         include_bytes!("../../../resources/icons/info.svg"),
     ),

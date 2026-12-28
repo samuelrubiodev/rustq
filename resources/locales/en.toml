@@ -310,6 +310,9 @@ hw_secboot_whpx_unsupported = "Unsupported on WHPX"
 hw_unavailable = "Unavailable"
 vm_directory = "Machine directory"
 vm_controls_hint = "VM controls"
+toolbar_clipboard = "Clipboard"
+toolbar_auto_resize = "Auto 1:1"
+toolbar_expand = "Expand"
 
 [create_vm]
 title = "New Machine"

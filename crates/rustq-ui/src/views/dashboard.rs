@@ -15,6 +15,10 @@ use crate::components::{
     toggle_card_with_state,
 };
 use crate::theme::{ThemePalette, Tokens};
+use crate::views::display_toolbar::{
+    DisplayQuickActionLabels, DisplayQuickActionState, DisplayToolbarButtonStyle,
+    display_toolbar_button, render_display_quick_actions, render_display_toolbar,
+};
 use crate::views::{NavRoute, advanced, network_logs, storage_snapshots};
 
 fn build_compat_pill_label(
@@ -498,6 +502,7 @@ fn render_stage_bezel(
         bezel.flex_1().min_h_0()
     };
 
+    let show_embedded_toolbar = (is_running || is_paused) && !app.is_vm_popped_out(&vm.id);
     let show_embedded_dock = (is_running || is_paused) && !compact && !app.is_vm_popped_out(&vm.id);
     let dock_visible = app.float_dock_expanded || is_paused || is_shutting_down;
 
@@ -710,6 +715,62 @@ fn render_stage_bezel(
             |el| el.child(div().absolute().inset_0().child(app.display_view.clone())),
         );
 
+    let embedded_toolbar = show_embedded_toolbar.then(|| {
+        let vm_id_clip = vm.id.clone();
+        let vm_id_resize = vm.id.clone();
+        let vm_id_expand = vm.id.clone();
+        let left_actions = render_display_quick_actions(
+            DisplayQuickActionState {
+                id_prefix: if compact {
+                    "embedded-compact"
+                } else {
+                    "embedded-simple"
+                },
+                clipboard_sharing: vm.clipboard_sharing,
+                auto_resize: vm.auto_guest_resolution,
+            },
+            DisplayQuickActionLabels {
+                clipboard: t.t("dashboard.toolbar_clipboard").to_string(),
+                auto_resize: t.t("dashboard.toolbar_auto_resize").to_string(),
+                ctrl_alt_del: t.t("dashboard.send_ctrl_alt_del").to_string(),
+                snapshots: Some(t.t("dashboard.tab_snapshots").to_string()),
+            },
+            theme,
+            on_app(cx, move |this, cx| {
+                this.toggle_vm_clipboard_sharing(vm_id_clip.clone(), cx);
+            }),
+            on_app(cx, move |this, cx| {
+                this.toggle_vm_auto_guest_resolution(vm_id_resize.clone(), cx);
+            }),
+            on_app(cx, |this, cx| {
+                this.display_view.update(cx, |view, _| {
+                    view.send_ctrl_alt_del();
+                });
+            }),
+            Some(Box::new(on_app(cx, |this, cx| {
+                if !this.saved_settings.advanced_mode {
+                    this.toggle_advanced_mode(cx);
+                }
+                this.set_vm_tab(VmDetailTab::Snapshots, cx);
+            }))),
+        );
+        let right_actions = display_toolbar_button(
+            if compact {
+                "embedded-compact-expand"
+            } else {
+                "embedded-simple-expand"
+            },
+            "icons/maximize-2.svg",
+            t.t("dashboard.toolbar_expand").to_string(),
+            DisplayToolbarButtonStyle::Default,
+            theme,
+            on_app(cx, move |this, cx| {
+                this.open_vm_display(vm_id_expand.clone(), cx);
+            }),
+        );
+        render_display_toolbar(left_actions, right_actions, theme)
+    });
+
     bezel.child(
         div()
             .flex_1()
@@ -720,6 +781,7 @@ fn render_stage_bezel(
             .relative()
             .flex()
             .flex_col()
+            .when_some(embedded_toolbar, |el, toolbar| el.child(toolbar))
             .child(screen)
             // Dedicated 16 px bottom bezel strip outside the VNC framebuffer (0 px overlap)
             .when(show_embedded_dock, |el| {

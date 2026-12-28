@@ -309,6 +309,7 @@ hw_tpm_win11_assist = "Win11 assist"
 hw_secboot_whpx_unsupported = "Unsupported on WHPX"
 hw_unavailable = "Unavailable"
 vm_directory = "Machine directory"
+vm_controls_hint = "VM controls"
 
 [create_vm]
 title = "New Machine"

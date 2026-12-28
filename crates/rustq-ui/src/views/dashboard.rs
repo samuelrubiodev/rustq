@@ -1,6 +1,8 @@
+use std::time::Duration;
+
 use gpui::{
-    Context, IntoElement, MouseButton, ObjectFit, SharedString, div, img, prelude::*, px, relative,
-    rgb, rgba,
+    Animation, AnimationExt, Context, IntoElement, MouseButton, ObjectFit, SharedString, div,
+    ease_out_quint, img, prelude::*, px, relative, rgb, rgba,
 };
 use rustq_compat::{CompatResolution, FirmwarePlan, LaunchReadiness, PolicyMode, TpmPlan};
 use rustq_core::{AcceleratorKind, BootOrder, FirmwareMode, GuestOsProfile, NetworkMode, VmSpec};
@@ -706,111 +708,215 @@ fn render_stage_bezel(
                 (is_running || is_paused) && !app.is_vm_popped_out(&vm.id),
                 |el| el.child(div().absolute().inset_0().child(app.display_view.clone())),
             )
-            // Floating action pill (Simple Mode when running/paused and embedded)
+            // Collapsible floating action dock (Simple Mode when running/paused and embedded)
             .when(
                 (is_running || is_paused) && !compact && !app.is_vm_popped_out(&vm.id),
                 |el| {
-                    el.child(
-                        div()
-                            .absolute()
-                            .bottom(px(22.0))
-                            .left_0()
-                            .right_0()
+                    let dock_visible = app.float_dock_expanded || is_paused || is_shutting_down;
+                    let app_entity = cx.entity().clone();
+                    let dock_overlay = if dock_visible {
+                        let anim_epoch = app.float_dock_anim_epoch;
+                        let pill = div()
                             .flex()
+                            .items_center()
+                            .gap(px(2.0))
+                            .px(px(5.0))
+                            .py(px(4.0))
+                            .rounded(Tokens::RADIUS_PILL)
+                            .bg(theme.pill_float_bg)
+                            .border_1()
+                            .border_color(theme.pill_float_border)
+                            .shadow(theme.shadow_float_pill())
+                            .child(float_pill_btn(
+                                "float-pause",
+                                if is_paused {
+                                    "icons/play-fill.svg"
+                                } else {
+                                    "icons/pause.svg"
+                                },
+                                if is_paused {
+                                    t.t("dashboard.resume_vm").to_string()
+                                } else {
+                                    t.t("dashboard.pause_vm").to_string()
+                                },
+                                pill_fg,
+                                float_btn_hover,
+                                {
+                                    let vm_id = vm.id.clone();
+                                    on_app(cx, move |this, cx| {
+                                        this.pause_or_resume_vm(vm_id.clone(), cx);
+                                    })
+                                },
+                            ))
+                            .child(float_pill_btn(
+                                "float-shutdown",
+                                "icons/power.svg",
+                                if is_shutting_down {
+                                    t.t("dashboard.force_stop_vm").to_string()
+                                } else {
+                                    t.t("dashboard.shutdown_acpi").to_string()
+                                },
+                                if is_shutting_down {
+                                    theme.danger
+                                } else {
+                                    pill_fg
+                                },
+                                float_btn_hover,
+                                {
+                                    let vm_id = vm.id.clone();
+                                    on_app(cx, move |this, cx| {
+                                        if is_shutting_down {
+                                            this.stop_vm(vm_id.clone(), cx);
+                                        } else {
+                                            this.shutdown_vm_acpi(vm_id.clone(), cx);
+                                        }
+                                    })
+                                },
+                            ))
+                            .child(float_pill_btn(
+                                "float-snapshot",
+                                "icons/camera.svg",
+                                t.t("dashboard.tab_snapshots").to_string(),
+                                pill_fg,
+                                float_btn_hover,
+                                on_app(cx, |this, cx| {
+                                    if !this.saved_settings.advanced_mode {
+                                        this.toggle_advanced_mode(cx);
+                                    }
+                                    this.set_vm_tab(VmDetailTab::Snapshots, cx);
+                                }),
+                            ))
+                            .child(float_pill_btn(
+                                "float-force-stop",
+                                "icons/refresh-cw.svg",
+                                t.t("dashboard.reset_qmp").to_string(),
+                                pill_fg,
+                                float_btn_hover,
+                                {
+                                    let vm_id = vm.id.clone();
+                                    on_app(cx, move |this, cx| {
+                                        this.reset_vm_qmp(vm_id.clone(), cx);
+                                    })
+                                },
+                            ))
+                            .with_animation(
+                                ("float-dock-pill-anim", anim_epoch),
+                                Animation::new(Duration::from_millis(160))
+                                    .with_easing(ease_out_quint()),
+                                |el, delta| {
+                                    el.opacity(delta).relative().top(px(10.0 * (1.0 - delta)))
+                                },
+                            );
+
+                        div()
+                            .id("float-dock-panel")
+                            .occlude()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_hover(move |hovered, _, cx| {
+                                let hovered = *hovered;
+                                app_entity.update(cx, |this, cx| {
+                                    this.set_float_dock_hover(hovered, cx);
+                                });
+                            })
+                            .pb(px(14.0))
+                            .child(pill)
+                            .into_any_element()
+                    } else {
+                        let hint_text: SharedString =
+                            t.t("dashboard.vm_controls_hint").to_string().into();
+                        let tooltip_bg = theme.pill_float_bg;
+                        let tooltip_border = theme.pill_float_border;
+                        let tooltip_fg = pill_fg;
+                        div()
+                            .id("float-dock-trigger")
+                            .occlude()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_hover(move |hovered, _, cx| {
+                                if *hovered {
+                                    app_entity.update(cx, |this, cx| {
+                                        this.set_float_dock_hover(true, cx);
+                                    });
+                                }
+                            })
+                            .w(px(84.0))
+                            .h(px(20.0))
+                            .flex()
+                            .items_end()
                             .justify_center()
+                            .cursor_pointer()
+                            .tooltip(move |_, cx| {
+                                let text = hint_text.clone();
+                                cx.new(move |_| DockHintTooltip {
+                                    text,
+                                    bg: tooltip_bg,
+                                    border: tooltip_border,
+                                    fg: tooltip_fg,
+                                })
+                                .into()
+                            })
                             .child(
                                 div()
-                                    .occlude()
-                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                        cx.stop_propagation()
-                                    })
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(2.0))
-                                    .px(px(5.0))
-                                    .py(px(4.0))
+                                    .px(px(14.0))
+                                    .py(px(3.0))
                                     .rounded(Tokens::RADIUS_PILL)
                                     .bg(theme.pill_float_bg)
                                     .border_1()
                                     .border_color(theme.pill_float_border)
                                     .shadow(theme.shadow_float_pill())
-                                    .child(float_pill_btn(
-                                        "float-pause",
-                                        if is_paused {
-                                            "icons/play-fill.svg"
-                                        } else {
-                                            "icons/pause.svg"
-                                        },
-                                        if is_paused {
-                                            t.t("dashboard.resume_vm").to_string()
-                                        } else {
-                                            t.t("dashboard.pause_vm").to_string()
-                                        },
-                                        pill_fg,
-                                        float_btn_hover,
-                                        {
-                                            let vm_id = vm.id.clone();
-                                            on_app(cx, move |this, cx| {
-                                                this.pause_or_resume_vm(vm_id.clone(), cx);
-                                            })
-                                        },
-                                    ))
-                                    .child(float_pill_btn(
-                                        "float-shutdown",
-                                        "icons/power.svg",
-                                        if is_shutting_down {
-                                            t.t("dashboard.force_stop_vm").to_string()
-                                        } else {
-                                            t.t("dashboard.shutdown_acpi").to_string()
-                                        },
-                                        if is_shutting_down {
-                                            theme.danger
-                                        } else {
-                                            pill_fg
-                                        },
-                                        float_btn_hover,
-                                        {
-                                            let vm_id = vm.id.clone();
-                                            on_app(cx, move |this, cx| {
-                                                if is_shutting_down {
-                                                    this.stop_vm(vm_id.clone(), cx);
-                                                } else {
-                                                    this.shutdown_vm_acpi(vm_id.clone(), cx);
-                                                }
-                                            })
-                                        },
-                                    ))
-                                    .child(float_pill_btn(
-                                        "float-snapshot",
-                                        "icons/camera.svg",
-                                        t.t("dashboard.tab_snapshots").to_string(),
-                                        pill_fg,
-                                        float_btn_hover,
-                                        on_app(cx, |this, cx| {
-                                            if !this.saved_settings.advanced_mode {
-                                                this.toggle_advanced_mode(cx);
-                                            }
-                                            this.set_vm_tab(VmDetailTab::Snapshots, cx);
-                                        }),
-                                    ))
-                                    .child(float_pill_btn(
-                                        "float-force-stop",
-                                        "icons/refresh-cw.svg",
-                                        t.t("dashboard.reset_qmp").to_string(),
-                                        pill_fg,
-                                        float_btn_hover,
-                                        {
-                                            let vm_id = vm.id.clone();
-                                            on_app(cx, move |this, cx| {
-                                                this.reset_vm_qmp(vm_id.clone(), cx);
-                                            })
-                                        },
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(5.0))
+                                    .child(
+                                        div()
+                                            .w(px(24.0))
+                                            .h(px(2.5))
+                                            .rounded(Tokens::RADIUS_PILL)
+                                            .bg(pill_fg.opacity(0.6)),
+                                    )
+                                    .child(icon(
+                                        "icons/chevron-up.svg",
+                                        px(10.0),
+                                        pill_fg.opacity(0.75),
                                     )),
-                            ),
+                            )
+                            .into_any_element()
+                    };
+
+                    el.child(
+                        div()
+                            .absolute()
+                            .bottom(px(4.0))
+                            .left_0()
+                            .right_0()
+                            .flex()
+                            .justify_center()
+                            .child(dock_overlay),
                     )
                 },
             ),
     )
+}
+
+struct DockHintTooltip {
+    text: SharedString,
+    bg: gpui::Hsla,
+    border: gpui::Hsla,
+    fg: gpui::Hsla,
+}
+
+impl gpui::Render for DockHintTooltip {
+    fn render(&mut self, _window: &mut gpui::Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px(px(8.0))
+            .py(px(4.0))
+            .rounded(Tokens::RADIUS_SM)
+            .bg(self.bg)
+            .border_1()
+            .border_color(self.border)
+            .text_size(px(11.0))
+            .text_color(self.fg)
+            .child(self.text.clone())
+    }
 }
 
 fn float_pill_btn(

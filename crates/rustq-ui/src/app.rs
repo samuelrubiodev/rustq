@@ -5,7 +5,8 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     Bounds, ClipboardItem, Context, Entity, Focusable, KeyDownEvent, PathPromptOptions, Render,
-    TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, div, prelude::*, px, size,
+    Task, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, div, prelude::*, px,
+    size,
 };
 use rustq_compat::{
     AccelBits, AttemptOutcome, BinaryFingerprint, CompatKbStatus, CompatRequest, CompatResolution,
@@ -265,6 +266,9 @@ pub struct RustQApp {
     pub display_view: Entity<VmDisplayView>,
     pub popout_windows: HashMap<String, WindowHandle<PopoutDisplayWindow>>,
     popout_opening: HashSet<String>,
+    pub(crate) float_dock_expanded: bool,
+    float_dock_hide_task: Option<Task<()>>,
+    pub(crate) float_dock_anim_epoch: u64,
 }
 
 impl RustQApp {
@@ -626,6 +630,9 @@ impl RustQApp {
             display_view,
             popout_windows: HashMap::new(),
             popout_opening: HashSet::new(),
+            float_dock_expanded: false,
+            float_dock_hide_task: None,
+            float_dock_anim_epoch: 0,
         };
 
         app.trigger_qemu_scan(cx);
@@ -670,6 +677,9 @@ impl RustQApp {
                             } else if app.selected_vm_id.as_deref() == Some(exited_id.as_str()) {
                                 app.dashboard_notice = None;
                             }
+                            if app.selected_vm_id.as_deref() == Some(exited_id.as_str()) {
+                                app.reset_float_dock();
+                            }
                         }
                         app.close_stale_popout_windows(cx);
                         app.sync_display_preview(cx);
@@ -710,9 +720,45 @@ impl RustQApp {
         self.machines.first()
     }
 
+    /// Updates hover state for the embedded floating action dock with a 300 ms hide grace period.
+    pub fn set_float_dock_hover(&mut self, hovered: bool, cx: &mut Context<Self>) {
+        if hovered {
+            self.float_dock_hide_task = None;
+            if !self.float_dock_expanded {
+                self.float_dock_expanded = true;
+                self.float_dock_anim_epoch = self.float_dock_anim_epoch.wrapping_add(1);
+                cx.notify();
+            }
+        } else {
+            if !self.float_dock_expanded {
+                self.float_dock_hide_task = None;
+                return;
+            }
+            self.float_dock_hide_task = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(300))
+                    .await;
+                let _ = this.update(cx, |app, cx| {
+                    app.float_dock_hide_task = None;
+                    if app.float_dock_expanded {
+                        app.float_dock_expanded = false;
+                        cx.notify();
+                    }
+                });
+            }));
+        }
+    }
+
+    /// Immediately collapses the embedded floating action dock and cancels any pending hide timer.
+    pub(crate) fn reset_float_dock(&mut self) {
+        self.float_dock_hide_task = None;
+        self.float_dock_expanded = false;
+    }
+
     pub fn select_vm(&mut self, vm_id: String, cx: &mut Context<Self>) {
         if self.selected_vm_id.as_deref() != Some(vm_id.as_str()) {
             self.selected_vm_id = Some(vm_id);
+            self.reset_float_dock();
             self.editing_vm = None;
             self.confirm_delete_vm_id = None;
             self.show_vm_command = false;
@@ -1088,6 +1134,7 @@ impl RustQApp {
         self.confirm_delete_vm_id = None;
         if route != NavRoute::Dashboard {
             self.editing_vm = None;
+            self.reset_float_dock();
             self.sync_display_preview(cx);
         } else {
             self.sync_running_vms(cx);
@@ -1764,6 +1811,7 @@ impl RustQApp {
                 // Disconnect the main embedded VNC session before opening the pop-out
                 // so we never hold two concurrent VNC clients for the same VM.
                 self.popout_opening.insert(vm_id.clone());
+                self.reset_float_dock();
                 self.sync_display_preview(cx);
                 cx.notify();
 
@@ -1891,6 +1939,9 @@ impl RustQApp {
                 self.invalidate_recovery_trial_on_unexpected_exit(&exited_id);
             } else if self.selected_vm_id.as_deref() == Some(exited_id.as_str()) {
                 self.dashboard_notice = None;
+            }
+            if self.selected_vm_id.as_deref() == Some(exited_id.as_str()) {
+                self.reset_float_dock();
             }
         }
         self.close_stale_popout_windows(cx);
@@ -2116,6 +2167,9 @@ impl RustQApp {
     pub fn stop_vm(&mut self, vm_id: String, cx: &mut Context<Self>) {
         if let Some(launch) = self.active_launches.get_mut(&vm_id) {
             launch.user_stopped = true;
+        }
+        if self.selected_vm_id.as_deref() == Some(vm_id.as_str()) {
+            self.reset_float_dock();
         }
         let runner = self.services.vm_runner.clone();
         let vm_id_for_cleanup = vm_id.clone();

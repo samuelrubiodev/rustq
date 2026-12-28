@@ -7,6 +7,9 @@ use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use flate2::Compression;
+use flate2::read::ZlibDecoder;
+use flate2::write::ZlibEncoder;
 use tracing::{debug, info, warn};
 
 use crate::{
@@ -40,6 +43,24 @@ const ENCODING_DESKTOP_SIZE: i32 = -223;
 pub const ENCODING_QEMU_EXTENDED_KEY: i32 = 0xFFFF_FEFEu32 as i32;
 /// `ExtendedDesktopSize` pseudo-encoding (`-308` / `0xFFFFFECC`).
 pub const ENCODING_EXTENDED_DESKTOP_SIZE: i32 = -308;
+/// Extended Clipboard pseudo-encoding (`0xC0A1E5CE`).
+pub const ENCODING_EXTENDED_CLIPBOARD: i32 = 0xC0A1_E5CEu32 as i32;
+
+/// Extended Clipboard format flag: UTF-8 plain text.
+pub const CLIPBOARD_TEXT: u32 = 1 << 0;
+/// Extended Clipboard action flag: advertise supported formats and size limits.
+pub const CLIPBOARD_CAPS: u32 = 1 << 24;
+/// Extended Clipboard action flag: request clipboard contents from peer.
+pub const CLIPBOARD_REQUEST: u32 = 1 << 25;
+/// Extended Clipboard action flag: peek clipboard contents (unused by client).
+pub const CLIPBOARD_PEEK: u32 = 1 << 26;
+/// Extended Clipboard action flag: notify peer that clipboard ownership changed.
+pub const CLIPBOARD_NOTIFY: u32 = 1 << 27;
+/// Extended Clipboard action flag: provide compressed clipboard payload.
+pub const CLIPBOARD_PROVIDE: u32 = 1 << 28;
+
+const EXTENDED_CLIPBOARD_CAPS_FLAGS: u32 =
+    CLIPBOARD_CAPS | CLIPBOARD_TEXT | CLIPBOARD_NOTIFY | CLIPBOARD_REQUEST | CLIPBOARD_PROVIDE;
 
 /// Minimum width requested via RFB `SetDesktopSize` (multiple of 8).
 pub const MIN_DESKTOP_WIDTH: u16 = 640;
@@ -92,6 +113,8 @@ pub(crate) struct SharedWriter {
     pointer_state: Mutex<PointerThrottleState>,
     supports_extended_key: AtomicBool,
     supports_extended_desktop_size: AtomicBool,
+    supports_extended_clipboard: AtomicBool,
+    host_clipboard_text: Mutex<Option<String>>,
     primary_screen_id: AtomicU32,
     primary_screen_flags: AtomicU32,
     last_requested_size: Mutex<Option<(u16, u16)>>,
@@ -104,6 +127,8 @@ impl SharedWriter {
             pointer_state: Mutex::new(PointerThrottleState::default()),
             supports_extended_key: AtomicBool::new(false),
             supports_extended_desktop_size: AtomicBool::new(false),
+            supports_extended_clipboard: AtomicBool::new(false),
+            host_clipboard_text: Mutex::new(None),
             primary_screen_id: AtomicU32::new(0),
             primary_screen_flags: AtomicU32::new(0),
             last_requested_size: Mutex::new(None),
@@ -116,6 +141,9 @@ impl SharedWriter {
         self.supports_extended_key.store(false, Ordering::Release);
         self.supports_extended_desktop_size
             .store(false, Ordering::Release);
+        self.supports_extended_clipboard
+            .store(false, Ordering::Release);
+        *lock_unpoisoned(&self.host_clipboard_text) = None;
         self.primary_screen_id.store(0, Ordering::Release);
         self.primary_screen_flags.store(0, Ordering::Release);
         *lock_unpoisoned(&self.last_requested_size) = None;
@@ -127,9 +155,25 @@ impl SharedWriter {
         self.supports_extended_key.store(false, Ordering::Release);
         self.supports_extended_desktop_size
             .store(false, Ordering::Release);
+        self.supports_extended_clipboard
+            .store(false, Ordering::Release);
+        *lock_unpoisoned(&self.host_clipboard_text) = None;
         self.primary_screen_id.store(0, Ordering::Release);
         self.primary_screen_flags.store(0, Ordering::Release);
         *lock_unpoisoned(&self.last_requested_size) = None;
+    }
+
+    pub(crate) fn set_supports_extended_clipboard(&self, supported: bool) {
+        self.supports_extended_clipboard
+            .store(supported, Ordering::Release);
+    }
+
+    pub(crate) fn supports_extended_clipboard(&self) -> bool {
+        self.supports_extended_clipboard.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn host_clipboard_text(&self) -> Option<String> {
+        lock_unpoisoned(&self.host_clipboard_text).clone()
     }
 
     pub(crate) fn set_supports_extended_key(&self, supported: bool) {
@@ -243,10 +287,15 @@ impl SharedWriter {
     }
 
     pub(crate) fn send_client_cut_text(&self, text: &str) -> Result<bool, DisplayError> {
+        *lock_unpoisoned(&self.host_clipboard_text) = Some(text.to_owned());
         let Some(writer) = self.get() else {
             return Ok(false);
         };
-        write_client_cut_text(&writer, text)?;
+        if self.supports_extended_clipboard() {
+            write_extended_clipboard_notify(&writer)?;
+        } else {
+            write_client_cut_text(&writer, text)?;
+        }
         Ok(true)
     }
 }
@@ -308,6 +357,8 @@ pub struct RfbClient {
     needs_full_update: bool,
     supports_extended_key: bool,
     supports_extended_desktop_size: bool,
+    supports_extended_clipboard: bool,
+    host_clipboard_text: Option<String>,
     primary_screen_id: u32,
     primary_screen_flags: u32,
     last_requested_size: Option<(u16, u16)>,
@@ -354,6 +405,8 @@ impl RfbClient {
             needs_full_update: true,
             supports_extended_key: false,
             supports_extended_desktop_size: false,
+            supports_extended_clipboard: false,
+            host_clipboard_text: None,
             primary_screen_id: 0,
             primary_screen_flags: 0,
             last_requested_size: None,
@@ -371,6 +424,12 @@ impl RfbClient {
     #[must_use]
     pub fn supports_extended_desktop_size(&self) -> bool {
         self.supports_extended_desktop_size
+    }
+
+    /// Returns `true` if the server has advertised support for Extended Clipboard (`0xC0A1E5CE`).
+    #[must_use]
+    pub fn supports_extended_clipboard(&self) -> bool {
+        self.supports_extended_clipboard
     }
 
     /// Returns the primary screen ID reported by `ExtendedDesktopSize` (`-308`).
@@ -478,9 +537,15 @@ impl RfbClient {
         write_pointer_event(&self.writer, x, y, buttons)
     }
 
-    /// Sends an RFB `ClientCutText` (message type 6) encoded in ISO-8859-1.
+    /// Sends an RFB `ClientCutText` (message type 6). Uses Extended Clipboard
+    /// (`NOTIFY | TEXT`) when negotiated with the server, or ISO-8859-1 otherwise.
     pub fn send_client_cut_text(&mut self, text: &str) -> Result<(), DisplayError> {
-        write_client_cut_text(&self.writer, text)
+        self.host_clipboard_text = Some(text.to_owned());
+        if self.supports_extended_clipboard {
+            write_extended_clipboard_notify(&self.writer)
+        } else {
+            write_client_cut_text(&self.writer, text)
+        }
     }
 
     /// Sends an RFB `SetDesktopSize` request (message type 251) when supported by
@@ -514,6 +579,14 @@ impl RfbClient {
     /// - `Ok(ServerEvent::ServerCutText(text))` if a `ServerCutText` payload was received.
     /// - `Ok(ServerEvent::Ignored)` for `SetColourMapEntries`, `Bell`, or oversized/empty `ServerCutText`.
     pub fn poll_server_message(&mut self, stop: &AtomicBool) -> Result<ServerEvent, DisplayError> {
+        self.poll_server_message_with_writer(stop, None)
+    }
+
+    fn poll_server_message_with_writer(
+        &mut self,
+        stop: &AtomicBool,
+        shared_writer: Option<&SharedWriter>,
+    ) -> Result<ServerEvent, DisplayError> {
         let mut msg_type = [0u8; 1];
         match self.stream.read(&mut msg_type) {
             Ok(0) => {
@@ -534,10 +607,12 @@ impl RfbClient {
                 Ok(ServerEvent::Ignored)
             }
             SERVER_MSG_BELL => Ok(ServerEvent::Ignored),
-            SERVER_MSG_SERVER_CUT_TEXT => match self.consume_server_cut_text(stop)? {
-                Some(text) => Ok(ServerEvent::ServerCutText(text)),
-                None => Ok(ServerEvent::Ignored),
-            },
+            SERVER_MSG_SERVER_CUT_TEXT => {
+                match self.consume_server_cut_text(stop, shared_writer)? {
+                    Some(text) => Ok(ServerEvent::ServerCutText(text)),
+                    None => Ok(ServerEvent::Ignored),
+                }
+            }
             other => Err(DisplayError::UnexpectedMessageType(other)),
         }
     }
@@ -759,10 +834,15 @@ impl RfbClient {
     fn consume_server_cut_text(
         &mut self,
         stop: &AtomicBool,
+        shared_writer: Option<&SharedWriter>,
     ) -> Result<Option<String>, DisplayError> {
         let mut hdr = [0u8; 7];
         read_exact_interruptible(&mut self.stream, &mut hdr, stop)?;
-        let length = u32::from_be_bytes([hdr[3], hdr[4], hdr[5], hdr[6]]);
+        let raw_len = i32::from_be_bytes([hdr[3], hdr[4], hdr[5], hdr[6]]);
+        if raw_len < 0 {
+            return self.consume_extended_clipboard(raw_len.unsigned_abs(), stop, shared_writer);
+        }
+        let length = raw_len as u32;
         if length > MAX_CUT_TEXT_LEN {
             return Err(DisplayError::InvalidCutTextLength(length));
         }
@@ -782,6 +862,62 @@ impl RfbClient {
         let mut buf = vec![0u8; len];
         read_exact_interruptible(&mut self.stream, &mut buf, stop)?;
         Ok(Some(decode_latin1(&buf)))
+    }
+
+    fn consume_extended_clipboard(
+        &mut self,
+        ext_len: u32,
+        stop: &AtomicBool,
+        shared_writer: Option<&SharedWriter>,
+    ) -> Result<Option<String>, DisplayError> {
+        if !(4..=MAX_CUT_TEXT_LEN).contains(&ext_len) {
+            return Err(DisplayError::InvalidCutTextLength(ext_len));
+        }
+        let mut flags_buf = [0u8; 4];
+        read_exact_interruptible(&mut self.stream, &mut flags_buf, stop)?;
+        let flags = u32::from_be_bytes(flags_buf);
+        let payload_len = (ext_len - 4) as usize;
+        let mut payload = vec![0u8; payload_len];
+        read_exact_interruptible(&mut self.stream, &mut payload, stop)?;
+
+        if flags & CLIPBOARD_CAPS != 0 {
+            self.supports_extended_clipboard = true;
+            if let Some(sw) = shared_writer {
+                sw.set_supports_extended_clipboard(true);
+            }
+            debug!(flags, "RFB server advertised Extended Clipboard CAPS");
+            write_extended_clipboard_caps(&self.writer)?;
+            return Ok(None);
+        }
+
+        if flags & CLIPBOARD_NOTIFY != 0 {
+            if flags & CLIPBOARD_TEXT != 0 {
+                write_extended_clipboard_request(&self.writer)?;
+            }
+            return Ok(None);
+        }
+
+        if flags & CLIPBOARD_PROVIDE != 0 {
+            if flags & CLIPBOARD_TEXT != 0 {
+                return Ok(decode_extended_clipboard_text(&payload));
+            }
+            return Ok(None);
+        }
+
+        if flags & CLIPBOARD_REQUEST != 0 {
+            if flags & CLIPBOARD_TEXT != 0 {
+                let host_text = match shared_writer {
+                    Some(sw) => sw.host_clipboard_text(),
+                    None => self.host_clipboard_text.clone(),
+                };
+                if let Some(text) = host_text {
+                    write_extended_clipboard_provide(&self.writer, &text)?;
+                }
+            }
+            return Ok(None);
+        }
+
+        Ok(None)
     }
 }
 
@@ -876,7 +1012,7 @@ pub(crate) fn run_session(
             }
         }
 
-        match client.poll_server_message(&shared.stop) {
+        match client.poll_server_message_with_writer(&shared.stop, Some(&shared.writer)) {
             Ok(ServerEvent::Timeout) => {
                 // Normal read timeout: loop back to check stop and commands.
             }
@@ -976,6 +1112,9 @@ fn sync_capabilities(client: &RfbClient, shared: &SharedSessionState) {
             client.primary_screen_id(),
             client.primary_screen_flags(),
         );
+    }
+    if client.supports_extended_clipboard() {
+        shared.writer.set_supports_extended_clipboard(true);
     }
 }
 
@@ -1138,6 +1277,136 @@ fn write_client_cut_text(writer: &Arc<Mutex<TcpStream>>, text: &str) -> Result<(
     Ok(())
 }
 
+fn truncate_utf8(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    let mut end = max_bytes;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+fn encode_extended_clipboard_msg(flags: u32, payload: &[u8]) -> Result<Vec<u8>, DisplayError> {
+    let ext_len = 4usize
+        .checked_add(payload.len())
+        .and_then(|n| u32::try_from(n).ok())
+        .filter(|&n| n <= i32::MAX as u32)
+        .ok_or(DisplayError::InvalidCutTextLength(u32::MAX))?;
+    let neg_len = -(ext_len as i32);
+    let mut msg = Vec::with_capacity(8 + ext_len as usize);
+    msg.push(MSG_CLIENT_CUT_TEXT);
+    msg.extend_from_slice(&[0, 0, 0]);
+    msg.extend_from_slice(&neg_len.to_be_bytes());
+    msg.extend_from_slice(&flags.to_be_bytes());
+    msg.extend_from_slice(payload);
+    Ok(msg)
+}
+
+fn encode_extended_clipboard_caps() -> Result<Vec<u8>, DisplayError> {
+    encode_extended_clipboard_msg(
+        EXTENDED_CLIPBOARD_CAPS_FLAGS,
+        &(MAX_CLIPBOARD_TEXT_LEN as u32).to_be_bytes(),
+    )
+}
+
+fn encode_extended_clipboard_provide(text: &str) -> Result<Vec<u8>, DisplayError> {
+    let bytes = truncate_utf8(text, MAX_CLIPBOARD_TEXT_LEN).as_bytes();
+    let mut raw = Vec::with_capacity(4 + bytes.len());
+    raw.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+    raw.extend_from_slice(bytes);
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(&raw)?;
+    let compressed = encoder.finish()?;
+    encode_extended_clipboard_msg(CLIPBOARD_PROVIDE | CLIPBOARD_TEXT, &compressed)
+}
+
+fn decode_extended_clipboard_text(payload: &[u8]) -> Option<String> {
+    let max_decompressed = MAX_CLIPBOARD_TEXT_LEN + 4;
+    let mut decompressed = Vec::new();
+    let mut decoder = ZlibDecoder::new(payload).take((max_decompressed + 1) as u64);
+    if let Err(err) = decoder.read_to_end(&mut decompressed) {
+        warn!(error = %err, "Failed to decompress RFB Extended Clipboard payload");
+        return None;
+    }
+    if decompressed.len() > max_decompressed {
+        warn!(
+            limit = MAX_CLIPBOARD_TEXT_LEN,
+            "Rejected oversized decompressed RFB Extended Clipboard payload"
+        );
+        return None;
+    }
+    if decompressed.len() < 4 {
+        warn!("Rejected truncated RFB Extended Clipboard PROVIDE payload");
+        return None;
+    }
+    let text_len = u32::from_be_bytes([
+        decompressed[0],
+        decompressed[1],
+        decompressed[2],
+        decompressed[3],
+    ]) as usize;
+    if text_len > MAX_CLIPBOARD_TEXT_LEN {
+        warn!(
+            text_len,
+            limit = MAX_CLIPBOARD_TEXT_LEN,
+            "Rejected RFB Extended Clipboard text exceeding maximum length"
+        );
+        return None;
+    }
+    let end = 4usize.checked_add(text_len)?;
+    if decompressed.len() < end {
+        warn!(
+            text_len,
+            available = decompressed.len() - 4,
+            "Rejected RFB Extended Clipboard payload shorter than declared length"
+        );
+        return None;
+    }
+    let decoded = String::from_utf8_lossy(&decompressed[4..end]);
+    let trimmed = decoded.trim_end_matches('\0');
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(trimmed.to_owned())
+}
+
+fn write_extended_clipboard_caps(writer: &Arc<Mutex<TcpStream>>) -> Result<(), DisplayError> {
+    let msg = encode_extended_clipboard_caps()?;
+    let mut guard = lock_unpoisoned(writer);
+    guard.write_all(&msg)?;
+    guard.flush()?;
+    Ok(())
+}
+
+fn write_extended_clipboard_request(writer: &Arc<Mutex<TcpStream>>) -> Result<(), DisplayError> {
+    let msg = encode_extended_clipboard_msg(CLIPBOARD_REQUEST | CLIPBOARD_TEXT, &[])?;
+    let mut guard = lock_unpoisoned(writer);
+    guard.write_all(&msg)?;
+    guard.flush()?;
+    Ok(())
+}
+
+fn write_extended_clipboard_notify(writer: &Arc<Mutex<TcpStream>>) -> Result<(), DisplayError> {
+    let msg = encode_extended_clipboard_msg(CLIPBOARD_NOTIFY | CLIPBOARD_TEXT, &[])?;
+    let mut guard = lock_unpoisoned(writer);
+    guard.write_all(&msg)?;
+    guard.flush()?;
+    Ok(())
+}
+
+fn write_extended_clipboard_provide(
+    writer: &Arc<Mutex<TcpStream>>,
+    text: &str,
+) -> Result<(), DisplayError> {
+    let msg = encode_extended_clipboard_provide(text)?;
+    let mut guard = lock_unpoisoned(writer);
+    guard.write_all(&msg)?;
+    guard.flush()?;
+    Ok(())
+}
+
 /// Encodes a 24-byte RFB `SetDesktopSize` message (type 251) with a single screen entry.
 #[must_use]
 pub(crate) fn encode_set_desktop_size(
@@ -1272,6 +1541,7 @@ fn send_set_encodings(stream: &mut TcpStream) -> Result<(), DisplayError> {
         ENCODING_EXTENDED_DESKTOP_SIZE,
         ENCODING_DESKTOP_SIZE,
         ENCODING_QEMU_EXTENDED_KEY,
+        ENCODING_EXTENDED_CLIPBOARD,
     ];
     let mut msg = Vec::with_capacity(4 + encodings.len() * 4);
     msg.push(MSG_SET_ENCODINGS);
@@ -1743,6 +2013,124 @@ mod tests {
             err,
             DisplayError::InvalidCutTextLength(len) if len == MAX_CUT_TEXT_LEN + 1
         ));
+
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn extended_clipboard_rejects_corrupt_payload_zip_bomb_and_keeps_stream_synced() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+
+            stream.write_all(b"RFB 003.008\n").unwrap();
+            let mut buf = [0u8; 12];
+            stream.read_exact(&mut buf).unwrap();
+            stream.write_all(&[1, 1]).unwrap();
+            let mut chosen = [0u8; 1];
+            stream.read_exact(&mut chosen).unwrap();
+            stream.write_all(&0u32.to_be_bytes()).unwrap();
+            let mut init_c = [0u8; 1];
+            stream.read_exact(&mut init_c).unwrap();
+
+            let mut init = Vec::new();
+            init.extend_from_slice(&4u16.to_be_bytes());
+            init.extend_from_slice(&4u16.to_be_bytes());
+            init.extend_from_slice(&[0u8; 16]);
+            init.extend_from_slice(&4u32.to_be_bytes());
+            init.extend_from_slice(b"qemu");
+            stream.write_all(&init).unwrap();
+
+            let mut pf = [0u8; 20];
+            stream.read_exact(&mut pf).unwrap();
+            let mut enc_hdr = [0u8; 4];
+            stream.read_exact(&mut enc_hdr).unwrap();
+            let count = u16::from_be_bytes([enc_hdr[2], enc_hdr[3]]) as usize;
+            let mut encs = Vec::with_capacity(count);
+            for _ in 0..count {
+                let mut e = [0u8; 4];
+                stream.read_exact(&mut e).unwrap();
+                encs.push(i32::from_be_bytes(e));
+            }
+            assert!(
+                encs.contains(&ENCODING_EXTENDED_CLIPBOARD),
+                "client must advertise 0xC0A1E5CE"
+            );
+
+            let send_ext = |s: &mut TcpStream, flags: u32, payload: &[u8]| {
+                let ext_len = (4 + payload.len()) as i32;
+                let mut msg = Vec::with_capacity(8 + 4 + payload.len());
+                msg.extend_from_slice(&[SERVER_MSG_SERVER_CUT_TEXT, 0, 0, 0]);
+                msg.extend_from_slice(&(-ext_len).to_be_bytes());
+                msg.extend_from_slice(&flags.to_be_bytes());
+                msg.extend_from_slice(payload);
+                s.write_all(&msg).unwrap();
+            };
+
+            // 1) Corrupt zlib payload must be ignored without closing stream.
+            send_ext(
+                &mut stream,
+                CLIPBOARD_PROVIDE | CLIPBOARD_TEXT,
+                b"not-zlib!",
+            );
+
+            // 2) Zip bomb (> MAX_CLIPBOARD_TEXT_LEN decompressed) must be rejected cleanly.
+            let bomb_len = MAX_CLIPBOARD_TEXT_LEN + 65_536;
+            let mut bomb_raw = Vec::with_capacity(4 + bomb_len);
+            bomb_raw.extend_from_slice(&(bomb_len as u32).to_be_bytes());
+            bomb_raw.resize(4 + bomb_len, b'A');
+            let mut bomb_enc = ZlibEncoder::new(Vec::new(), Compression::best());
+            bomb_enc.write_all(&bomb_raw).unwrap();
+            let bomb_compressed = bomb_enc.finish().unwrap();
+            send_ext(
+                &mut stream,
+                CLIPBOARD_PROVIDE | CLIPBOARD_TEXT,
+                &bomb_compressed,
+            );
+
+            // 3) Valid UTF-8 PROVIDE message right after proves stream stayed synced.
+            let ok_text = "sync ok €";
+            let mut ok_raw = Vec::with_capacity(4 + ok_text.len());
+            ok_raw.extend_from_slice(&(ok_text.len() as u32).to_be_bytes());
+            ok_raw.extend_from_slice(ok_text.as_bytes());
+            let mut ok_enc = ZlibEncoder::new(Vec::new(), Compression::default());
+            ok_enc.write_all(&ok_raw).unwrap();
+            let ok_compressed = ok_enc.finish().unwrap();
+            send_ext(
+                &mut stream,
+                CLIPBOARD_PROVIDE | CLIPBOARD_TEXT,
+                &ok_compressed,
+            );
+
+            // 4) Invalid negative extended length (< 4) must return InvalidCutTextLength.
+            let mut bad_msg = vec![SERVER_MSG_SERVER_CUT_TEXT, 0, 0, 0];
+            bad_msg.extend_from_slice(&(-2i32).to_be_bytes());
+            stream.write_all(&bad_msg).unwrap();
+            stream.flush().unwrap();
+        });
+
+        let stop = AtomicBool::new(false);
+        let mut client = RfbClient::connect(addr, &stop).unwrap();
+
+        assert_eq!(
+            client.poll_server_message(&stop).unwrap(),
+            ServerEvent::Ignored
+        );
+        assert_eq!(
+            client.poll_server_message(&stop).unwrap(),
+            ServerEvent::Ignored
+        );
+        assert_eq!(
+            client.poll_server_message(&stop).unwrap(),
+            ServerEvent::ServerCutText("sync ok €".to_string())
+        );
+        let err = client.poll_server_message(&stop).unwrap_err();
+        assert!(matches!(err, DisplayError::InvalidCutTextLength(2)));
 
         server.join().unwrap();
     }

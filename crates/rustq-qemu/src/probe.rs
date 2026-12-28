@@ -18,7 +18,7 @@ use crate::tpm::SwtpmLocator;
 use crate::version::parse_qemu_version;
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
-const CACHE_SCHEMA_VERSION: u32 = 1;
+const CACHE_SCHEMA_VERSION: u32 = 2;
 pub const CACHE_FILE_NAME: &str = "qemu-probe-cache.toml";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

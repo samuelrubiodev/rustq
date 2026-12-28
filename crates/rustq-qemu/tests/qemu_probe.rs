@@ -207,7 +207,7 @@ fn v6_fingerprint_cache_hit_and_invalidation_on_size_change() {
         entries: Vec<QemuFacts>,
     }
     let toml_str = toml::to_string_pretty(&SeedCache {
-        cache_schema_version: 1,
+        cache_schema_version: 2,
         entries: vec![seeded],
     })
     .expect("serialize cache");
@@ -229,6 +229,56 @@ fn v6_fingerprint_cache_hit_and_invalidation_on_size_change() {
     assert!(
         !metrics_after.cache_hit,
         "changing binary size_bytes must invalidate the fingerprint cache"
+    );
+}
+
+#[test]
+fn probe_cache_discards_schema_v1_and_forces_reprobe() {
+    let dir = tempdir().expect("tempdir");
+    let fake_bin = dir.path().join("fake-qemu");
+    fs::write(&fake_bin, b"schema-v1-binary").expect("write fake binary");
+
+    let cache_dir = dir.path().join("cache");
+    fs::create_dir_all(&cache_dir).expect("mkdir cache");
+
+    let fp = compute_fingerprint(&fake_bin).expect("fingerprint");
+    let seeded = QemuFacts {
+        fingerprint: fp,
+        version: SemVer::new(9, 2, 0),
+        target_arch: Architecture::X86_64,
+        completeness: ProbeCompleteness::Complete,
+        accelerators: AccelBits::TCG,
+        machines: BTreeSet::from(["q35".to_string()]),
+        cpu_models: BTreeSet::from(["max".to_string()]),
+        devices: DeviceBits::VIRTIO_VGA,
+        tpm_backends: TpmBackendBits::EMPTY,
+        displays: DisplayBits::GTK,
+        firmwares: Vec::new(),
+        swtpm: None,
+        has_chardev_qemu_vdagent: false,
+    };
+
+    #[derive(serde::Serialize)]
+    struct SeedCache {
+        cache_schema_version: u32,
+        entries: Vec<QemuFacts>,
+    }
+    let toml_str = toml::to_string_pretty(&SeedCache {
+        cache_schema_version: 1,
+        entries: vec![seeded],
+    })
+    .expect("serialize cache");
+    fs::write(cache_dir.join(CACHE_FILE_NAME), toml_str).expect("write cache");
+
+    let prober =
+        ProcessQemuFactsProber::new(Some(cache_dir), Vec::new(), Vec::new(), "swtpm".to_string());
+
+    let (_, metrics) = prober
+        .probe_with_metrics(&fake_bin, Architecture::X86_64)
+        .expect("probe with stale schema v1 cache falls back to re-probing");
+    assert!(
+        !metrics.cache_hit,
+        "cache_schema_version = 1 must be discarded and force re-probe"
     );
 }
 

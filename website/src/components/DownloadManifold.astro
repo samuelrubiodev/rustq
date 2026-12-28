@@ -1,19 +1,21 @@
 ---
 import Icon from './Icon.astro';
-import { FALLBACK_RELEASE } from '../data/releases';
+import { getLatestRelease } from '../data/releases';
+import { shortSha256 } from '../lib/releaseResolver';
 
-const { tag, releaseUrl, assets, releasesApiUrl } = FALLBACK_RELEASE;
+const initialRelease = await getLatestRelease();
+const { tag, releaseUrl, assets } = initialRelease;
 const win = assets.windows;
 const ordered = [assets.windows, assets.linux, assets.macos];
-const initialHashShort = `${win.sha256.slice(0, 14)}…${win.sha256.slice(-10)}`;
+const initialHashShort = win.sha256 ? shortSha256(win.sha256) : 'GitHub .sha256';
+const serializedRelease = JSON.stringify(initialRelease).replace(/</g, '\\u003c');
 ---
 
 <div
   class="manifold-wrap"
   id="descargas"
   data-release-root
-  data-api-url={releasesApiUrl}
-  data-release-tag={tag}
+  data-current-tag={tag}
 >
   <div class="manifold">
     <div
@@ -43,9 +45,9 @@ const initialHashShort = `${win.sha256.slice(0, 14)}…${win.sha256.slice(-10)}`
 
     <div class="manifold-actions">
       <span class="version-chip" data-version-chip>
-        <span>{tag}</span>
-        <span class="sep" aria-hidden="true">·</span>
-        <span data-asset-size>{win.sizeLabel}</span>
+        <span data-release-tag>{tag}</span>
+        <span class="sep" aria-hidden="true" data-asset-size-sep hidden={!win.sizeLabel}>·</span>
+        <span data-asset-size hidden={!win.sizeLabel}>{win.sizeLabel}</span>
       </span>
 
       <a
@@ -78,9 +80,9 @@ const initialHashShort = `${win.sha256.slice(0, 14)}…${win.sha256.slice(-10)}`
         <span data-l="en">Free &amp; open source (MIT)</span>
       </span>
       <span class="sep" aria-hidden="true">·</span>
-      <a href={releaseUrl} target="_blank" rel="noopener noreferrer" data-release-notes-link>
-        <span data-l="es">Notas de {tag}</span>
-        <span data-l="en">{tag} release notes</span>
+      <a href={releaseUrl} target="_blank" rel="noopener noreferrer" data-release-url>
+        <span data-l="es">Notas de <span data-release-tag>{tag}</span></span>
+        <span data-l="en"><span data-release-tag>{tag}</span> release notes</span>
       </a>
     </div>
 
@@ -91,7 +93,7 @@ const initialHashShort = `${win.sha256.slice(0, 14)}…${win.sha256.slice(-10)}`
         <button
           type="button"
           class="inline-copy-btn"
-          data-copy={win.sha256}
+          data-copy={win.sha256 || win.shaUrl}
           data-copy-sha-btn
         >
           <Icon name="copy" size={12} />
@@ -104,9 +106,9 @@ const initialHashShort = `${win.sha256.slice(0, 14)}…${win.sha256.slice(-10)}`
       <span class="sep" aria-hidden="true">|</span>
       <a href={win.shaUrl} target="_blank" rel="noopener noreferrer" data-sha-file-link>.sha256</a>
       <span class="sep" aria-hidden="true">|</span>
-      <a href={releaseUrl} target="_blank" rel="noopener noreferrer" data-release-notes-link>
-        <span data-l="es">Notas {tag}</span>
-        <span data-l="en">{tag} notes</span>
+      <a href={releaseUrl} target="_blank" rel="noopener noreferrer" data-release-url>
+        <span data-l="es">Notas <span data-release-tag>{tag}</span></span>
+        <span data-l="en"><span data-release-tag>{tag}</span> notes</span>
       </a>
       <span class="sep" aria-hidden="true">|</span>
       <span data-adv-accel>
@@ -117,80 +119,115 @@ const initialHashShort = `${win.sha256.slice(0, 14)}…${win.sha256.slice(-10)}`
   </div>
 </div>
 
-<script define:vars={{ fallbackAssets: assets, fallbackTag: tag, fallbackReleaseUrl: releaseUrl }}>
-  (function () {
-    const root = document.querySelector('[data-release-root]');
-    if (!root) return;
+<script type="application/json" data-release-payload set:html={serializedRelease}></script>
 
-    let currentTag = fallbackTag;
-    let currentReleaseUrl = fallbackReleaseUrl;
-    const state = JSON.parse(JSON.stringify(fallbackAssets));
+<script>
+  import {
+    fetchLatestRelease,
+    isPlatformKey,
+    isSameReleaseSnapshot,
+    isValidReleaseData,
+    shortSha256,
+    type PlatformKey,
+    type ReleaseData,
+  } from '../lib/releaseResolver';
 
-    function detectOs() {
-      const ua = (navigator.userAgent || '').toLowerCase();
-      if (ua.includes('mac os') || ua.includes('macintosh')) return 'macos';
-      if (ua.includes('linux') && !ua.includes('android')) return 'linux';
-      return 'windows';
+  function detectOs(): PlatformKey {
+    const ua = (navigator.userAgent || '').toLowerCase();
+    if (ua.includes('mac os') || ua.includes('macintosh')) return 'macos';
+    if (ua.includes('linux') && !ua.includes('android')) return 'linux';
+    return 'windows';
+  }
+
+  function readInitialRelease(): ReleaseData | null {
+    const payloadEl = document.querySelector<HTMLScriptElement>('script[data-release-payload]');
+    if (!payloadEl?.textContent) return null;
+    try {
+      const parsed: unknown = JSON.parse(payloadEl.textContent);
+      return isValidReleaseData(parsed) ? parsed : null;
+    } catch {
+      return null;
     }
+  }
 
-    let selectedKey = detectOs();
+  const root = document.querySelector<HTMLElement>('[data-release-root]');
+  const initialRelease = readInitialRelease();
 
-    function formatSize(bytes) {
-      if (!bytes || typeof bytes !== 'number') return '';
-      return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
-    }
+  if (root && initialRelease) {
+    let currentRelease: ReleaseData = initialRelease;
+    let selectedKey: PlatformKey = detectOs();
 
-    function shortHash(h) {
-      if (!h || h.length < 24) return h || '';
-      return h.slice(0, 14) + '…' + h.slice(-10);
-    }
+    const render = () => {
+      const asset = currentRelease.assets[selectedKey] || currentRelease.assets.windows;
+      root.setAttribute('data-current-tag', currentRelease.tag);
 
-    function render() {
-      const asset = state[selectedKey] || state.windows;
-      root.querySelectorAll('[data-os-tab]').forEach((btn) => {
-        btn.setAttribute('aria-selected', btn.getAttribute('data-os-tab') === selectedKey ? 'true' : 'false');
+      root.querySelectorAll<HTMLButtonElement>('[data-os-tab]').forEach((btn) => {
+        btn.setAttribute(
+          'aria-selected',
+          btn.getAttribute('data-os-tab') === selectedKey ? 'true' : 'false'
+        );
       });
 
-      const chip = root.querySelector('[data-version-chip]');
-      if (chip) {
-        const sizeEl = chip.querySelector('[data-asset-size]');
-        if (sizeEl) sizeEl.textContent = asset.sizeLabel;
-        const firstSpan = chip.querySelector('span');
-        if (firstSpan) firstSpan.textContent = currentTag;
+      // Keep every release tag label and link across the entire page in sync.
+      document.querySelectorAll<HTMLElement>('[data-release-tag]').forEach((el) => {
+        el.textContent = currentRelease.tag;
+      });
+      document.querySelectorAll<HTMLAnchorElement>('[data-release-url]').forEach((anchor) => {
+        anchor.setAttribute('href', currentRelease.releaseUrl);
+      });
+
+      const sizeEl = root.querySelector<HTMLElement>('[data-asset-size]');
+      const sizeSepEl = root.querySelector<HTMLElement>('[data-asset-size-sep]');
+      if (sizeEl) {
+        sizeEl.textContent = asset.sizeLabel;
+        sizeEl.hidden = !asset.sizeLabel;
+      }
+      if (sizeSepEl) {
+        sizeSepEl.hidden = !asset.sizeLabel;
       }
 
-      const dl = root.querySelector('[data-download-link]');
-      if (dl) dl.setAttribute('href', asset.url);
+      const dl = root.querySelector<HTMLAnchorElement>('[data-download-link]');
+      if (dl) {
+        dl.setAttribute('href', asset.available ? asset.url : currentRelease.releaseUrl);
+      }
 
-      root.querySelectorAll('[data-cta-os]').forEach((el) => {
+      root.querySelectorAll<HTMLElement>('[data-cta-os]').forEach((el) => {
         el.textContent = asset.shortLabel;
       });
 
-      const hashPreview = root.querySelector('[data-hash-preview]');
+      const hashPreview = root.querySelector<HTMLElement>('[data-hash-preview]');
       if (hashPreview) {
-        hashPreview.textContent = asset.sha256 ? shortHash(asset.sha256) : 'GitHub .sha256';
+        hashPreview.textContent = asset.sha256 ? shortSha256(asset.sha256) : 'GitHub .sha256';
         hashPreview.setAttribute('title', asset.sha256 || '');
       }
 
-      const copySha = root.querySelector('[data-copy-sha-btn]');
-      if (copySha) copySha.setAttribute('data-copy', asset.sha256 || asset.shaUrl);
+      const copySha = root.querySelector<HTMLButtonElement>('[data-copy-sha-btn]');
+      if (copySha) {
+        copySha.setAttribute('data-copy', asset.sha256 || asset.shaUrl);
+      }
 
-      const shaLink = root.querySelector('[data-sha-file-link]');
-      if (shaLink) shaLink.setAttribute('href', asset.shaUrl);
+      const shaLink = root.querySelector<HTMLAnchorElement>('[data-sha-file-link]');
+      if (shaLink) {
+        shaLink.setAttribute('href', asset.shaUrl);
+      }
 
-      root.querySelectorAll('[data-release-notes-link]').forEach((a) => {
-        a.setAttribute('href', currentReleaseUrl);
-      });
-
-      const simpleHint = root.querySelector('[data-simple-hint]');
+      const simpleHint = root.querySelector<HTMLElement>('[data-simple-hint]');
       if (simpleHint) {
         const esEl = simpleHint.querySelector('[data-l="es"]');
         const enEl = simpleHint.querySelector('[data-l="en"]');
-        if (esEl) esEl.textContent = asset.accelNote.simple.es;
-        if (enEl) enEl.textContent = asset.accelNote.simple.en;
+        if (esEl) {
+          esEl.textContent = asset.available
+            ? asset.accelNote.simple.es
+            : `Binario de ${currentRelease.tag} pendiente; consulta la página del release.`;
+        }
+        if (enEl) {
+          enEl.textContent = asset.available
+            ? asset.accelNote.simple.en
+            : `${currentRelease.tag} binary pending; check the release page.`;
+        }
       }
 
-      const advAccel = root.querySelector('[data-adv-accel]');
+      const advAccel = root.querySelector<HTMLElement>('[data-adv-accel]');
       if (advAccel) {
         const esEl = advAccel.querySelector('[data-l="es"]');
         const enEl = advAccel.querySelector('[data-l="en"]');
@@ -198,17 +235,17 @@ const initialHashShort = `${win.sha256.slice(0, 14)}…${win.sha256.slice(-10)}`
         if (enEl) enEl.textContent = asset.accelNote.advanced.en;
       }
 
-      // Also sync verify command in getting started section if present
-      const verifyCmdEl = document.querySelector('[data-verify-cmd]');
-      const verifyCopyBtn = document.querySelector('[data-verify-copy]');
-      if (verifyCmdEl) verifyCmdEl.textContent = asset.verifyCmd;
-      if (verifyCopyBtn) verifyCopyBtn.setAttribute('data-copy', asset.verifyCmd);
-    }
+      const verifyCmdEl = document.querySelector<HTMLElement>('[data-verify-cmd]');
+      const verifyCopyBtn = document.querySelector<HTMLButtonElement>('[data-verify-copy]');
+      const verifyText = asset.verifyCmd || currentRelease.releaseUrl;
+      if (verifyCmdEl) verifyCmdEl.textContent = verifyText;
+      if (verifyCopyBtn) verifyCopyBtn.setAttribute('data-copy', verifyText);
+    };
 
-    root.querySelectorAll('[data-os-tab]').forEach((btn) => {
+    root.querySelectorAll<HTMLButtonElement>('[data-os-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const key = btn.getAttribute('data-os-tab');
-        if (key && state[key]) {
+        if (isPlatformKey(key)) {
           selectedKey = key;
           render();
         }
@@ -217,56 +254,12 @@ const initialHashShort = `${win.sha256.slice(0, 14)}…${win.sha256.slice(-10)}`
 
     render();
 
-    // Progressive enhancement: query latest app release tag (^v\d+) so rolling compat-kb/runtime-qemu never hijack downloads
-    const apiUrl = root.getAttribute('data-api-url');
-    if (apiUrl && typeof fetch === 'function') {
-      fetch(apiUrl, { headers: { Accept: 'application/vnd.github+json' } })
-        .then((res) => (res.ok ? res.json() : null))
-        .then((releases) => {
-          if (!Array.isArray(releases)) return;
-          const appRelease = releases.find(
-            (r) => !r.draft && !r.prerelease && /^v\d+\.\d+\.\d+$/.test(r.tag_name || '')
-          );
-          if (!appRelease || !Array.isArray(appRelease.assets)) return;
-
-          const mapPlatform = {
-            windows: (n) => /windows-x64-portable\.zip$/i.test(n),
-            linux: (n) => /linux-x64-portable\.tar\.gz$/i.test(n),
-            macos: (n) => /macos-arm64-portable\.tar\.gz$/i.test(n),
-          };
-
-          let updated = false;
-          ['windows', 'linux', 'macos'].forEach((k) => {
-            const match = appRelease.assets.find((a) => mapPlatform[k](a.name || ''));
-            const shaMatch = appRelease.assets.find((a) => (a.name || '') === (match?.name || '') + '.sha256');
-            if (match) {
-              state[k].filename = match.name;
-              state[k].url = match.browser_download_url;
-              state[k].sizeLabel = formatSize(match.size) || state[k].sizeLabel;
-              if (match.digest && String(match.digest).startsWith('sha256:')) {
-                state[k].sha256 = String(match.digest).slice(7);
-              }
-              if (shaMatch) state[k].shaUrl = shaMatch.browser_download_url;
-              if (k === 'windows') {
-                state[k].verifyCmd = `Get-FileHash .\\${match.name} -Algorithm SHA256`;
-              } else if (k === 'linux') {
-                state[k].verifyCmd = `sha256sum ${match.name}`;
-              } else {
-                state[k].verifyCmd = `shasum -a 256 ${match.name}`;
-              }
-              updated = true;
-            }
-          });
-
-          if (updated) {
-            currentTag = appRelease.tag_name;
-            currentReleaseUrl = appRelease.html_url || currentReleaseUrl;
-            render();
-          }
-        })
-        .catch(() => {
-          /* keep baked v0.4.0 fallback silently */
-        });
-    }
-  })();
+    // Progressive enhancement: detect newer stable releases without rebuilding the site.
+    void fetchLatestRelease(currentRelease).then((resolved) => {
+      if (!isSameReleaseSnapshot(currentRelease, resolved)) {
+        currentRelease = resolved;
+        render();
+      }
+    });
+  }
 </script>

@@ -1,7 +1,9 @@
 ---
 import Icon from './Icon.astro';
-import { FALLBACK_RELEASE } from '../data/releases';
+import { getLatestRelease } from '../data/releases';
 
+const latestRelease = await getLatestRelease();
+const serializedRelease = JSON.stringify(latestRelease).replace(/</g, '\\u003c');
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 const docsHref = `${base}/docs/`;
 ---
@@ -38,15 +40,43 @@ const docsHref = `${base}/docs/`;
         data-aria-en="Footer links"
       >
         <a href={docsHref}>Docs</a>
-        <a href={FALLBACK_RELEASE.releaseUrl} target="_blank" rel="noopener noreferrer">
+        <a href={latestRelease.releaseUrl} target="_blank" rel="noopener noreferrer" data-release-url>
           <span data-l="es">Versiones</span>
           <span data-l="en">Releases</span>
         </a>
-        <a href={FALLBACK_RELEASE.compatKbUrl} target="_blank" rel="noopener noreferrer" data-m="advanced">compat-kb</a>
-        <a href={FALLBACK_RELEASE.runtimeChannelUrl} target="_blank" rel="noopener noreferrer" data-m="advanced">runtime-qemu</a>
-        <a href={FALLBACK_RELEASE.issuesUrl} target="_blank" rel="noopener noreferrer">Issues</a>
-        <a href={FALLBACK_RELEASE.repoUrl} target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href={latestRelease.compatKbUrl} target="_blank" rel="noopener noreferrer" data-m="advanced">compat-kb</a>
+        <a href={latestRelease.runtimeChannelUrl} target="_blank" rel="noopener noreferrer" data-m="advanced">runtime-qemu</a>
+        <a href={latestRelease.issuesUrl} target="_blank" rel="noopener noreferrer">Issues</a>
+        <a href={latestRelease.repoUrl} target="_blank" rel="noopener noreferrer">GitHub</a>
       </nav>
     </div>
   </div>
 </footer>
+
+<script type="application/json" data-footer-release-payload set:html={serializedRelease}></script>
+
+<script>
+  import { fetchLatestRelease, isValidReleaseData } from '../lib/releaseResolver';
+
+  // When DownloadManifold is absent (e.g. /docs/), keep footer release links fresh client-side too.
+  if (!document.querySelector('[data-release-root]')) {
+    const payloadEl = document.querySelector<HTMLScriptElement>('script[data-footer-release-payload]');
+    if (payloadEl?.textContent) {
+      try {
+        const parsed: unknown = JSON.parse(payloadEl.textContent);
+        if (isValidReleaseData(parsed)) {
+          void fetchLatestRelease(parsed).then((resolved) => {
+            document.querySelectorAll<HTMLAnchorElement>('[data-release-url]').forEach((anchor) => {
+              anchor.setAttribute('href', resolved.releaseUrl);
+            });
+            document.querySelectorAll<HTMLElement>('[data-release-tag]').forEach((el) => {
+              el.textContent = resolved.tag;
+            });
+          });
+        }
+      } catch {
+        /* keep build-time release links */
+      }
+    }
+  }
+</script>

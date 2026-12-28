@@ -1,60 +1,55 @@
-export type PlatformKey = 'windows' | 'linux' | 'macos';
+import {
+  GITHUB_RELEASES_API_URL,
+  GITHUB_REPO_URL,
+  buildVerifyCommand,
+  fetchLatestRelease,
+  formatBytes,
+  type PlatformKey,
+  type ReleaseAsset,
+  type ReleaseData,
+} from '../lib/releaseResolver';
 
-export interface ReleaseAsset {
-  key: PlatformKey;
-  label: string;
-  shortLabel: string;
-  archiveExt: string;
-  filename: string;
-  sizeLabel: string;
-  bytes: number;
-  sha256: string;
-  url: string;
-  shaUrl: string;
-  accelNote: {
-    simple: { es: string; en: string };
-    advanced: { es: string; en: string };
-  };
-  verifyCmd: string;
-  extractHint: {
-    es: string;
-    en: string;
+export type { PlatformKey, ReleaseAsset, ReleaseData };
+
+const FALLBACK_TAG = 'v1.0.0';
+const FALLBACK_DOWNLOAD_BASE = `${GITHUB_REPO_URL}/releases/download/${FALLBACK_TAG}`;
+
+function createFallbackAsset(
+  input: Omit<ReleaseAsset, 'sizeLabel' | 'url' | 'shaUrl' | 'verifyCmd' | 'available'>
+): ReleaseAsset {
+  const url = `${FALLBACK_DOWNLOAD_BASE}/${input.filename}`;
+  return {
+    ...input,
+    sizeLabel: formatBytes(input.bytes),
+    url,
+    shaUrl: `${url}.sha256`,
+    verifyCmd: buildVerifyCommand(input.key, input.filename),
+    available: true,
   };
 }
 
-export interface ReleaseData {
-  tag: string;
-  publishedAt: string;
-  releaseUrl: string;
-  repoUrl: string;
-  issuesUrl: string;
-  releasesApiUrl: string;
-  compatKbUrl: string;
-  runtimeChannelUrl: string;
-  assets: Record<PlatformKey, ReleaseAsset>;
-}
-
+/**
+ * Offline/rate-limit fallback snapshot used only when the GitHub Releases API
+ * is unreachable both at build time and in the browser.
+ */
 export const FALLBACK_RELEASE: ReleaseData = {
-  tag: 'v0.4.0',
-  publishedAt: '2026-12-17',
-  releaseUrl: 'https://github.com/samuelrubiodev/rustq/releases/tag/v0.4.0',
-  repoUrl: 'https://github.com/samuelrubiodev/rustq',
-  issuesUrl: 'https://github.com/samuelrubiodev/rustq/issues',
-  releasesApiUrl: 'https://api.github.com/repos/samuelrubiodev/rustq/releases?per_page=10',
-  compatKbUrl: 'https://github.com/samuelrubiodev/rustq/releases/tag/compat-kb',
-  runtimeChannelUrl: 'https://github.com/samuelrubiodev/rustq/releases/tag/runtime-qemu',
+  tag: FALLBACK_TAG,
+  publishedAt: '2026-12-28',
+  releaseUrl: `${GITHUB_REPO_URL}/releases/tag/${FALLBACK_TAG}`,
+  repoUrl: GITHUB_REPO_URL,
+  issuesUrl: `${GITHUB_REPO_URL}/issues`,
+  releasesApiUrl: GITHUB_RELEASES_API_URL,
+  compatKbUrl: `${GITHUB_REPO_URL}/releases/tag/compat-kb`,
+  runtimeChannelUrl: `${GITHUB_REPO_URL}/releases/tag/runtime-qemu`,
   assets: {
-    windows: {
+    windows: createFallbackAsset({
       key: 'windows',
       label: 'Windows x64 (.zip)',
       shortLabel: 'Windows x64',
       archiveExt: '.zip',
-      filename: 'RustQ-v0.4.0-windows-x64-portable.zip',
-      sizeLabel: '7.1 MB',
-      bytes: 7400811,
-      sha256: 'dda6e0c5685104805accacbce451a5fd83b9d08a8047991402d8dcd3f7ae960b',
-      url: 'https://github.com/samuelrubiodev/rustq/releases/download/v0.4.0/RustQ-v0.4.0-windows-x64-portable.zip',
-      shaUrl: 'https://github.com/samuelrubiodev/rustq/releases/download/v0.4.0/RustQ-v0.4.0-windows-x64-portable.zip.sha256',
+      filename: `RustQ-${FALLBACK_TAG}-windows-x64-portable.zip`,
+      bytes: 9376720,
+      sha256: 'a4b4f3f74099a9ca11b96e08ed1f430307f2a337d836574f32e42e7ca720d183',
       accelNote: {
         simple: {
           es: 'Portable: descomprime y abre RustQ.exe.',
@@ -65,23 +60,19 @@ export const FALLBACK_RELEASE: ReleaseData = {
           en: 'WHPX / TCG · Win11 Assist ISO for KB-001/KB-002.',
         },
       },
-      verifyCmd: 'Get-FileHash .\\RustQ-v0.4.0-windows-x64-portable.zip -Algorithm SHA256',
       extractHint: {
         es: 'Incluye portable.flag junto a RustQ.exe para guardar todo dentro de ./data/.',
         en: 'Ships portable.flag next to RustQ.exe to keep settings and machines inside ./data/.',
       },
-    },
-    linux: {
+    }),
+    linux: createFallbackAsset({
       key: 'linux',
       label: 'Linux x64 (.tar.gz)',
       shortLabel: 'Linux x64',
       archiveExt: '.tar.gz',
-      filename: 'RustQ-v0.4.0-linux-x64-portable.tar.gz',
-      sizeLabel: '7.1 MB',
-      bytes: 7446532,
-      sha256: '8b25aebf5c769861757da5df1960f9315fe19426e369ab5d117dd199af4f8a17',
-      url: 'https://github.com/samuelrubiodev/rustq/releases/download/v0.4.0/RustQ-v0.4.0-linux-x64-portable.tar.gz',
-      shaUrl: 'https://github.com/samuelrubiodev/rustq/releases/download/v0.4.0/RustQ-v0.4.0-linux-x64-portable.tar.gz.sha256',
+      filename: `RustQ-${FALLBACK_TAG}-linux-x64-portable.tar.gz`,
+      bytes: 15012489,
+      sha256: '883bb4f35928c10773fa573ec762d4adb9bc9ba1508ea2d73ea3aeaf604bbf08',
       accelNote: {
         simple: {
           es: 'Portable: extrae el archivo y ejecuta RustQ.',
@@ -92,23 +83,19 @@ export const FALLBACK_RELEASE: ReleaseData = {
           en: 'KVM (/dev/kvm) / TCG · swtpm and OVMF Secure Boot.',
         },
       },
-      verifyCmd: 'sha256sum RustQ-v0.4.0-linux-x64-portable.tar.gz',
       extractHint: {
         es: 'Asegúrate de tener acceso a /dev/kvm para aceleración por hardware.',
         en: 'Ensure your user has /dev/kvm read/write access for hardware acceleration.',
       },
-    },
-    macos: {
+    }),
+    macos: createFallbackAsset({
       key: 'macos',
       label: 'macOS ARM64 (.tar.gz)',
       shortLabel: 'macOS ARM64',
       archiveExt: '.tar.gz',
-      filename: 'RustQ-v0.4.0-macos-arm64-portable.tar.gz',
-      sizeLabel: '5.6 MB',
-      bytes: 5876791,
-      sha256: 'db4e7553032dccef2ea834dc9cca07fdf063cea496ddc1d15ffbb8d9fe7697ff',
-      url: 'https://github.com/samuelrubiodev/rustq/releases/download/v0.4.0/RustQ-v0.4.0-macos-arm64-portable.tar.gz',
-      shaUrl: 'https://github.com/samuelrubiodev/rustq/releases/download/v0.4.0/RustQ-v0.4.0-macos-arm64-portable.tar.gz.sha256',
+      filename: `RustQ-${FALLBACK_TAG}-macos-arm64-portable.tar.gz`,
+      bytes: 7824780,
+      sha256: '0a9379487875e0aa703950543eef5df58f3be85f64bb1faa0aea3029ccbaf3e3',
       accelNote: {
         simple: {
           es: 'Apple Silicon: extrae el archivo y abre RustQ.',
@@ -119,14 +106,20 @@ export const FALLBACK_RELEASE: ReleaseData = {
           en: 'HVF (Hypervisor.framework) / TCG · POSIX swtpm.',
         },
       },
-      verifyCmd: 'shasum -a 256 RustQ-v0.4.0-macos-arm64-portable.tar.gz',
       extractHint: {
         es: 'Pensado para Mac con Apple Silicon (M1–M4). Compatible con QEMU vía Homebrew o paquete portable.',
         en: 'Built for Apple Silicon Macs (M1–M4). Works with Homebrew QEMU or portable runtime bundles.',
       },
-    },
+    }),
   },
 };
+
+/**
+ * Resolves the latest stable release once per build (memoized in Node).
+ */
+export function getLatestRelease(): Promise<ReleaseData> {
+  return fetchLatestRelease(FALLBACK_RELEASE);
+}
 
 export interface CrateEntry {
   name: string;
@@ -274,14 +267,14 @@ export const DOC_LINKS = [
     path: 'https://github.com/samuelrubiodev/rustq/blob/main/docs/ROADMAP.md',
     file: 'docs/ROADMAP.md',
     simpleTitle: { es: 'Qué viene en próximas versiones', en: 'What is coming next' },
-    advTitle: { es: 'Roadmap y hitos hasta v1.0.0', en: 'Roadmap & Milestones to v1.0.0' },
+    advTitle: { es: 'Roadmap y hitos', en: 'Roadmap & Milestones' },
     simpleDesc: {
       es: 'Lo que ya funciona hoy y lo que estamos preparando.',
       en: 'What works today and what is planned next.',
     },
     advDesc: {
-      es: 'Hitos v0.1.0–v0.4.0, fases 0–4 de rustq-compat y camino a v1.0.0.',
-      en: 'v0.1.0–v0.4.0 releases, rustq-compat phases 0–4, and v1.0.0 plan.',
+      es: 'Hitos de lanzamiento, fases de rustq-compat y hoja de ruta.',
+      en: 'Release milestones, rustq-compat phases, and roadmap.',
     },
   },
 ];

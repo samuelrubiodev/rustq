@@ -6,10 +6,11 @@ import Footer from '../components/Footer.astro';
 import DownloadManifold from '../components/DownloadManifold.astro';
 import Icon from '../components/Icon.astro';
 import { SITE_COPY } from '../data/i18n';
-import { FALLBACK_RELEASE, WORKSPACE_CRATES, DOC_LINKS } from '../data/releases';
+import { FALLBACK_RELEASE, WORKSPACE_CRATES, DOC_LINKS, getLatestRelease } from '../data/releases';
 import shotDark from '../assets/screenshots/dark/dashboard-vm.png';
 import shotLight from '../assets/screenshots/light/dashboard-vm.png';
 
+const latestRelease = await getLatestRelease();
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 const docsHref = `${base}/docs/`;
 const probeCmd = 'cargo run -p rustq-qemu --example compat_probe -- --guest win11 --secure-boot --tpm --iso Win11.iso';
@@ -395,15 +396,15 @@ cargo run -p rustq-desktop`;
               <span data-l="en">Verify archive integrity</span>
             </h3>
             <p class="step-body">
-              <span data-l="es">Compara el digest con el archivo .sha256 publicado junto al release v0.4.0 en GitHub.</span>
-              <span data-l="en">Match the digest against the .sha256 file published alongside the v0.4.0 GitHub release.</span>
+              <span data-l="es">Compara el digest con el archivo .sha256 publicado junto al release <span data-release-tag>{latestRelease.tag}</span> en GitHub.</span>
+              <span data-l="en">Match the digest against the .sha256 file published alongside the <span data-release-tag>{latestRelease.tag}</span> GitHub release.</span>
             </p>
             <div class="code-line">
-              <code data-verify-cmd>{FALLBACK_RELEASE.assets.windows.verifyCmd}</code>
+              <code data-verify-cmd>{latestRelease.assets.windows.verifyCmd}</code>
               <button
                 type="button"
                 class="inline-copy-btn"
-                data-copy={FALLBACK_RELEASE.assets.windows.verifyCmd}
+                data-copy={latestRelease.assets.windows.verifyCmd}
                 data-verify-copy
               >
                 <Icon name="copy" size={12} />

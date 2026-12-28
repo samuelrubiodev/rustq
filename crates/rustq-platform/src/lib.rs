@@ -1,5 +1,6 @@
 pub mod catalog;
 pub mod facts;
+pub mod linux_desktop;
 pub mod linux_xkb;
 pub mod os;
 pub mod paths;
@@ -13,6 +14,7 @@ use rustq_compat::{HostFacts, HostFactsProvider};
 use rustq_core::{AppDirectories, CoreError, CoreResult, HostCapabilities, PlatformProvider};
 
 pub use catalog::TomlMachineCatalog;
+pub use linux_desktop::ensure_linux_desktop_integration;
 pub use os::focus_window_by_pid;
 pub use paths::{
     PORTABLE_FLAG_FILE, ensure_directories, resolve_directories, resolve_persistent_runtime_dir,

@@ -208,6 +208,7 @@ fn compose_services() -> Result<(AppServices, CompatServices)> {
 fn main() -> Result<()> {
     init_logging();
     let (services, compat_services) = compose_services()?;
+    rustq_platform::ensure_linux_desktop_integration();
     rustq_ui::run_app(services, compat_services);
     Ok(())
 }

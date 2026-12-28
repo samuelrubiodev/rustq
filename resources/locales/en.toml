@@ -302,6 +302,8 @@ stage_stopped_label = "Stopped · ready to start"
 start_vm = "Start"
 stop_vm = "Force stop"
 toggle_network_nat = "NAT Network"
+clipboard_sharing_label = "Shared clipboard (Host ↔ Guest)"
+clipboard_sharing_desc = "Syncs text between host and VM. Requires spice-vdagent on Linux or virtio-win-guest-tools on Windows inside the guest."
 hw_tpm_unavailable = "Unavailable (no swtpm)"
 hw_tpm_win11_assist = "Win11 assist"
 hw_secboot_whpx_unsupported = "Unsupported on WHPX"
@@ -619,6 +621,7 @@ vcpu_below_guest_min = "Assigned CPU cores are below the recommended minimum for
 vcpu_overcommit = "More virtual CPU cores are assigned than physically available on this computer."
 kvm_permission_denied = "Your user does not have permission to access KVM acceleration (/dev/kvm)."
 whpx_disabled = "Windows Hypervisor Platform (WHPX) is disabled; the virtual machine will run slower."
+clipboard_vdagent_missing = "Shared clipboard is enabled, but this QEMU build does not include qemu-vdagent; clipboard sync will be skipped."
 
 [compat.diag.kb001]
 whpx_smm_pflash = "Secure Boot firmware failed under WHPX. Try switching to standard UEFI."

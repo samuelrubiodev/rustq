@@ -307,6 +307,7 @@ impl DeviceBits {
     pub const VGA: Self = Self(1 << 12);
     pub const BOCHS_DISPLAY: Self = Self(1 << 13);
     pub const RAMFB: Self = Self(1 << 14);
+    pub const VIRTIO_SERIAL_PCI: Self = Self(1 << 15);
 
     pub const fn contains(self, other: Self) -> bool {
         (self.0 & other.0) == other.0
@@ -337,6 +338,7 @@ impl DeviceBits {
             "VGA" => self.contains(Self::VGA),
             "bochs-display" => self.contains(Self::BOCHS_DISPLAY),
             "ramfb" => self.contains(Self::RAMFB),
+            "virtio-serial-pci" => self.contains(Self::VIRTIO_SERIAL_PCI),
             _ => false,
         }
     }
@@ -445,6 +447,8 @@ pub struct QemuFacts {
     pub displays: DisplayBits,
     pub firmwares: Vec<FirmwareArtifact>,
     pub swtpm: Option<SwtpmFacts>,
+    #[serde(default)]
+    pub has_chardev_qemu_vdagent: bool,
 }
 
 impl QemuFacts {

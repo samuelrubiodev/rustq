@@ -36,6 +36,7 @@ fn build_draft_spec(app: &RustQApp, display_name: &str, slug: &str) -> VmSpec {
         accelerator: draft.accelerator,
         guest_resolution: draft.guest_resolution,
         auto_guest_resolution: draft.auto_guest_resolution,
+        clipboard_sharing: true,
         extra_disks: Vec::new(),
         firmware: draft.firmware,
         boot_order: draft.boot_order,

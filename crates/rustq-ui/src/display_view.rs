@@ -2,13 +2,13 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
-    Bounds, Context, EventEmitter, FocusHandle, Focusable, KeyDownEvent, KeyUpEvent, Modifiers,
-    ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
-    Pixels, Point, Render, RenderImage, ScrollDelta, ScrollEvent, Subscription, Task, Window,
-    canvas, div, img, prelude::*, px, rgb, rgba,
+    Bounds, ClipboardItem, Context, EventEmitter, FocusHandle, Focusable, KeyDownEvent, KeyUpEvent,
+    Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ObjectFit, Pixels, Point, Render, RenderImage, ScrollDelta, ScrollEvent, Subscription, Task,
+    Window, canvas, div, img, prelude::*, px, rgb, rgba,
 };
 use rustq_display::keysym::{KEYSYM_ALT_L, KEYSYM_CONTROL_L, KEYSYM_SHIFT_L, KEYSYM_SUPER_L};
 use rustq_display::{
@@ -24,6 +24,7 @@ use rustq_platform::raw_keyboard::{
 const PREVIEW_POLL_MS: u64 = 100;
 const INTERACTIVE_POLL_MS: u64 = 16;
 const RESIZE_DEBOUNCE_MS: u64 = 250;
+const CLIPBOARD_POLL_MS: u64 = 500;
 
 /// Converts logical viewport bounds into a clamped, multiple-of-8 guest desktop size.
 fn compute_target_guest_size(bounds: Bounds<Pixels>) -> Option<(u16, u16)> {
@@ -173,6 +174,9 @@ pub struct VmDisplayView {
     viewport_bounds: Arc<Mutex<Option<Bounds<Pixels>>>>,
     interactive_enabled: bool,
     auto_resize: bool,
+    clipboard_sharing_enabled: bool,
+    last_synced_clipboard: Option<String>,
+    last_clipboard_poll: Option<Instant>,
     last_requested_viewport: Option<(u16, u16)>,
     pending_resize_viewport: Option<(u16, u16)>,
     captured: bool,
@@ -188,6 +192,7 @@ pub struct VmDisplayView {
     poll_interval_ms: Arc<AtomicU64>,
     hud_active_label: String,
     hud_cad_label: String,
+    focus_sub: Option<Subscription>,
     blur_sub: Option<Subscription>,
     _poll_task: Option<Task<()>>,
     _resize_task: Option<Task<()>>,
@@ -214,6 +219,9 @@ impl VmDisplayView {
             viewport_bounds: Arc::new(Mutex::new(None)),
             interactive_enabled: true,
             auto_resize: false,
+            clipboard_sharing_enabled: true,
+            last_synced_clipboard: None,
+            last_clipboard_poll: None,
             last_requested_viewport: None,
             pending_resize_viewport: None,
             captured: false,
@@ -229,6 +237,7 @@ impl VmDisplayView {
             poll_interval_ms: Arc::new(AtomicU64::new(PREVIEW_POLL_MS)),
             hud_active_label: "Control activo · Ctrl+Alt para soltar".to_string(),
             hud_cad_label: "Ctrl+Alt+Supr".to_string(),
+            focus_sub: None,
             blur_sub: None,
             _poll_task: None,
             _resize_task: None,
@@ -239,6 +248,52 @@ impl VmDisplayView {
     pub fn set_hud_labels(&mut self, active_label: String, cad_label: String) {
         self.hud_active_label = active_label;
         self.hud_cad_label = cad_label;
+    }
+
+    /// Enables or disables bidirectional RFB CutText clipboard synchronization.
+    pub fn set_clipboard_sharing(&mut self, enabled: bool) {
+        if self.clipboard_sharing_enabled != enabled {
+            self.clipboard_sharing_enabled = enabled;
+            if !enabled {
+                self.last_synced_clipboard = None;
+                self.last_clipboard_poll = None;
+            }
+        }
+    }
+
+    fn sync_clipboard_from_guest(&mut self, cx: &mut Context<Self>) {
+        if !self.clipboard_sharing_enabled {
+            return;
+        }
+        let Some(session) = &self.session else {
+            return;
+        };
+        if let Some(text) = session.take_latest_clipboard()
+            && self.last_synced_clipboard.as_deref() != Some(text.as_str())
+        {
+            self.last_synced_clipboard = Some(text.clone());
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+    }
+
+    fn sync_clipboard_to_guest(&mut self, cx: &mut Context<Self>) {
+        if !self.clipboard_sharing_enabled {
+            return;
+        }
+        let Some(session) = &self.session else {
+            return;
+        };
+        if session.state() != DisplayConnectionState::Connected {
+            return;
+        }
+        if let Some(item) = cx.read_from_clipboard()
+            && let Some(text) = item.text()
+            && !text.is_empty()
+            && self.last_synced_clipboard.as_deref() != Some(text.as_str())
+        {
+            self.last_synced_clipboard = Some(text.clone());
+            session.send_client_cut_text(&text);
+        }
     }
 
     /// Synchronizes the active display target `(vm_id, local_vnc_port)`, whether
@@ -280,6 +335,8 @@ impl VmDisplayView {
         self._resize_task = None;
         self.last_requested_viewport = None;
         self.pending_resize_viewport = None;
+        self.last_synced_clipboard = None;
+        self.last_clipboard_poll = None;
         *self
             .viewport_bounds
             .lock()
@@ -325,6 +382,16 @@ impl VmDisplayView {
                             if generation != view.last_generation || state != view.last_state {
                                 view.last_state = state;
                                 cx.notify();
+                            }
+                            view.sync_clipboard_from_guest(cx);
+                            if view.captured {
+                                let should_poll_host = view.last_clipboard_poll.is_none_or(|t| {
+                                    t.elapsed() >= Duration::from_millis(CLIPBOARD_POLL_MS)
+                                });
+                                if should_poll_host {
+                                    view.last_clipboard_poll = Some(Instant::now());
+                                    view.sync_clipboard_to_guest(cx);
+                                }
                             }
                             view.maybe_schedule_auto_resize(cx);
                             !matches!(
@@ -418,6 +485,8 @@ impl VmDisplayView {
         self._resize_task = None;
         self.last_requested_viewport = None;
         self.pending_resize_viewport = None;
+        self.last_synced_clipboard = None;
+        self.last_clipboard_poll = None;
         *self
             .viewport_bounds
             .lock()
@@ -482,6 +551,8 @@ impl VmDisplayView {
             if let Some(input) = input_handle {
                 self.start_raw_keyboard_capture(input);
             }
+            self.last_clipboard_poll = Some(Instant::now());
+            self.sync_clipboard_to_guest(cx);
             cx.notify();
         }
     }
@@ -774,6 +845,10 @@ impl VmDisplayView {
             return;
         }
 
+        if (mods.control || mods.platform) && event.keystroke.key.eq_ignore_ascii_case("v") {
+            self.sync_clipboard_to_guest(cx);
+        }
+
         if let (Some(session), Some(keysym)) = (
             &self.session,
             gpui_key_to_x11_keysym(
@@ -877,6 +952,13 @@ impl VmDisplayView {
 
 impl Render for VmDisplayView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.focus_sub.is_none() {
+            let sub = cx.on_focus(&self.focus_handle, window, |this, _window, cx| {
+                this.last_clipboard_poll = Some(Instant::now());
+                this.sync_clipboard_to_guest(cx);
+            });
+            self.focus_sub = Some(sub);
+        }
         if self.blur_sub.is_none() {
             let sub = cx.on_blur(&self.focus_handle, window, |this, _window, cx| {
                 this.release_capture(cx);

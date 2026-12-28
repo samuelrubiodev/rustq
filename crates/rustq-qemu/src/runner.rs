@@ -246,6 +246,7 @@ impl LocalVmProcessManager {
             displays: DisplayBits::EMPTY,
             firmwares: Vec::new(),
             swtpm: None,
+            has_chardev_qemu_vdagent: false,
         };
 
         let mut pinned_spec = spec.clone();

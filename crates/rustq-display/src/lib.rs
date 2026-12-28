@@ -158,6 +158,7 @@ impl VncInputHandle {
 /// [`DisplayCommand::Disconnect`], and joins the thread cleanly.
 pub struct VncDisplaySession {
     latest_frame: Arc<Mutex<Option<DisplayFrame>>>,
+    latest_clipboard: Arc<Mutex<Option<String>>>,
     generation: Arc<AtomicU64>,
     connection_state: Arc<Mutex<DisplayConnectionState>>,
     stop: Arc<AtomicBool>,
@@ -183,6 +184,7 @@ impl VncDisplaySession {
         on_notify: Option<NotifyCallback>,
     ) -> Self {
         let latest_frame = Arc::new(Mutex::new(None));
+        let latest_clipboard = Arc::new(Mutex::new(None));
         let generation = Arc::new(AtomicU64::new(0));
         let connection_state = Arc::new(Mutex::new(DisplayConnectionState::Connecting));
         let stop = Arc::new(AtomicBool::new(false));
@@ -192,6 +194,7 @@ impl VncDisplaySession {
 
         let shared = rfb::SharedSessionState {
             latest_frame: Arc::clone(&latest_frame),
+            latest_clipboard: Arc::clone(&latest_clipboard),
             generation: Arc::clone(&generation),
             connection_state: Arc::clone(&connection_state),
             stop: Arc::clone(&stop),
@@ -209,6 +212,7 @@ impl VncDisplaySession {
 
         Self {
             latest_frame,
+            latest_clipboard,
             generation,
             connection_state,
             stop,
@@ -229,6 +233,12 @@ impl VncDisplaySession {
     #[must_use]
     pub fn take_latest_frame(&self) -> Option<DisplayFrame> {
         lock_unpoisoned(&self.latest_frame).take()
+    }
+
+    /// Takes and removes the newest guest clipboard text from the latest-wins slot, if any.
+    #[must_use]
+    pub fn take_latest_clipboard(&self) -> Option<String> {
+        lock_unpoisoned(&self.latest_clipboard).take()
     }
 
     /// Returns the current connection state.
@@ -302,6 +312,14 @@ impl VncDisplaySession {
     pub fn send_pointer_event(&self, button_mask: u8, x: u16, y: u16) {
         if let Err(err) = self.writer.send_pointer_event(button_mask, x, y) {
             tracing::warn!(error = %err, "Failed to write RFB PointerEvent on fast path");
+        }
+    }
+
+    /// Sends an RFB `ClientCutText` message (type 6, ISO-8859-1) directly over the
+    /// cloned writer socket on the fast path.
+    pub fn send_client_cut_text(&self, text: &str) {
+        if let Err(err) = self.writer.send_client_cut_text(text) {
+            tracing::warn!(error = %err, "Failed to write RFB ClientCutText on fast path");
         }
     }
 
@@ -940,6 +958,67 @@ mod tests {
         // Duplicate normalized size must be suppressed.
         session.send_set_desktop_size(1440, 904);
 
+        server.join().unwrap();
+        session.disconnect();
+    }
+
+    #[test]
+    fn session_receives_latin1_server_cut_text_and_sends_exact_client_cut_text() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _hs = server_handshake(&mut stream, 320, 240, "clipboard-test");
+            let _ = read_update_request(&mut stream);
+
+            // Send RFC 6143 ServerCutText (type 3) containing Latin-1 "café ñandú".
+            let latin1_bytes: &[u8] = b"caf\xE9 \xF1and\xFA";
+            let mut cut_msg = Vec::with_capacity(8 + latin1_bytes.len());
+            cut_msg.extend_from_slice(&[3u8, 0, 0, 0]);
+            cut_msg.extend_from_slice(&(latin1_bytes.len() as u32).to_be_bytes());
+            cut_msg.extend_from_slice(latin1_bytes);
+            stream.write_all(&cut_msg).unwrap();
+            stream.flush().unwrap();
+
+            // Expect RFC 6143 ClientCutText (type 6) with \r\n -> \n and non-Latin-1 -> '?'.
+            let expected_payload: &[u8] = b"caf\xE9\n\xF1and\xFA ?";
+            let mut hdr = [0u8; 8];
+            stream.read_exact(&mut hdr).unwrap();
+            assert_eq!(&hdr[0..4], &[6u8, 0, 0, 0]);
+            let len = u32::from_be_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]) as usize;
+            assert_eq!(len, expected_payload.len());
+            let mut payload = vec![0u8; len];
+            stream.read_exact(&mut payload).unwrap();
+            assert_eq!(payload, expected_payload);
+        });
+
+        let notified = Arc::new(AtomicU64::new(0));
+        let notified_cb = Arc::clone(&notified);
+        let mut session = VncDisplaySession::connect_addr(
+            addr,
+            60,
+            Some(Box::new(move || {
+                notified_cb.fetch_add(1, Ordering::AcqRel);
+            })),
+        );
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let received = loop {
+            if let Some(text) = session.take_latest_clipboard() {
+                break text;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for ServerCutText"
+            );
+            thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(received, "café ñandú");
+        assert!(notified.load(Ordering::Acquire) > 0);
+        assert_eq!(session.take_latest_clipboard(), None);
+
+        session.send_client_cut_text("café\r\nñandú €");
         server.join().unwrap();
         session.disconnect();
     }

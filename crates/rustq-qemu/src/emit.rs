@@ -283,6 +283,18 @@ pub fn emit_launch_plan_with_display_mode(
         ]);
     }
 
+    if plan.devices.clipboard_vdagent {
+        args.extend([
+            "-chardev".to_string(),
+            "qemu-vdagent,id=rustq_vdagent,name=vdagent,clipboard=on".to_string(),
+            "-device".to_string(),
+            "virtio-serial-pci".to_string(),
+            "-device".to_string(),
+            "virtserialport,chardev=rustq_vdagent,id=rustq_vdagent_port,name=com.redhat.spice.0"
+                .to_string(),
+        ]);
+    }
+
     for extra in &plan.extra_args {
         let trimmed = extra.trim();
         if !trimmed.is_empty() {

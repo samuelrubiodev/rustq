@@ -302,6 +302,8 @@ stage_stopped_label = "Detenida · lista para iniciar"
 start_vm = "Iniciar"
 stop_vm = "Forzar apagado"
 toggle_network_nat = "Red NAT"
+clipboard_sharing_label = "Portapapeles compartido (Host ↔ Guest)"
+clipboard_sharing_desc = "Sincroniza texto entre host y VM. Requiere spice-vdagent en Linux o virtio-win-guest-tools en Windows dentro del guest."
 hw_tpm_unavailable = "No disponible (sin swtpm)"
 hw_tpm_win11_assist = "Asistencia Win11"
 hw_secboot_whpx_unsupported = "No soportado en WHPX"
@@ -619,6 +621,7 @@ vcpu_below_guest_min = "El número de núcleos asignados es inferior al mínimo 
 vcpu_overcommit = "Se asignaron más núcleos virtuales de los disponibles físicamente en el equipo."
 kvm_permission_denied = "Tu usuario no tiene permisos para usar la aceleración KVM (/dev/kvm)."
 whpx_disabled = "La aceleración de Windows (WHPX) no está activada; la máquina irá más lenta."
+clipboard_vdagent_missing = "El portapapeles compartido está activo, pero esta build de QEMU no incluye qemu-vdagent; se desactivará en este arranque."
 
 [compat.diag.kb001]
 whpx_smm_pflash = "El firmware con Secure Boot falló bajo el acelerador WHPX. Prueba a cambiar a UEFI estándar."

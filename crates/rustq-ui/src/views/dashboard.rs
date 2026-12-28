@@ -9,7 +9,8 @@ use crate::app::{RustQApp, VmDetailTab};
 use crate::compat_ui;
 use crate::components::{
     ButtonVariant, Tone, banner, button, compat_pill, field_row, icon, icon_button, on_app,
-    segmented_option, soft_panel, tactile_slider, toggle_card, toggle_card_with_state,
+    segmented_option, soft_panel, tactile_slider, tactile_switch, toggle_card,
+    toggle_card_with_state,
 };
 use crate::theme::{ThemePalette, Tokens};
 use crate::views::{NavRoute, advanced, network_logs, storage_snapshots};
@@ -2006,6 +2007,24 @@ fn render_overview_tab(
                                 )
                             }),
                         ),
+                    false,
+                    theme,
+                ))
+                .child(field_row(
+                    t.t("dashboard.clipboard_sharing_label").to_string(),
+                    t.t("dashboard.clipboard_sharing_desc").to_string(),
+                    tactile_switch(
+                        "ov-toggle-clipboard-sharing",
+                        effective.clipboard_sharing,
+                        false,
+                        theme,
+                        on_app(cx, |this, cx| {
+                            this.apply_tactile_hardware_edit(
+                                |d| d.clipboard_sharing = !d.clipboard_sharing,
+                                cx,
+                            );
+                        }),
+                    ),
                     false,
                     theme,
                 ))

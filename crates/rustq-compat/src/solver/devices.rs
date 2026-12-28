@@ -198,12 +198,19 @@ pub fn resolve_devices(
     }
 
     let zoom_to_fit = display_backend == DisplayBackend::Gtk;
+    let virtio_serial_supported = if devices_probed {
+        req.qemu.devices.contains(DeviceBits::VIRTIO_SERIAL_PCI)
+    } else {
+        true
+    };
+    let clipboard_vdagent =
+        req.spec.clipboard_sharing && req.qemu.has_chardev_qemu_vdagent && virtio_serial_supported;
 
     record_axis_decision(
         trace,
         "devices",
         Some(format!(
-            "gpu={gpu_device}, display={}, usb={usb_controller}",
+            "gpu={gpu_device}, display={}, usb={usb_controller}, clipboard_vdagent={clipboard_vdagent}",
             display_backend.qemu_arg(zoom_to_fit)
         )),
         Some(CandidateRank::new(1, 0, 100, 1)),
@@ -221,6 +228,7 @@ pub fn resolve_devices(
         usb_controller,
         usb_tablet,
         usb_kbd,
+        clipboard_vdagent,
     }
 }
 

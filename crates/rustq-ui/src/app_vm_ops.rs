@@ -770,6 +770,7 @@ impl RustQApp {
                         accelerator: source.accelerator,
                         guest_resolution: source.guest_resolution,
                         auto_guest_resolution: source.auto_guest_resolution,
+                        clipboard_sharing: source.clipboard_sharing,
                         firmware: source.firmware,
                         boot_order: source.boot_order,
                         network: source.network.clone(),

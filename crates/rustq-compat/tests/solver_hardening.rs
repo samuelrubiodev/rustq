@@ -30,6 +30,7 @@ fn base_spec(name: &str) -> VmSpec {
         accelerator: AcceleratorKind::Auto,
         guest_resolution: Resolution::new(1920, 1080),
         auto_guest_resolution: true,
+        clipboard_sharing: true,
         extra_disks: Vec::new(),
         firmware: FirmwareMode::Uefi,
         boot_order: BootOrder::default(),
@@ -197,6 +198,7 @@ fn full_qemu_x86() -> QemuFacts {
             binary_path: PathBuf::from("/usr/bin/swtpm"),
             version: Some(SemVer::new(0, 8, 1)),
         }),
+        has_chardev_qemu_vdagent: false,
     }
 }
 
@@ -736,4 +738,80 @@ fn h14_win11_strict_mode_with_assist_and_disabled_secboot_tpm_is_not_blocked_on_
         policy: PolicyMode::Strict,
     });
     assert_eq!(res_assist_disabled.readiness, LaunchReadiness::Blocked);
+}
+
+#[test]
+fn clipboard_vdagent_gating_and_non_blocking_preflight_info() {
+    let engine = DefaultCompatEngine::new();
+    let host = host_linux_kvm();
+    let mut qemu = full_qemu_x86();
+    qemu.devices.insert(DeviceBits::VIRTIO_SERIAL_PCI);
+    qemu.has_chardev_qemu_vdagent = true;
+
+    let mut spec = linux_spec();
+    spec.clipboard_sharing = true;
+
+    // 1. Enabled + chardev present + virtio-serial-pci supported -> active, no missing warning.
+    let res_on = engine.resolve(&CompatRequest {
+        host: &host,
+        qemu: &qemu,
+        spec: &spec,
+        iso_facts: None,
+        policy: PolicyMode::Automatic,
+    });
+    assert!(res_on.plan.devices.clipboard_vdagent);
+    assert!(
+        !res_on
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "PREFLIGHT-CLIPBOARD-VDAGENT-MISSING")
+    );
+
+    // 2. Enabled + qemu-vdagent missing -> disabled, non-blocking Info preflight diagnostic.
+    let mut qemu_no_vdagent = qemu.clone();
+    qemu_no_vdagent.has_chardev_qemu_vdagent = false;
+    let res_missing = engine.resolve(&CompatRequest {
+        host: &host,
+        qemu: &qemu_no_vdagent,
+        spec: &spec,
+        iso_facts: None,
+        policy: PolicyMode::Automatic,
+    });
+    assert!(!res_missing.plan.devices.clipboard_vdagent);
+    assert_eq!(res_missing.readiness, LaunchReadiness::Ready);
+    let diag = res_missing
+        .diagnostics
+        .iter()
+        .find(|d| d.code == "PREFLIGHT-CLIPBOARD-VDAGENT-MISSING")
+        .expect("missing qemu-vdagent must emit Info preflight diagnostic");
+    assert_eq!(diag.severity, DiagnosticSeverity::Info);
+
+    // 3. Enabled + qemu-vdagent present + virtio-serial-pci missing -> disabled.
+    let mut qemu_no_serial = full_qemu_x86();
+    qemu_no_serial.has_chardev_qemu_vdagent = true;
+    let res_no_serial = engine.resolve(&CompatRequest {
+        host: &host,
+        qemu: &qemu_no_serial,
+        spec: &spec,
+        iso_facts: None,
+        policy: PolicyMode::Automatic,
+    });
+    assert!(!res_no_serial.plan.devices.clipboard_vdagent);
+
+    // 4. Disabled in VM spec -> disabled even when QEMU supports everything.
+    spec.clipboard_sharing = false;
+    let res_off = engine.resolve(&CompatRequest {
+        host: &host,
+        qemu: &qemu,
+        spec: &spec,
+        iso_facts: None,
+        policy: PolicyMode::Automatic,
+    });
+    assert!(!res_off.plan.devices.clipboard_vdagent);
+    assert!(
+        !res_off
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "PREFLIGHT-CLIPBOARD-VDAGENT-MISSING")
+    );
 }

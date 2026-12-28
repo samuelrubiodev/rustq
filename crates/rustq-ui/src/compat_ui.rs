@@ -1559,6 +1559,7 @@ mod tests {
             accelerator: AcceleratorKind::Auto,
             guest_resolution: Resolution::new(1280, 720),
             auto_guest_resolution: true,
+            clipboard_sharing: true,
             extra_disks: Vec::new(),
             firmware: FirmwareMode::Uefi,
             boot_order: BootOrder::DiskThenIso,
@@ -1685,6 +1686,7 @@ mod tests {
             displays: DisplayBits::GTK,
             firmwares: vec![std_ovmf.clone(), sec_ovmf.clone()],
             swtpm: None,
+            has_chardev_qemu_vdagent: false,
         };
         let whpx_win11 = hardware_security_capabilities(
             &whpx_qemu,

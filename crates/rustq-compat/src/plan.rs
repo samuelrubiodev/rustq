@@ -155,6 +155,8 @@ pub struct DevicePlan {
     pub usb_tablet: bool,
     #[serde(default = "default_true")]
     pub usb_kbd: bool,
+    #[serde(default)]
+    pub clipboard_vdagent: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

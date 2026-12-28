@@ -321,6 +321,7 @@ fn qemu_facts_for(arch: Architecture) -> QemuFacts {
             metadata_source: FirmwareMetaSource::QemuJsonDescriptor,
         }],
         swtpm: None,
+        has_chardev_qemu_vdagent: false,
     }
 }
 
@@ -423,6 +424,7 @@ fn iso_inspector_detects_win11_win10_linux_unknown_and_corrupted_safely() {
         accelerator: AcceleratorKind::Auto,
         guest_resolution: Resolution::new(1920, 1080),
         auto_guest_resolution: true,
+        clipboard_sharing: true,
         extra_disks: Vec::new(),
         firmware: FirmwareMode::Uefi,
         boot_order: BootOrder::IsoThenDisk,
@@ -574,6 +576,7 @@ fn emit_and_preview_attach_win11_assist_for_x86_64_and_aarch64_without_second_cd
         accelerator: AcceleratorKind::Auto,
         guest_resolution: Resolution::new(1920, 1080),
         auto_guest_resolution: true,
+        clipboard_sharing: true,
         extra_disks: Vec::new(),
         firmware: FirmwareMode::Uefi,
         boot_order: BootOrder::IsoThenDisk,
@@ -671,6 +674,7 @@ fn emit_launch_plan_respects_device_plan_usb_flags_and_fallback_gpu() {
         accelerator: AcceleratorKind::Auto,
         guest_resolution: Resolution::new(1920, 1080),
         auto_guest_resolution: true,
+        clipboard_sharing: true,
         extra_disks: Vec::new(),
         firmware: FirmwareMode::Bios,
         boot_order: BootOrder::default(),

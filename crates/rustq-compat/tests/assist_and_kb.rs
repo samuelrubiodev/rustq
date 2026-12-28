@@ -94,6 +94,7 @@ fn qemu_no_tpm() -> QemuFacts {
             metadata_source: FirmwareMetaSource::QemuJsonDescriptor,
         }],
         swtpm: None,
+        has_chardev_qemu_vdagent: false,
     }
 }
 
@@ -111,6 +112,7 @@ fn base_vm(guest_os: GuestOsProfile, memory_mib: u32, policy: AssistMediaPolicy)
         accelerator: AcceleratorKind::Auto,
         guest_resolution: Resolution::new(1920, 1080),
         auto_guest_resolution: true,
+        clipboard_sharing: true,
         extra_disks: Vec::new(),
         firmware: FirmwareMode::Uefi,
         boot_order: BootOrder::IsoThenDisk,

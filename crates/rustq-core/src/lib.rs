@@ -83,6 +83,7 @@ mod tests {
             accelerator: AcceleratorKind::Auto,
             guest_resolution: Resolution::new(1920, 1080),
             auto_guest_resolution: true,
+            clipboard_sharing: true,
             extra_disks: Vec::new(),
             firmware: FirmwareMode::Bios,
             boot_order: BootOrder::DiskThenIso,
@@ -335,6 +336,7 @@ height = 720
 "#;
         let spec: VmSpec = toml::from_str(legacy_vm).expect("legacy vm.toml must deserialize");
         assert!(spec.auto_guest_resolution);
+        assert!(spec.clipboard_sharing);
         assert_eq!(spec.guest_resolution, Resolution::new(1280, 720));
     }
 }

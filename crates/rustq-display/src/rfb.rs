@@ -23,6 +23,7 @@ const MSG_SET_ENCODINGS: u8 = 2;
 const MSG_FRAMEBUFFER_UPDATE_REQUEST: u8 = 3;
 const MSG_KEY_EVENT: u8 = 4;
 const MSG_POINTER_EVENT: u8 = 5;
+const MSG_CLIENT_CUT_TEXT: u8 = 6;
 const MSG_SET_DESKTOP_SIZE: u8 = 251;
 const MSG_QEMU_CLIENT_MESSAGE: u8 = 255;
 const QEMU_SUBMSG_EXTENDED_KEY_EVENT: u8 = 0;
@@ -60,6 +61,8 @@ pub fn normalize_desktop_size(width: u16, height: u16) -> (u16, u16) {
 
 const MAX_DIMENSION: u32 = 4096;
 const MAX_DESKTOP_NAME_LEN: u32 = 1024 * 1024;
+/// Maximum clipboard text length accepted or transmitted via RFB CutText (1 MiB).
+pub const MAX_CLIPBOARD_TEXT_LEN: usize = 1024 * 1024;
 const MAX_CUT_TEXT_LEN: u32 = 16 * 1024 * 1024;
 const READ_TIMEOUT: Duration = Duration::from_millis(250);
 const FAST_READ_TIMEOUT: Duration = Duration::from_millis(50);
@@ -238,11 +241,20 @@ impl SharedWriter {
         write_pointer_event(&writer, x, y, button_mask)?;
         Ok(true)
     }
+
+    pub(crate) fn send_client_cut_text(&self, text: &str) -> Result<bool, DisplayError> {
+        let Some(writer) = self.get() else {
+            return Ok(false);
+        };
+        write_client_cut_text(&writer, text)?;
+        Ok(true)
+    }
 }
 
 /// Shared state between [`crate::VncDisplaySession`] and the RFB worker thread.
 pub(crate) struct SharedSessionState {
     pub(crate) latest_frame: Arc<Mutex<Option<DisplayFrame>>>,
+    pub(crate) latest_clipboard: Arc<Mutex<Option<String>>>,
     pub(crate) generation: Arc<AtomicU64>,
     pub(crate) connection_state: Arc<Mutex<DisplayConnectionState>>,
     pub(crate) stop: Arc<AtomicBool>,
@@ -266,6 +278,11 @@ impl SharedSessionState {
             bgra: bgra.to_vec(),
         };
         *lock_unpoisoned(&self.latest_frame) = Some(frame);
+        self.notify();
+    }
+
+    fn publish_clipboard(&self, text: String) {
+        *lock_unpoisoned(&self.latest_clipboard) = Some(text);
         self.notify();
     }
 
@@ -461,6 +478,11 @@ impl RfbClient {
         write_pointer_event(&self.writer, x, y, buttons)
     }
 
+    /// Sends an RFB `ClientCutText` (message type 6) encoded in ISO-8859-1.
+    pub fn send_client_cut_text(&mut self, text: &str) -> Result<(), DisplayError> {
+        write_client_cut_text(&self.writer, text)
+    }
+
     /// Sends an RFB `SetDesktopSize` request (message type 251) when supported by
     /// the server. Clamps dimensions to `640..=3840` × `400..=2160`, rounds down to
     /// multiples of `8`, and discards duplicate consecutive requests.
@@ -489,7 +511,8 @@ impl RfbClient {
     /// - `Ok(ServerEvent::Timeout)` if reading the message type byte timed out.
     /// - `Ok(ServerEvent::FramebufferUpdated)` if a `FramebufferUpdate` was applied.
     /// - `Ok(ServerEvent::DesktopResized)` if a `DesktopSize` pseudo-encoding resized the buffer.
-    /// - `Ok(ServerEvent::Ignored)` for `SetColourMapEntries`, `Bell`, or `ServerCutText`.
+    /// - `Ok(ServerEvent::ServerCutText(text))` if a `ServerCutText` payload was received.
+    /// - `Ok(ServerEvent::Ignored)` for `SetColourMapEntries`, `Bell`, or oversized/empty `ServerCutText`.
     pub fn poll_server_message(&mut self, stop: &AtomicBool) -> Result<ServerEvent, DisplayError> {
         let mut msg_type = [0u8; 1];
         match self.stream.read(&mut msg_type) {
@@ -511,10 +534,10 @@ impl RfbClient {
                 Ok(ServerEvent::Ignored)
             }
             SERVER_MSG_BELL => Ok(ServerEvent::Ignored),
-            SERVER_MSG_SERVER_CUT_TEXT => {
-                self.consume_server_cut_text(stop)?;
-                Ok(ServerEvent::Ignored)
-            }
+            SERVER_MSG_SERVER_CUT_TEXT => match self.consume_server_cut_text(stop)? {
+                Some(text) => Ok(ServerEvent::ServerCutText(text)),
+                None => Ok(ServerEvent::Ignored),
+            },
             other => Err(DisplayError::UnexpectedMessageType(other)),
         }
     }
@@ -733,23 +756,42 @@ impl RfbClient {
         discard_bytes(&mut self.stream, num_colours * 6, stop)
     }
 
-    fn consume_server_cut_text(&mut self, stop: &AtomicBool) -> Result<(), DisplayError> {
+    fn consume_server_cut_text(
+        &mut self,
+        stop: &AtomicBool,
+    ) -> Result<Option<String>, DisplayError> {
         let mut hdr = [0u8; 7];
         read_exact_interruptible(&mut self.stream, &mut hdr, stop)?;
         let length = u32::from_be_bytes([hdr[3], hdr[4], hdr[5], hdr[6]]);
         if length > MAX_CUT_TEXT_LEN {
             return Err(DisplayError::InvalidCutTextLength(length));
         }
-        discard_bytes(&mut self.stream, length as usize, stop)
+        let len = length as usize;
+        if len == 0 {
+            return Ok(None);
+        }
+        if len > MAX_CLIPBOARD_TEXT_LEN {
+            warn!(
+                length,
+                limit = MAX_CLIPBOARD_TEXT_LEN,
+                "Draining oversized RFB ServerCutText payload"
+            );
+            discard_bytes(&mut self.stream, len, stop)?;
+            return Ok(None);
+        }
+        let mut buf = vec![0u8; len];
+        read_exact_interruptible(&mut self.stream, &mut buf, stop)?;
+        Ok(Some(decode_latin1(&buf)))
     }
 }
 
 /// Outcome of a single [`RfbClient::poll_server_message`] call.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ServerEvent {
     Timeout,
     FramebufferUpdated,
     DesktopResized,
+    ServerCutText(String),
     Ignored,
 }
 
@@ -848,6 +890,10 @@ pub(crate) fn run_session(
                 awaiting_update = false;
                 // Request a full non-incremental update on the very next iteration.
                 next_request_at = Instant::now();
+            }
+            Ok(ServerEvent::ServerCutText(text)) => {
+                sync_capabilities(&client, &shared);
+                shared.publish_clipboard(text);
             }
             Ok(ServerEvent::Ignored) => {
                 sync_capabilities(&client, &shared);
@@ -1042,6 +1088,50 @@ fn write_pointer_event(
     msg[1] = buttons;
     msg[2..4].copy_from_slice(&x.to_be_bytes());
     msg[4..6].copy_from_slice(&y.to_be_bytes());
+    let mut guard = lock_unpoisoned(writer);
+    guard.write_all(&msg)?;
+    guard.flush()?;
+    Ok(())
+}
+
+/// Decodes RFC 6143 ISO-8859-1 (Latin-1) bytes directly into a UTF-8 `String`.
+#[must_use]
+pub(crate) fn decode_latin1(bytes: &[u8]) -> String {
+    bytes.iter().map(|&b| char::from(b)).collect()
+}
+
+/// Encodes an RFB `ClientCutText` (message type 6) message in ISO-8859-1.
+///
+/// Normalizes `\r\n` to `\n`, maps code points outside `U+0000..=U+00FF` to `'?'`,
+/// and truncates payloads exceeding [`MAX_CLIPBOARD_TEXT_LEN`].
+#[must_use]
+pub(crate) fn encode_client_cut_text(text: &str) -> Vec<u8> {
+    let mut payload = Vec::with_capacity(text.len().min(MAX_CLIPBOARD_TEXT_LEN));
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if payload.len() >= MAX_CLIPBOARD_TEXT_LEN {
+            break;
+        }
+        let normalized = if ch == '\r' && chars.peek() == Some(&'\n') {
+            chars.next();
+            '\n'
+        } else {
+            ch
+        };
+        let byte = u8::try_from(u32::from(normalized)).unwrap_or(b'?');
+        payload.push(byte);
+    }
+    let len = payload.len() as u32;
+    let mut msg = Vec::with_capacity(8 + payload.len());
+    msg.push(MSG_CLIENT_CUT_TEXT);
+    msg.extend_from_slice(&[0, 0, 0]);
+    msg.extend_from_slice(&len.to_be_bytes());
+    msg.extend_from_slice(&payload);
+    msg
+}
+
+fn write_client_cut_text(writer: &Arc<Mutex<TcpStream>>, text: &str) -> Result<(), DisplayError> {
+    let msg = encode_client_cut_text(text);
     let mut guard = lock_unpoisoned(writer);
     guard.write_all(&msg)?;
     guard.flush()?;
@@ -1553,5 +1643,107 @@ mod tests {
                 0x0A, 0x0B, 0x0C, 0x0D, // screen flags
             ]
         );
+    }
+
+    #[test]
+    fn cut_text_encoding_normalizes_crlf_maps_non_latin1_and_truncates() {
+        let encoded = encode_client_cut_text("hola\r\ncafé ñ € 😀");
+        assert_eq!(&encoded[0..4], &[MSG_CLIENT_CUT_TEXT, 0, 0, 0]);
+        let expected: &[u8] = b"hola\ncaf\xE9 \xF1 ? ?";
+        assert_eq!(
+            u32::from_be_bytes([encoded[4], encoded[5], encoded[6], encoded[7]]) as usize,
+            expected.len()
+        );
+        assert_eq!(&encoded[8..], expected);
+
+        let huge = "a".repeat(MAX_CLIPBOARD_TEXT_LEN + 128);
+        let truncated = encode_client_cut_text(&huge);
+        let len = u32::from_be_bytes([truncated[4], truncated[5], truncated[6], truncated[7]]);
+        assert_eq!(len as usize, MAX_CLIPBOARD_TEXT_LEN);
+        assert_eq!(truncated.len(), 8 + MAX_CLIPBOARD_TEXT_LEN);
+    }
+
+    #[test]
+    fn server_cut_text_drains_oversized_payload_and_rejects_invalid_length() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+
+            stream.write_all(b"RFB 003.008\n").unwrap();
+            let mut buf = [0u8; 12];
+            stream.read_exact(&mut buf).unwrap();
+            stream.write_all(&[1, 1]).unwrap();
+            let mut chosen = [0u8; 1];
+            stream.read_exact(&mut chosen).unwrap();
+            stream.write_all(&0u32.to_be_bytes()).unwrap();
+            let mut init_c = [0u8; 1];
+            stream.read_exact(&mut init_c).unwrap();
+
+            let mut init = Vec::new();
+            init.extend_from_slice(&4u16.to_be_bytes());
+            init.extend_from_slice(&4u16.to_be_bytes());
+            init.extend_from_slice(&[0u8; 16]);
+            init.extend_from_slice(&4u32.to_be_bytes());
+            init.extend_from_slice(b"qemu");
+            stream.write_all(&init).unwrap();
+
+            let mut pf = [0u8; 20];
+            stream.read_exact(&mut pf).unwrap();
+            let mut enc_hdr = [0u8; 4];
+            stream.read_exact(&mut enc_hdr).unwrap();
+            let count = u16::from_be_bytes([enc_hdr[2], enc_hdr[3]]) as usize;
+            let mut encs = vec![0u8; count * 4];
+            stream.read_exact(&mut encs).unwrap();
+
+            // 1) Oversized (MAX_CLIPBOARD_TEXT_LEN + 64) must be drained without desync.
+            let oversized_len = MAX_CLIPBOARD_TEXT_LEN + 64;
+            let mut hdr = vec![SERVER_MSG_SERVER_CUT_TEXT, 0, 0, 0];
+            hdr.extend_from_slice(&(oversized_len as u32).to_be_bytes());
+            stream.write_all(&hdr).unwrap();
+            let chunk = [b'x'; 8192];
+            let mut rem = oversized_len;
+            while rem > 0 {
+                let n = rem.min(chunk.len());
+                stream.write_all(&chunk[..n]).unwrap();
+                rem -= n;
+            }
+
+            // 2) Immediately follow with valid Latin-1 ServerCutText to prove stream stayed synced.
+            let ok_bytes: &[u8] = b"ok \xF1";
+            let mut ok_msg = vec![SERVER_MSG_SERVER_CUT_TEXT, 0, 0, 0];
+            ok_msg.extend_from_slice(&(ok_bytes.len() as u32).to_be_bytes());
+            ok_msg.extend_from_slice(ok_bytes);
+            stream.write_all(&ok_msg).unwrap();
+
+            // 3) Invalid length (> MAX_CUT_TEXT_LEN) must return InvalidCutTextLength.
+            let mut bad_msg = vec![SERVER_MSG_SERVER_CUT_TEXT, 0, 0, 0];
+            bad_msg.extend_from_slice(&(MAX_CUT_TEXT_LEN + 1).to_be_bytes());
+            stream.write_all(&bad_msg).unwrap();
+            stream.flush().unwrap();
+        });
+
+        let stop = AtomicBool::new(false);
+        let mut client = RfbClient::connect(addr, &stop).unwrap();
+
+        assert_eq!(
+            client.poll_server_message(&stop).unwrap(),
+            ServerEvent::Ignored
+        );
+        assert_eq!(
+            client.poll_server_message(&stop).unwrap(),
+            ServerEvent::ServerCutText("ok ñ".to_string())
+        );
+        let err = client.poll_server_message(&stop).unwrap_err();
+        assert!(matches!(
+            err,
+            DisplayError::InvalidCutTextLength(len) if len == MAX_CUT_TEXT_LEN + 1
+        ));
+
+        server.join().unwrap();
     }
 }

@@ -128,6 +128,7 @@ mod tests {
             accelerator: AcceleratorKind::Whpx,
             guest_resolution: Resolution::new(1920, 1080),
             auto_guest_resolution: true,
+            clipboard_sharing: true,
             extra_disks: Vec::new(),
             firmware: FirmwareMode::Bios,
             boot_order: BootOrder::DiskThenIso,
@@ -257,6 +258,7 @@ mod tests {
             } else {
                 None
             },
+            has_chardev_qemu_vdagent: false,
         }
     }
 

@@ -826,6 +826,7 @@ impl CreateVmRequest {
             accelerator: self.accelerator,
             guest_resolution: self.guest_resolution,
             auto_guest_resolution: self.auto_guest_resolution,
+            clipboard_sharing: default_clipboard_sharing(),
             extra_disks: Vec::new(),
             firmware: self.firmware,
             boot_order: self.boot_order,
@@ -837,6 +838,10 @@ impl CreateVmRequest {
         spec.validate()?;
         Ok(spec)
     }
+}
+
+fn default_clipboard_sharing() -> bool {
+    true
 }
 
 /// Specification for a virtual machine persisted in `vm.toml`.
@@ -855,6 +860,8 @@ pub struct VmSpec {
     pub guest_resolution: Resolution,
     #[serde(default = "default_true")]
     pub auto_guest_resolution: bool,
+    #[serde(default = "default_clipboard_sharing")]
+    pub clipboard_sharing: bool,
     #[serde(default)]
     pub extra_disks: Vec<ExtraDiskSpec>,
     #[serde(default)]

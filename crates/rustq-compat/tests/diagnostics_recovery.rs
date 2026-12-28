@@ -56,6 +56,7 @@ fn base_win11_vm() -> VmSpec {
         guest_os: GuestOsProfile::Windows11,
         guest_resolution: Resolution::new(1920, 1080),
         auto_guest_resolution: true,
+        clipboard_sharing: true,
         disk_size_gib: 64,
     }
 }
@@ -96,6 +97,7 @@ fn base_launch_plan(accel: AcceleratorKind, cpu_model: &str, whpx_irqchip_off: b
             usb_controller: true,
             usb_tablet: true,
             usb_kbd: true,
+            clipboard_vdagent: false,
         },
         cpu_cores: 4,
         memory_mib: 4096,
@@ -203,6 +205,7 @@ fn qemu_win11_standard() -> QemuFacts {
             },
         ],
         swtpm: None,
+        has_chardev_qemu_vdagent: false,
         completeness: ProbeCompleteness::Complete,
     }
 }

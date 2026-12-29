@@ -25,6 +25,7 @@ const PREVIEW_POLL_MS: u64 = 100;
 const INTERACTIVE_POLL_MS: u64 = 16;
 const RESIZE_DEBOUNCE_MS: u64 = 250;
 const CLIPBOARD_POLL_MS: u64 = 500;
+const CAPTURE_TOAST_DURATION: Duration = Duration::from_millis(2500);
 
 /// Converts logical viewport bounds into a clamped, multiple-of-8 guest desktop size.
 fn compute_target_guest_size(bounds: Bounds<Pixels>) -> Option<(u16, u16)> {
@@ -180,6 +181,8 @@ pub struct VmDisplayView {
     last_requested_viewport: Option<(u16, u16)>,
     pending_resize_viewport: Option<(u16, u16)>,
     captured: bool,
+    capture_toast_visible: bool,
+    capture_toast_task: Option<Task<()>>,
     pending_capture: bool,
     buttons_mask: u8,
     held_modifiers: Modifiers,
@@ -191,7 +194,6 @@ pub struct VmDisplayView {
     raw_reader_thread: Option<JoinHandle<()>>,
     poll_interval_ms: Arc<AtomicU64>,
     hud_active_label: String,
-    hud_cad_label: String,
     focus_sub: Option<Subscription>,
     blur_sub: Option<Subscription>,
     _poll_task: Option<Task<()>>,
@@ -225,6 +227,8 @@ impl VmDisplayView {
             last_requested_viewport: None,
             pending_resize_viewport: None,
             captured: false,
+            capture_toast_visible: false,
+            capture_toast_task: None,
             pending_capture: false,
             buttons_mask: 0,
             held_modifiers: Modifiers::default(),
@@ -236,7 +240,6 @@ impl VmDisplayView {
             raw_reader_thread: None,
             poll_interval_ms: Arc::new(AtomicU64::new(PREVIEW_POLL_MS)),
             hud_active_label: "Control activo · Ctrl+Alt para soltar".to_string(),
-            hud_cad_label: "Ctrl+Alt+Supr".to_string(),
             focus_sub: None,
             blur_sub: None,
             _poll_task: None,
@@ -244,10 +247,9 @@ impl VmDisplayView {
         }
     }
 
-    /// Updates localized HUD strings displayed while input capture is active.
-    pub fn set_hud_labels(&mut self, active_label: String, cad_label: String) {
+    /// Updates the localized HUD label shown briefly when input capture activates.
+    pub fn set_hud_active_label(&mut self, active_label: String) {
         self.hud_active_label = active_label;
-        self.hud_cad_label = cad_label;
     }
 
     /// Enables or disables bidirectional RFB CutText clipboard synchronization.
@@ -349,6 +351,8 @@ impl VmDisplayView {
 
         // Release capture and stop previous session + polling loop immediately.
         self.release_capture(cx);
+        self.capture_toast_visible = false;
+        self.capture_toast_task = None;
         self.pending_capture = false;
         self._poll_task = None;
         self._resize_task = None;
@@ -499,6 +503,8 @@ impl VmDisplayView {
     /// any cached GPU texture directly against `window` (used when tearing down a pop-out window).
     pub fn disconnect_in_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.release_capture(cx);
+        self.capture_toast_visible = false;
+        self.capture_toast_task = None;
         self.pending_capture = false;
         self._poll_task = None;
         self._resize_task = None;
@@ -557,6 +563,17 @@ impl VmDisplayView {
         window.focus(&self.focus_handle, cx);
         if !self.captured {
             self.captured = true;
+            self.capture_toast_visible = true;
+            self.capture_toast_task = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(CAPTURE_TOAST_DURATION).await;
+                let _ = this.update(cx, |view, cx| {
+                    view.capture_toast_task = None;
+                    if view.capture_toast_visible {
+                        view.capture_toast_visible = false;
+                        cx.notify();
+                    }
+                });
+            }));
             self.buttons_mask = 0;
             self.held_modifiers = Modifiers::default();
             self.linux_xt_modifiers = LinuxXtModifiers::default();
@@ -641,6 +658,8 @@ impl VmDisplayView {
     /// events for all modifier keys so nothing stays stuck in the guest OS.
     pub fn release_capture(&mut self, cx: &mut Context<Self>) {
         self.pending_capture = false;
+        self.capture_toast_visible = false;
+        self.capture_toast_task = None;
         if !self.captured {
             self.stop_raw_keyboard_capture(None);
             return;
@@ -1015,9 +1034,8 @@ impl Render for VmDisplayView {
 
         if let Some(frame) = self.current_image.clone() {
             let bounds_slot = Arc::clone(&self.viewport_bounds);
-            let captured = self.captured;
+            let show_capture_toast = self.captured && self.capture_toast_visible;
             let hud_active = self.hud_active_label.clone();
-            let hud_cad = self.hud_cad_label.clone();
 
             div()
                 .id("vm-display-viewport")
@@ -1091,8 +1109,8 @@ impl Render for VmDisplayView {
                     ),
                 )
                 .child(img(frame).size_full().object_fit(ObjectFit::Contain))
-                // Subtle translucent HUD pill when interactive input is captured
-                .when(captured, |el| {
+                // Ephemeral non-blocking toast shown briefly when interactive input is captured
+                .when(show_capture_toast, |el| {
                     el.child(
                         div()
                             .absolute()
@@ -1103,10 +1121,6 @@ impl Render for VmDisplayView {
                             .justify_center()
                             .child(
                                 div()
-                                    .occlude()
-                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                        cx.stop_propagation();
-                                    })
                                     .flex()
                                     .items_center()
                                     .gap(px(8.0))
@@ -1128,26 +1142,6 @@ impl Render for VmDisplayView {
                                             .text_size(px(11.0))
                                             .text_color(rgb(0xE4E4E7))
                                             .child(hud_active),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("display-hud-cad")
-                                            .cursor_pointer()
-                                            .px(px(7.0))
-                                            .py(px(2.0))
-                                            .rounded(px(999.0))
-                                            .bg(rgba(0xFFFFFF18))
-                                            .hover(|s| s.bg(rgba(0xFFFFFF2E)))
-                                            .text_size(px(11.0))
-                                            .text_color(rgb(0xF4F4F5))
-                                            .on_mouse_down(
-                                                MouseButton::Left,
-                                                cx.listener(|this, _, _w, cx| {
-                                                    cx.stop_propagation();
-                                                    this.send_ctrl_alt_del();
-                                                }),
-                                            )
-                                            .child(hud_cad),
                                     ),
                             ),
                     )

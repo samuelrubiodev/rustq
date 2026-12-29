@@ -1885,7 +1885,6 @@ impl RustQApp {
             .translator
             .t("dashboard.control_active_hint")
             .to_string();
-        let hud_cad = self.translator.t("dashboard.send_ctrl_alt_del").to_string();
 
         let (target, interactive_enabled, auto_resize, clipboard_sharing) =
             if self.route == NavRoute::Dashboard {
@@ -1913,7 +1912,7 @@ impl RustQApp {
                 (None, false, false, false)
             };
         self.display_view.update(cx, |view, cx| {
-            view.set_hud_labels(hud_active, hud_cad);
+            view.set_hud_active_label(hud_active);
             view.set_clipboard_sharing(clipboard_sharing);
             view.sync_target(target, interactive_enabled, auto_resize, cx);
         });
@@ -1989,7 +1988,6 @@ impl RustQApp {
                     .translator
                     .t("dashboard.control_active_hint")
                     .to_string();
-                let hud_cad = self.translator.t("dashboard.send_ctrl_alt_del").to_string();
 
                 // Disconnect the main embedded VNC session before opening the pop-out
                 // so we never hold two concurrent VNC clients for the same VM.
@@ -2025,7 +2023,6 @@ impl RustQApp {
                                     auto_resize,
                                     clipboard_sharing,
                                     hud_active,
-                                    hud_cad,
                                 },
                                 weak_app,
                                 window,

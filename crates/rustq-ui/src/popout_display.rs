@@ -22,7 +22,6 @@ pub struct PopoutDisplayConfig {
     pub auto_resize: bool,
     pub clipboard_sharing: bool,
     pub hud_active: String,
-    pub hud_cad: String,
 }
 
 /// Independent native GPUI window hosting a 60 FPS interactive [`VmDisplayView`]
@@ -53,11 +52,10 @@ impl PopoutDisplayWindow {
             auto_resize,
             clipboard_sharing,
             hud_active,
-            hud_cad,
         } = config;
         let display_view = cx.new(|cx| {
             let mut view = VmDisplayView::new(cx);
-            view.set_hud_labels(hud_active, hud_cad);
+            view.set_hud_active_label(hud_active);
             view.set_clipboard_sharing(clipboard_sharing);
             view.sync_target(Some((vm_id.clone(), vnc_port)), true, auto_resize, cx);
             view.request_capture_on_next_render(cx);

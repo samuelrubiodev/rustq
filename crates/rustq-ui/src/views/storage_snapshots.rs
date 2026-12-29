@@ -456,6 +456,7 @@ pub fn render_storage_tab(
                                 .into_any_element()
                         } else {
                             let count = vm.extra_disks.len();
+                            let row_hover = theme.surface_hover;
                             div()
                                 .flex()
                                 .flex_col()
@@ -470,6 +471,7 @@ pub fn render_storage_tab(
                                     div()
                                         .px(px(16.0))
                                         .py(px(10.0))
+                                        .hover(move |s| s.bg(row_hover))
                                         .when(!is_last, |row| {
                                             row.border_b_1().border_color(theme.border_subtle)
                                         })
@@ -767,23 +769,30 @@ pub fn render_snapshots_tab(
                         ),
                     )
                 })
-                .child(if app.selected_snapshots.is_empty() {
-                    div()
-                        .px(px(16.0))
-                        .py(px(16.0))
-                        .text_size(Tokens::TEXT_SM)
-                        .text_color(theme.text_muted)
-                        .child(t.t("ui.snapshots_empty").to_string())
-                        .into_any_element()
-                } else {
-                    div()
-                        .flex()
-                        .flex_col()
-                        .children(
-                            app.selected_snapshots
-                                .iter()
-                                .enumerate()
-                                .map(|(idx, snap)| {
+                .child(
+                    if app.selected_snapshots.is_empty() && app.storage_inspect_busy {
+                        div()
+                            .px(px(16.0))
+                            .py(px(16.0))
+                            .text_size(Tokens::TEXT_SM)
+                            .text_color(theme.text_muted)
+                            .child(t.t("ui.snapshots_loading").to_string())
+                            .into_any_element()
+                    } else if app.selected_snapshots.is_empty() {
+                        div()
+                            .px(px(16.0))
+                            .py(px(16.0))
+                            .text_size(Tokens::TEXT_SM)
+                            .text_color(theme.text_muted)
+                            .child(t.t("ui.snapshots_empty").to_string())
+                            .into_any_element()
+                    } else {
+                        let row_hover = theme.surface_hover;
+                        div()
+                            .flex()
+                            .flex_col()
+                            .children(app.selected_snapshots.iter().enumerate().map(
+                                |(idx, snap)| {
                                     let tag_restore = snap.tag.clone();
                                     let tag_delete = snap.tag.clone();
                                     let is_latest = idx + 1 == snap_count;
@@ -791,6 +800,7 @@ pub fn render_snapshots_tab(
                                     div()
                                         .px(px(16.0))
                                         .py(px(11.0))
+                                        .hover(move |s| s.bg(row_hover))
                                         .when(!is_last, |row| {
                                             row.border_b_1().border_color(theme.border_subtle)
                                         })
@@ -921,9 +931,10 @@ pub fn render_snapshots_tab(
                                                     )
                                                 }),
                                         )
-                                }),
-                        )
-                        .into_any_element()
-                }),
+                                },
+                            ))
+                            .into_any_element()
+                    },
+                ),
         )
 }

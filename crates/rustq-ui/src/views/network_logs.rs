@@ -318,6 +318,7 @@ pub fn render_network_tab(
                                     .child(t.t("ui.net_no_rules").to_string())
                                     .into_any_element()
                             } else {
+                                let row_hover = theme.surface_hover;
                                 div()
                                     .flex()
                                     .flex_col()
@@ -333,6 +334,7 @@ pub fn render_network_tab(
                                         div()
                                             .px(px(16.0))
                                             .py(px(10.0))
+                                            .hover(move |s| s.bg(row_hover))
                                             .when(!is_last, |row| {
                                                 row.border_b_1().border_color(theme.border_subtle)
                                             })

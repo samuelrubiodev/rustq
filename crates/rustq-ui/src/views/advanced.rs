@@ -386,7 +386,9 @@ pub fn render_advanced_tab(
                                         .gap(Tokens::GAP_XS)
                                         .text_size(Tokens::TEXT_XS)
                                         .text_color(theme.text_primary)
-                                        .when(!is_running, |el| el.cursor_pointer())
+                                        .when(!is_running, |el| {
+                                            el.cursor_pointer().hover(move |s| s.bg(hover_bg))
+                                        })
                                         .child(arg_text)
                                         .when(!is_running, |el| {
                                             el.child(icon(

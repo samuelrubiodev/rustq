@@ -49,7 +49,6 @@ impl RustQApp {
     fn persist_selected_vm_network(
         &mut self,
         mutate: impl FnOnce(&mut rustq_core::NetworkConfig),
-        success_key: &'static str,
         cx: &mut Context<Self>,
     ) {
         let Some(mut spec) = self.selected_vm().cloned() else {
@@ -91,11 +90,6 @@ impl RustQApp {
                     editing.network = spec.network.clone();
                 }
                 self.dashboard_notice = None;
-                self.push_toast(
-                    self.translator.t(success_key).to_string(),
-                    Tone::Success,
-                    cx,
-                );
             }
             Err(err) => {
                 self.dashboard_notice = Some(FeedbackNotice {
@@ -108,11 +102,11 @@ impl RustQApp {
     }
 
     pub fn set_vm_network_mode(&mut self, mode: NetworkMode, cx: &mut Context<Self>) {
-        self.persist_selected_vm_network(|net| net.mode = mode, "dashboard.net_saved", cx);
+        self.persist_selected_vm_network(|net| net.mode = mode, cx);
     }
 
     pub fn set_vm_nic_model(&mut self, model: NicModel, cx: &mut Context<Self>) {
-        self.persist_selected_vm_network(|net| net.model = model, "dashboard.net_saved", cx);
+        self.persist_selected_vm_network(|net| net.model = model, cx);
     }
 
     pub fn add_port_forward_rule(&mut self, cx: &mut Context<Self>) {
@@ -150,11 +144,7 @@ impl RustQApp {
             return;
         }
 
-        self.persist_selected_vm_network(
-            |net| net.port_forwards.push(rule),
-            "dashboard.net_rule_added",
-            cx,
-        );
+        self.persist_selected_vm_network(|net| net.port_forwards.push(rule), cx);
         self.fwd_host_port_input
             .update(cx, |inp, cx| inp.set_value("", cx));
         self.fwd_guest_port_input
@@ -170,7 +160,6 @@ impl RustQApp {
                     net.port_forwards.remove(index);
                 }
             },
-            "dashboard.net_rule_removed",
             cx,
         );
     }
@@ -240,17 +229,12 @@ impl RustQApp {
         }
         self.vm_logs_cache.clear();
         self.dashboard_notice = None;
-        self.push_toast(
-            self.translator.t("dashboard.logs_cleared").to_string(),
-            Tone::Info,
-            cx,
-        );
+        cx.notify();
     }
 
     fn persist_selected_vm_tuning(
         &mut self,
         mutate: impl FnOnce(&mut QemuTuningConfig),
-        success_key: &'static str,
         cx: &mut Context<Self>,
     ) {
         let Some(mut spec) = self.selected_vm().cloned() else {
@@ -292,11 +276,6 @@ impl RustQApp {
                     editing.qemu_tuning = spec.qemu_tuning.clone();
                 }
                 self.dashboard_notice = None;
-                self.push_toast(
-                    self.translator.t(success_key).to_string(),
-                    Tone::Success,
-                    cx,
-                );
             }
             Err(err) => {
                 self.dashboard_notice = Some(FeedbackNotice {
@@ -309,23 +288,15 @@ impl RustQApp {
     }
 
     pub fn set_vm_cpu_model(&mut self, preset: CpuModelPreset, cx: &mut Context<Self>) {
-        self.persist_selected_vm_tuning(|t| t.cpu_model = preset, "dashboard.adv_tuning_saved", cx);
+        self.persist_selected_vm_tuning(|t| t.cpu_model = preset, cx);
     }
 
     pub fn set_vm_whpx_irqchip(&mut self, mode: WhpxIrqchipMode, cx: &mut Context<Self>) {
-        self.persist_selected_vm_tuning(
-            |t| t.whpx_irqchip = mode,
-            "dashboard.adv_tuning_saved",
-            cx,
-        );
+        self.persist_selected_vm_tuning(|t| t.whpx_irqchip = mode, cx);
     }
 
     pub fn toggle_vm_hyperv(&mut self, cx: &mut Context<Self>) {
-        self.persist_selected_vm_tuning(
-            |t| t.hyperv_enlightenments = !t.hyperv_enlightenments,
-            "dashboard.adv_tuning_saved",
-            cx,
-        );
+        self.persist_selected_vm_tuning(|t| t.hyperv_enlightenments = !t.hyperv_enlightenments, cx);
     }
 
     pub fn add_vm_extra_qemu_args_from_input(&mut self, cx: &mut Context<Self>) {
@@ -342,11 +313,7 @@ impl RustQApp {
             cx.notify();
             return;
         }
-        self.persist_selected_vm_tuning(
-            |t| t.extra_args.extend(tokens),
-            "dashboard.adv_tuning_saved",
-            cx,
-        );
+        self.persist_selected_vm_tuning(|t| t.extra_args.extend(tokens), cx);
         self.qemu_arg_input
             .update(cx, |inp, cx| inp.set_value("", cx));
     }
@@ -367,7 +334,6 @@ impl RustQApp {
                     t.extra_args.extend(tokens);
                 }
             },
-            "dashboard.adv_tuning_saved",
             cx,
         );
     }
@@ -379,16 +345,11 @@ impl RustQApp {
                     t.extra_args.remove(index);
                 }
             },
-            "dashboard.adv_tuning_saved",
             cx,
         );
     }
 
     pub fn reset_vm_qemu_tuning(&mut self, cx: &mut Context<Self>) {
-        self.persist_selected_vm_tuning(
-            |t| *t = QemuTuningConfig::default(),
-            "dashboard.adv_tuning_reset",
-            cx,
-        );
+        self.persist_selected_vm_tuning(|t| *t = QemuTuningConfig::default(), cx);
     }
 }

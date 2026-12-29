@@ -310,11 +310,6 @@ pub fn render_downloads(
         )
         .when_some(
             match &app.runtime_state {
-                RuntimeActionState::Succeeded(path) => Some((
-                    format!("{} {}", t.t("downloads.stage_installed"), path.display()),
-                    Tone::Success,
-                    "icons/check-circle.svg",
-                )),
                 RuntimeActionState::Failed(err) => {
                     Some((err.clone(), Tone::Warning, "icons/alert-triangle.svg"))
                 }

@@ -55,6 +55,12 @@ pub struct AppSettings {
     /// Where running VM consoles are presented (`embedded` inside RustQ or `external_qemu`).
     #[serde(default)]
     pub display_window_mode: DisplayWindowMode,
+    /// Identifier of the last selected virtual machine in the dashboard.
+    #[serde(default)]
+    pub last_selected_vm_id: Option<String>,
+    /// Last active detail tab in the dashboard.
+    #[serde(default)]
+    pub last_vm_tab: Option<String>,
 }
 
 impl Default for AppSettings {
@@ -77,6 +83,8 @@ impl Default for AppSettings {
             strict_compat_policy: false,
             runtime_install_location: RuntimeInstallLocation::Persistent,
             display_window_mode: DisplayWindowMode::Embedded,
+            last_selected_vm_id: None,
+            last_vm_tab: None,
         }
     }
 }
@@ -145,5 +153,34 @@ mod tests {
         let settings = AppSettings::default();
         assert!(!settings.advanced_mode);
         assert!(!settings.strict_compat_policy);
+        assert_eq!(settings.last_selected_vm_id, None);
+        assert_eq!(settings.last_vm_tab, None);
+    }
+
+    #[test]
+    fn legacy_settings_toml_defaults_session_restore_fields() {
+        let legacy = r#"
+language = "es"
+theme = "dark"
+default_cpu_cores = 4
+default_memory_mib = 4096
+default_disk_size_gib = 40
+"#;
+        let parsed: AppSettings = toml::from_str(legacy).expect("legacy settings should parse");
+        assert_eq!(parsed.last_selected_vm_id, None);
+        assert_eq!(parsed.last_vm_tab, None);
+    }
+
+    #[test]
+    fn session_restore_fields_round_trip() {
+        let settings = AppSettings {
+            last_selected_vm_id: Some("ubuntu-dev".into()),
+            last_vm_tab: Some("snapshots".into()),
+            ..AppSettings::default()
+        };
+        let encoded = toml::to_string(&settings).expect("serialize settings");
+        let decoded: AppSettings = toml::from_str(&encoded).expect("deserialize settings");
+        assert_eq!(decoded.last_selected_vm_id.as_deref(), Some("ubuntu-dev"));
+        assert_eq!(decoded.last_vm_tab.as_deref(), Some("snapshots"));
     }
 }

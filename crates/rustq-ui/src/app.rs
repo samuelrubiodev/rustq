@@ -58,6 +58,33 @@ pub enum VmDetailTab {
     Advanced,
 }
 
+impl VmDetailTab {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::General => "general",
+            Self::Hardware => "hardware",
+            Self::Storage => "storage",
+            Self::Snapshots => "snapshots",
+            Self::Network => "network",
+            Self::Logs => "logs",
+            Self::Advanced => "advanced",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "general" => Some(Self::General),
+            "hardware" => Some(Self::Hardware),
+            "storage" => Some(Self::Storage),
+            "snapshots" => Some(Self::Snapshots),
+            "network" => Some(Self::Network),
+            "logs" => Some(Self::Logs),
+            "advanced" => Some(Self::Advanced),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SettingsTab {
     #[default]
@@ -548,6 +575,13 @@ impl RustQApp {
         })
         .detach();
 
+        let initial_vm_id = saved_settings.last_selected_vm_id.clone();
+        let initial_vm_tab = saved_settings
+            .last_vm_tab
+            .as_deref()
+            .and_then(VmDetailTab::parse)
+            .unwrap_or(VmDetailTab::General);
+
         let mut app = Self {
             services,
             compat,
@@ -579,8 +613,8 @@ impl RustQApp {
             running_vm_ids: HashSet::new(),
             paused_vm_ids: HashSet::new(),
             shutting_down_vm_ids: HashSet::new(),
-            selected_vm_id: None,
-            active_vm_tab: VmDetailTab::General,
+            selected_vm_id: initial_vm_id,
+            active_vm_tab: initial_vm_tab,
             inventory_filter_input,
             vm_logs_cache: Vec::new(),
             fwd_protocol: PortProtocol::Tcp,
@@ -647,6 +681,9 @@ impl RustQApp {
             toast_dismiss_task: None,
         };
 
+        if !app.saved_settings.advanced_mode {
+            app.ensure_simple_mode_tab();
+        }
         app.trigger_qemu_scan(cx);
         app.refresh_machines(cx);
         app.start_process_monitor(cx);
@@ -887,9 +924,26 @@ impl RustQApp {
         self.active_display_menu = None;
     }
 
+    /// Persists the active VM selection and detail tab without dirtying the Settings draft.
+    pub(crate) fn persist_session_selection(&mut self) {
+        let next_vm_id = self.selected_vm_id.clone();
+        let next_tab = Some(self.active_vm_tab.as_str().to_string());
+        if self.saved_settings.last_selected_vm_id == next_vm_id
+            && self.saved_settings.last_vm_tab == next_tab
+        {
+            return;
+        }
+        self.saved_settings.last_selected_vm_id = next_vm_id.clone();
+        self.saved_settings.last_vm_tab = next_tab.clone();
+        self.draft_settings.last_selected_vm_id = next_vm_id;
+        self.draft_settings.last_vm_tab = next_tab;
+        let _ = self.services.settings_repo.save(&self.saved_settings);
+    }
+
     pub fn select_vm(&mut self, vm_id: String, cx: &mut Context<Self>) {
         if self.selected_vm_id.as_deref() != Some(vm_id.as_str()) {
             self.selected_vm_id = Some(vm_id);
+            self.persist_session_selection();
             self.reset_float_dock();
             self.reset_top_display_menu();
             self.editing_vm = None;
@@ -930,6 +984,7 @@ impl RustQApp {
 
     pub fn set_vm_tab(&mut self, tab: VmDetailTab, cx: &mut Context<Self>) {
         self.active_vm_tab = tab;
+        self.persist_session_selection();
         self.confirm_delete_vm_id = None;
         self.storage_expand_open = false;
         self.storage_add_disk_open = false;
@@ -1567,11 +1622,6 @@ impl RustQApp {
                 );
                 self.sync_create_vm_inputs(cx);
                 self.settings_notice = None;
-                self.push_toast(
-                    self.translator.t("settings.saved_notice").to_string(),
-                    Tone::Success,
-                    cx,
-                );
                 info!("saved settings.toml");
                 if qemu_changed {
                     self.trigger_qemu_scan(cx);
@@ -1752,11 +1802,6 @@ impl RustQApp {
                         info!(id = %saved.id, "updated VM configuration");
                         app.editing_vm = Some(saved);
                         app.dashboard_notice = None;
-                        app.push_toast(
-                            app.translator.t("dashboard.vm_updated_notice").to_string(),
-                            Tone::Success,
-                            cx,
-                        );
                         app.refresh_machines(cx);
                     }
                     Err(err) => {
@@ -1793,6 +1838,12 @@ impl RustQApp {
                             .is_some_and(|id| app.machines.iter().any(|m| &m.id == id));
                         if !selection_valid {
                             app.selected_vm_id = app.machines.first().map(|m| m.id.clone());
+                        }
+                        if matches!(
+                            app.active_vm_tab,
+                            VmDetailTab::Hardware | VmDetailTab::Storage
+                        ) {
+                            app.ensure_editing_selected_vm();
                         }
                         app.sync_edit_vm_inputs(cx);
                         app.sync_storage_and_clone_inputs(cx);
@@ -2235,16 +2286,12 @@ impl RustQApp {
                         info!(id = %created.id, name = %created.name, "created VM and virtual disk");
                         app.selected_vm_id = Some(created.id.clone());
                         app.active_vm_tab = VmDetailTab::General;
+                        app.persist_session_selection();
                         app.vm_name_input
                             .update(cx, |input, cx| input.set_value("", cx));
                         app.vm_draft = VmDraft::from_settings(&app.saved_settings, app.capabilities.default_architecture());
                         app.sync_create_vm_inputs(cx);
                         app.dashboard_notice = None;
-                        app.push_toast(
-                            app.translator.t("dashboard.vm_created_notice").to_string(),
-                            Tone::Success,
-                            cx,
-                        );
                         app.refresh_machines(cx);
                         app.route = NavRoute::Dashboard;
                     }
@@ -2536,11 +2583,6 @@ impl RustQApp {
                 match result {
                     Ok(()) => {
                         app.dashboard_notice = None;
-                        app.push_toast(
-                            app.translator.t("dashboard.vm_deleted_notice").to_string(),
-                            Tone::Info,
-                            cx,
-                        );
                         app.refresh_machines(cx);
                     }
                     Err(err) => {

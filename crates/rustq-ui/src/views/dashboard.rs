@@ -15,9 +15,10 @@ use rustq_core::{
 use crate::app::{RustQApp, VmDetailTab};
 use crate::compat_ui;
 use crate::components::{
-    ButtonVariant, Tone, banner, button, compat_pill, dropdown_option, dropdown_trigger, icon,
-    icon_button, on_app, seg_inline, seg_inline_option, segmented_option, settings_list,
-    settings_row, tab_bar, tactile_slider, tactile_switch, toggle_card, toggle_card_with_state,
+    ButtonVariant, SimpleTooltip, Tone, banner, button, compat_pill, dropdown_option,
+    dropdown_trigger, icon, icon_button, on_app, seg_inline, seg_inline_option, segmented_option,
+    settings_list, settings_row, tab_bar, tactile_slider, tactile_switch, toggle_card,
+    toggle_card_with_state,
 };
 use crate::theme::{ThemePalette, Tokens};
 use crate::views::display_menu::{
@@ -287,6 +288,7 @@ fn render_vm_header(
                 .child(icon_button(
                     "simple-hdr-iso",
                     "icons/disc.svg",
+                    t.t("ui.simple_tooltip_iso").to_string(),
                     iso_count,
                     theme,
                     on_app(cx, |this, cx| this.pick_edit_iso_file(cx)),
@@ -294,6 +296,7 @@ fn render_vm_header(
                 .child(icon_button(
                     "simple-hdr-net",
                     "icons/globe.svg",
+                    t.t("ui.simple_tooltip_network").to_string(),
                     None,
                     theme,
                     on_app(cx, |this, cx| {
@@ -308,6 +311,7 @@ fn render_vm_header(
                     icon_button(
                         "simple-hdr-folder",
                         "icons/folder.svg",
+                        t.t("ui.simple_tooltip_folder").to_string(),
                         None,
                         theme,
                         on_app(cx, move |this, cx| {
@@ -318,9 +322,15 @@ fn render_vm_header(
                 .child({
                     let vm_id = vm.id.clone();
                     let confirming = app.confirm_delete_vm_id.as_deref() == Some(vm.id.as_str());
+                    let delete_tooltip = if confirming {
+                        t.t("ui.simple_tooltip_cancel_delete")
+                    } else {
+                        t.t("ui.simple_tooltip_delete")
+                    };
                     icon_button(
                         "simple-hdr-delete",
                         "icons/trash.svg",
+                        delete_tooltip.to_string(),
                         None,
                         theme,
                         on_app(cx, move |this, cx| {
@@ -863,11 +873,8 @@ fn render_stage_bezel(
                         })
                         .tooltip(move |_, cx| {
                             let text = hint_text.clone();
-                            cx.new(move |_| DockHintTooltip {
-                                text,
-                                bg: tooltip_bg,
-                                border: tooltip_border,
-                                fg: tooltip_fg,
+                            cx.new(move |_| {
+                                SimpleTooltip::new(text, tooltip_bg, tooltip_border, tooltip_fg)
                             })
                             .into()
                         })
@@ -1071,28 +1078,6 @@ fn render_stage_bezel(
                     })
             }),
     )
-}
-
-struct DockHintTooltip {
-    text: SharedString,
-    bg: gpui::Hsla,
-    border: gpui::Hsla,
-    fg: gpui::Hsla,
-}
-
-impl gpui::Render for DockHintTooltip {
-    fn render(&mut self, _window: &mut gpui::Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .px(px(8.0))
-            .py(px(4.0))
-            .rounded(Tokens::RADIUS_SM)
-            .bg(self.bg)
-            .border_1()
-            .border_color(self.border)
-            .text_size(Tokens::TEXT_XS)
-            .text_color(self.fg)
-            .child(self.text.clone())
-    }
 }
 
 fn float_pill_btn(
@@ -1441,13 +1426,15 @@ fn render_quick_specs_popover(
                 .items_center()
                 .justify_between()
                 .pt(px(2.0))
-                .child(
+                .child({
+                    let accent_hover = theme.accent_hover;
                     div()
                         .id("quick-specs-open-adv")
                         .text_size(Tokens::TEXT_XS)
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(theme.accent)
                         .cursor_pointer()
+                        .hover(move |s| s.text_color(accent_hover))
                         .child(t.t("dashboard.more_options_advanced").to_string())
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.quick_specs_popover_open = false;
@@ -1455,8 +1442,8 @@ fn render_quick_specs_popover(
                                 this.toggle_advanced_mode(cx);
                             }
                             this.set_vm_tab(VmDetailTab::Hardware, cx);
-                        })),
-                )
+                        }))
+                })
                 .child(
                     div()
                         .id("quick-specs-done")
@@ -1701,6 +1688,8 @@ fn render_launch_plan_cmd_card(
     let expanded = app.show_vm_command;
     let copy_bg: gpui::Hsla = rgb(0x27272E).into();
     let copy_hover: gpui::Hsla = rgb(0x32323B).into();
+    let toggle_hover_bg = theme.surface_hover;
+    let toggle_hover_fg = theme.text_primary;
 
     div()
         .rounded(Tokens::RADIUS_LG)
@@ -1715,11 +1704,15 @@ fn render_launch_plan_cmd_card(
         .child(
             div()
                 .id("cmd-card-toggle")
+                .px(px(4.0))
+                .py(px(2.0))
+                .rounded(Tokens::RADIUS_SM)
                 .flex()
                 .items_center()
                 .justify_between()
                 .gap(Tokens::GAP_SM)
                 .cursor_pointer()
+                .hover(move |s| s.bg(toggle_hover_bg).text_color(toggle_hover_fg))
                 .child(
                     div()
                         .flex()
@@ -1827,7 +1820,7 @@ fn render_hardware_split_tab(
         };
         (format!("{used_label} / {total_gib:.0} GB"), pct)
     } else {
-        (format!("{} GB", vm.disk_size_gib), 0.12)
+        (format!("— / {} GB", vm.disk_size_gib), 0.0)
     };
 
     let uefi_on = effective.firmware == FirmwareMode::Uefi;
@@ -1948,13 +1941,15 @@ fn render_hardware_split_tab(
                                 .rounded(Tokens::RADIUS_PILL)
                                 .bg(theme.slider_track)
                                 .overflow_hidden()
-                                .child(
-                                    div()
-                                        .h_full()
-                                        .w(relative(disk_fraction))
-                                        .rounded(Tokens::RADIUS_PILL)
-                                        .bg(theme.text_secondary),
-                                ),
+                                .when(disk_fraction > 0.0, |bar| {
+                                    bar.child(
+                                        div()
+                                            .h_full()
+                                            .w(relative(disk_fraction))
+                                            .rounded(Tokens::RADIUS_PILL)
+                                            .bg(theme.text_secondary),
+                                    )
+                                }),
                         )
                         .child(
                             div()

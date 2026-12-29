@@ -550,11 +550,14 @@ pub fn render_create_vm(
                                                         .id("create-toggle-cmd-preview")
                                                         .flex_1()
                                                         .min_w_0()
+                                                        .px(px(4.0))
                                                         .py(px(4.0))
+                                                        .rounded(Tokens::RADIUS_SM)
                                                         .flex()
                                                         .items_center()
                                                         .gap(Tokens::GAP_SM)
                                                         .cursor_pointer()
+                                                        .hover(move |s| s.bg(hover_bg))
                                                         .on_click(cx.listener(|this, _, _, cx| {
                                                             this.toggle_create_cmd_preview(cx);
                                                         }))

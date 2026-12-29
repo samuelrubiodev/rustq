@@ -59,6 +59,29 @@ pub fn render_settings(
                         .flex()
                         .items_center()
                         .gap(Tokens::GAP_SM)
+                        .flex_shrink_0()
+                        .when(unsaved, |row| {
+                            row.child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(Tokens::GAP_XS)
+                                    .mr(Tokens::GAP_XS)
+                                    .child(
+                                        div()
+                                            .size(px(6.0))
+                                            .rounded(Tokens::RADIUS_PILL)
+                                            .bg(theme.accent)
+                                            .flex_shrink_0(),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(Tokens::TEXT_XS)
+                                            .text_color(theme.text_muted)
+                                            .child(t.t("ui.settings_unsaved").to_string()),
+                                    ),
+                            )
+                        })
                         .child(compact_button(
                             "settings-reset",
                             t.t("ui.settings_reset").to_string(),
@@ -93,21 +116,6 @@ pub fn render_settings(
                 this.child(banner(
                     notice.message.clone(),
                     notice.tone,
-                    "icons/alert-triangle.svg",
-                    theme,
-                ))
-            },
-        )
-        .when(
-            unsaved
-                && !app
-                    .settings_notice
-                    .as_ref()
-                    .is_some_and(|n| matches!(n.tone, Tone::Danger | Tone::Warning)),
-            |this| {
-                this.child(banner(
-                    t.t("settings.dirty_notice").to_string(),
-                    Tone::Warning,
                     "icons/alert-triangle.svg",
                     theme,
                 ))

@@ -1,5 +1,5 @@
 use gpui::{
-    App, BoxShadow, Div, Entity, Hsla, IntoElement, MouseButton, MouseMoveEvent, Pixels,
+    App, BoxShadow, Context, Div, Entity, Hsla, IntoElement, MouseButton, MouseMoveEvent, Pixels,
     SharedString, Window, div, point, prelude::*, px, relative, rgb, rgba, svg,
 };
 use rustq_compat::LaunchReadiness;
@@ -177,10 +177,45 @@ pub fn tab_bar(theme: &ThemePalette) -> Div {
         .border_color(theme.border)
 }
 
-/// 32x32 ghost header icon button with optional terracotta notification count badge.
+/// Lightweight single-line tooltip surface reused across icon buttons and hint triggers.
+pub struct SimpleTooltip {
+    text: SharedString,
+    bg: Hsla,
+    border: Hsla,
+    fg: Hsla,
+}
+
+impl SimpleTooltip {
+    pub fn new(text: impl Into<SharedString>, bg: Hsla, border: Hsla, fg: Hsla) -> Self {
+        Self {
+            text: text.into(),
+            bg,
+            border,
+            fg,
+        }
+    }
+}
+
+impl gpui::Render for SimpleTooltip {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px(px(8.0))
+            .py(px(4.0))
+            .rounded(Tokens::RADIUS_SM)
+            .bg(self.bg)
+            .border_1()
+            .border_color(self.border)
+            .text_size(Tokens::TEXT_XS)
+            .text_color(self.fg)
+            .child(self.text.clone())
+    }
+}
+
+/// 32x32 ghost header icon button with optional terracotta notification count badge and tooltip.
 pub fn icon_button(
     id: impl Into<SharedString>,
     icon_path: &'static str,
+    tooltip_text: impl Into<SharedString>,
     badge_count: Option<usize>,
     theme: &ThemePalette,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
@@ -190,6 +225,10 @@ pub fn icon_button(
     let hover_fg = theme.text_primary;
     let accent = theme.accent;
     let text_on_accent = theme.text_on_accent;
+    let tooltip_text: SharedString = tooltip_text.into();
+    let tooltip_bg = theme.surface_elevated;
+    let tooltip_border = theme.border;
+    let tooltip_fg = theme.text_primary;
 
     div()
         .id(id.into())
@@ -206,6 +245,11 @@ pub fn icon_button(
             s.bg(hover_bg)
                 .border_color(hover_border)
                 .text_color(hover_fg)
+        })
+        .tooltip(move |_, cx| {
+            let text = tooltip_text.clone();
+            cx.new(move |_| SimpleTooltip::new(text, tooltip_bg, tooltip_border, tooltip_fg))
+                .into()
         })
         .child(icon(icon_path, px(15.0), theme.text_secondary))
         .when_some(badge_count.filter(|&c| c > 0), |el, count| {

@@ -48,10 +48,10 @@ pub fn render_storage_tab(
         let pct = (ratio * 100.0).round() as u32;
         let actual_label = if info.actual_size_bytes < 100 * 1024 * 1024 {
             let actual_mib = info.actual_size_bytes as f64 / (1024.0 * 1024.0);
-            format!("{actual_mib:.1} MiB")
+            format!("{actual_mib:.1} MB")
         } else {
             let actual_gib = info.actual_size_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
-            format!("{actual_gib:.2} GiB")
+            format!("{actual_gib:.2} GB")
         };
         let fill = if info.actual_size_bytes == 0 {
             0.0
@@ -59,11 +59,11 @@ pub fn render_storage_tab(
             ratio.max(0.015)
         };
         (
-            format!("{actual_label} / {:.0} GiB ({pct}%)", virtual_gib.round()),
+            format!("{actual_label} / {:.0} GB ({pct}%)", virtual_gib.round()),
             fill,
         )
     } else {
-        (format!("— / {} GiB", vm.disk_size_gib), 0.0)
+        (format!("— / {} GB", vm.disk_size_gib), 0.0)
     };
 
     let disk_path_str = vm.disk_path.display().to_string();
@@ -502,7 +502,7 @@ pub fn render_storage_tab(
                                                 )
                                                 .child(tag(
                                                     format!(
-                                                        "{} GiB · {}",
+                                                        "{} GB · {}",
                                                         extra.size_gib,
                                                         extra.format.as_str()
                                                     ),
@@ -599,12 +599,6 @@ pub fn render_storage_tab(
                                                             theme,
                                                         ))
                                                     }),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_size(px(11.5))
-                                                    .text_color(theme.text_muted)
-                                                    .child(t.t("ui.storage_iso_image").to_string()),
                                             ),
                                     ),
                             )
@@ -645,7 +639,7 @@ pub fn render_storage_tab(
                                         .when(iso_dirty, |btns| {
                                             btns.child(compact_button(
                                                 "storage-save-iso",
-                                                t.t("ui.adv_apply").to_string(),
+                                                t.t("ui.storage_save_iso").to_string(),
                                                 Some("icons/check.svg"),
                                                 ButtonVariant::SoftAccent,
                                                 theme,

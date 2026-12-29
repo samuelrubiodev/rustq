@@ -742,7 +742,7 @@ fn format_stage(stage: &RuntimeInstallStage, t: &crate::i18n::Translator) -> (St
                     let frac = (*downloaded_bytes as f32 / *total as f32).clamp(0.0, 1.0);
                     (
                         format!(
-                            "{} ({:.1} / {:.1} MiB · {:.0}%)",
+                            "{} ({:.1} / {:.1} MB · {:.0}%)",
                             t.t("downloads.stage_downloading"),
                             dl_mib,
                             total_mib,
@@ -752,7 +752,7 @@ fn format_stage(stage: &RuntimeInstallStage, t: &crate::i18n::Translator) -> (St
                     )
                 }
                 _ => (
-                    format!("{} ({:.1} MiB)", t.t("downloads.stage_downloading"), dl_mib),
+                    format!("{} ({:.1} MB)", t.t("downloads.stage_downloading"), dl_mib),
                     None,
                 ),
             }

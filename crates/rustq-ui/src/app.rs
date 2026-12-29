@@ -369,7 +369,7 @@ impl RustQApp {
             let initial = vm_draft.disk_size_gib.to_string();
             cx.new(|cx| {
                 TextInput::new("create-disk-input", initial, "40", ThemePalette::dark(), cx)
-                    .with_numeric_pill("GiB")
+                    .with_numeric_pill("GB")
                     .with_on_change(move |text, _, cx| {
                         if let Ok(gib) = text.parse::<u32>()
                             && (1..=16_384).contains(&gib)
@@ -444,7 +444,7 @@ impl RustQApp {
                 .to_string();
             cx.new(|cx| {
                 TextInput::new("settings-ram-input", initial, "4", ThemePalette::dark(), cx)
-                    .with_numeric_pill("GiB")
+                    .with_numeric_pill("GB")
                     .with_on_change(move |text, _, cx| {
                         if let Ok(gib) = text.parse::<u32>()
                             && (1..=256).contains(&gib)
@@ -469,7 +469,7 @@ impl RustQApp {
         });
         let resize_disk_input = cx.new(|cx| {
             TextInput::new("resize-disk-input", "50", "50", ThemePalette::dark(), cx)
-                .with_numeric_pill("GiB")
+                .with_numeric_pill("GB")
         });
         let extra_disk_size_input = cx.new(|cx| {
             TextInput::new(
@@ -479,7 +479,7 @@ impl RustQApp {
                 ThemePalette::dark(),
                 cx,
             )
-            .with_numeric_pill("GiB")
+            .with_numeric_pill("GB")
         });
         let clone_placeholder = translator.t("dashboard.clone_vm_placeholder").to_string();
         let fwd_host_port_input = cx.new(|cx| {
@@ -526,7 +526,7 @@ impl RustQApp {
                     ThemePalette::dark(),
                     cx,
                 )
-                .with_numeric_pill("GiB")
+                .with_numeric_pill("GB")
                 .with_on_change(move |text, _, cx| {
                     if let Ok(gib) = text.parse::<u32>()
                         && (4..=16_384).contains(&gib)

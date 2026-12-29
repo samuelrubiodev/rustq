@@ -4,8 +4,13 @@ use gpui::{
     Animation, AnimationExt, Context, IntoElement, MouseButton, ObjectFit, SharedString, div,
     ease_out_quint, img, prelude::*, px, relative, rgb, rgba,
 };
-use rustq_compat::{CompatResolution, FirmwarePlan, LaunchReadiness, PolicyMode, TpmPlan};
-use rustq_core::{AcceleratorKind, BootOrder, FirmwareMode, GuestOsProfile, NetworkMode, VmSpec};
+use rustq_compat::{
+    CompatResolution, DisplayBackend, FirmwarePlan, LaunchReadiness, PolicyMode, TpmPlan,
+};
+use rustq_core::{
+    AcceleratorKind, BootOrder, DisplayWindowMode, FirmwareMode, GuestOsProfile, NetworkMode,
+    VmSpec,
+};
 
 use crate::app::{RustQApp, VmDetailTab};
 use crate::compat_ui;
@@ -20,6 +25,15 @@ use crate::views::display_menu::{
     render_top_menu_strip,
 };
 use crate::views::{NavRoute, advanced, network_logs, storage_snapshots};
+
+fn display_backend_label(backend: DisplayBackend, t: &crate::i18n::Translator) -> String {
+    match backend {
+        DisplayBackend::Cocoa => t.t("dashboard.display_backend_cocoa").to_string(),
+        DisplayBackend::Gtk => t.t("dashboard.display_backend_gtk").to_string(),
+        DisplayBackend::Sdl => t.t("dashboard.display_backend_sdl").to_string(),
+        DisplayBackend::None => t.t("dashboard.display_backend_none").to_string(),
+    }
+}
 
 fn build_compat_pill_label(
     vm: &VmSpec,
@@ -703,6 +717,10 @@ fn render_stage_bezel(
                             t.t("dashboard.status_shutting_down").to_string()
                         } else if is_paused {
                             t.t("dashboard.stage_paused_hint").to_string()
+                        } else if app.services.vm_runner.display_mode(&vm.id)
+                            == DisplayWindowMode::Embedded
+                        {
+                            t.t("dashboard.stage_connecting_hint").to_string()
                         } else {
                             t.t("dashboard.stage_running_hint").to_string()
                         },
@@ -1115,10 +1133,11 @@ fn render_compat_popover(
             plan.cpu.model.clone(),
         ),
         (
-            "GPU / Display".to_string(),
+            t.t("dashboard.field_graphics_display").to_string(),
             format!(
-                "{} · {:?}",
-                plan.devices.gpu_device, plan.devices.display_backend
+                "{} · {}",
+                plan.devices.gpu_device,
+                display_backend_label(plan.devices.display_backend, t)
             ),
         ),
     ];
@@ -1319,7 +1338,7 @@ fn render_compat_popover(
         )
 }
 
-/// Quick specs popover for Simple Mode (`Editar specs ›`) so users can tune vCPU/RAM/ISO
+/// Quick specs popover for Simple Mode (`Editar specs`) so users can tune vCPU/RAM/ISO
 /// without being kicked out of Simple Mode.
 fn render_quick_specs_popover(
     app: &RustQApp,
@@ -1665,7 +1684,8 @@ fn render_simple_stage(
                         .cursor_pointer()
                         .hover(move |s| s.text_color(hover_fg))
                         .child(icon("icons/edit-2.svg", px(12.5), theme.text_muted))
-                        .child(format!("{} ›", t.t("dashboard.edit_specs")))
+                        .child(t.t("dashboard.edit_specs").to_string())
+                        .child(icon("icons/chevron-right.svg", px(12.0), theme.text_muted))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.toggle_quick_specs_popover(cx);
                         })),
@@ -1673,7 +1693,7 @@ fn render_simple_stage(
         )
 }
 
-/// Collapsible `LaunchPlan y comando QEMU` card matching `image_5562ea.png`.
+/// Collapsible QEMU command card.
 fn render_launch_plan_cmd_card(
     app: &RustQApp,
     vm: &VmSpec,
@@ -1724,12 +1744,6 @@ fn render_launch_plan_cmd_card(
                             theme.text_muted,
                         ))
                         .child(t.t("dashboard.launch_plan_cmd_title").to_string()),
-                )
-                .child(
-                    div()
-                        .text_size(px(10.5))
-                        .text_color(theme.text_muted)
-                        .child("rustq-compat · rank #1"),
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_vm_command(cx))),
         )
@@ -1844,7 +1858,7 @@ fn render_hardware_split_tab(
         .min_h_0()
         .flex()
         .gap(px(18.0))
-        // Left column (55%): compact stage bezel + collapsible LaunchPlan & QEMU command
+        // Left column (55%): compact stage bezel + collapsible QEMU command
         .child(
             div()
                 .w(relative(0.55))
@@ -1954,7 +1968,14 @@ fn render_hardware_split_tab(
                             div()
                                 .text_size(px(11.5))
                                 .text_color(theme.text_muted)
-                                .child(format!("NVMe SSD ({})", vm.disk_format.as_str())),
+                                .child({
+                                    let disk_fmt = app
+                                        .selected_disk_info
+                                        .as_ref()
+                                        .map(|d| d.format.as_str())
+                                        .unwrap_or_else(|| vm.disk_format.as_str());
+                                    format!("VirtIO ({disk_fmt})")
+                                }),
                         ),
                 )
                 // 2x2 Tactile Toggle Cards (100% Flexbox)

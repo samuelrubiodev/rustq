@@ -574,13 +574,13 @@ pub fn render_advanced_tab(
                 .flex_col()
                 .gap(px(8.0))
                 .child(section_kicker(
-                    t.t("dashboard.section_clone_vm").to_string(),
+                    t.t("ui.maintenance_kicker").to_string(),
                     theme,
                 ))
                 .child(
                     settings_list(theme)
                         .child(settings_row(
-                            t.t("dashboard.section_clone_vm").to_string(),
+                            t.t("dashboard.clone_vm_title").to_string(),
                             t.t("dashboard.clone_vm_desc").to_string(),
                             if is_running {
                                 tag(

@@ -187,7 +187,7 @@ fn render_general_tab(
     settings_list(theme)
         .child(settings_row(
             t.t("settings.language_label").to_string(),
-            t.t("settings.language_desc").to_string(),
+            String::new(),
             seg_inline(theme).children(AppLanguage::ALL.into_iter().map(|lang| {
                 let ent = entity.clone();
                 let label = match lang {
@@ -211,7 +211,7 @@ fn render_general_tab(
         ))
         .child(settings_row(
             t.t("settings.theme_label").to_string(),
-            t.t("settings.theme_desc").to_string(),
+            String::new(),
             seg_inline(theme).children(ThemeMode::ALL.into_iter().map(|mode| {
                 let ent = entity.clone();
                 let label = match mode {
@@ -499,9 +499,20 @@ fn render_compatibility_tab(
     let t = &app.translator;
     let draft = &app.draft_settings;
     let layers = if app.kb_status.loaded_layers.is_empty() {
-        "embedded".to_string()
+        t.t("settings.kb_layer_embedded").to_string()
     } else {
-        app.kb_status.loaded_layers.join(", ")
+        app.kb_status
+            .loaded_layers
+            .iter()
+            .map(|layer| {
+                if layer == "embedded" {
+                    t.t("settings.kb_layer_embedded")
+                } else {
+                    layer.as_str()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
     };
 
     settings_list(theme)
@@ -590,7 +601,7 @@ fn render_defaults_tab(
     settings_list(theme)
         .child(settings_row(
             t.t("settings.cpu_label").to_string(),
-            t.t("settings.cpu_desc").to_string(),
+            String::new(),
             numeric_stepper(
                 "settings-cpu",
                 app.settings_cpu_input.clone(),
@@ -610,7 +621,7 @@ fn render_defaults_tab(
         ))
         .child(settings_row(
             t.t("settings.memory_label").to_string(),
-            t.t("settings.memory_desc").to_string(),
+            String::new(),
             numeric_stepper(
                 "settings-ram",
                 app.settings_ram_input.clone(),
@@ -630,7 +641,7 @@ fn render_defaults_tab(
         ))
         .child(settings_row(
             t.t("settings.disk_size_label").to_string(),
-            t.t("settings.disk_size_desc").to_string(),
+            String::new(),
             numeric_stepper(
                 "settings-disk",
                 app.settings_disk_input.clone(),

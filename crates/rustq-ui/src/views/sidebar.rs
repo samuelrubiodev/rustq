@@ -147,7 +147,7 @@ fn engine_status_indicator(app: &RustQApp, theme: &ThemePalette) -> AnyElement {
 
 /// Unified 252px floating inset sidebar matching `proto-design`:
 /// Brand header + theme toggle, VM search, scrollable VM list with 56×36 OS thumbnails,
-/// hairline divider, secondary navigation (`+ Nueva máquina`, `Descargas e ISOs`, `Ajustes`),
+/// hairline divider, secondary navigation (`+ Nueva máquina`, `Motor QEMU`, `Ajustes`),
 /// and bottom `Simple | Avanzado` segmented mode switch.
 pub fn render_sidebar(
     app: &RustQApp,

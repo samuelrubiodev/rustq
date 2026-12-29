@@ -121,7 +121,7 @@ fn accel_display(accel: AcceleratorKind, t: &crate::i18n::Translator) -> String 
     }
 }
 
-/// Renders the redesigned Create VM workspace (Tanda 2):
+/// Renders the Create VM workspace:
 /// 62%/38% Flexbox split with 4 compact presets, unified SettingsList with host-detected
 /// tactile sliders, collapsed advanced disclosure, and sticky right SummaryCard.
 pub fn render_create_vm(
@@ -314,7 +314,7 @@ pub fn render_create_vm(
                                 // Row 1: Name
                                 .child(settings_row(
                                     t.t("ui.create_name_title").to_string(),
-                                    t.t("ui.create_name_desc").to_string(),
+                                    String::new(),
                                     div().w(px(220.0)).child(app.vm_name_input.clone()),
                                     false,
                                     theme,
@@ -363,7 +363,7 @@ pub fn render_create_vm(
                                     None,
                                     tactile_slider(
                                         "create-cpu-slider",
-                                        t.t("ui.create_cpu_title").to_string(),
+                                        String::new(),
                                         app.create_cpu_input.clone(),
                                         &cpu_stops,
                                         u32::from(draft.cpu_cores),
@@ -385,7 +385,7 @@ pub fn render_create_vm(
                                     None,
                                     tactile_slider(
                                         "create-ram-slider",
-                                        t.t("ui.create_ram_title").to_string(),
+                                        String::new(),
                                         app.create_ram_input.clone(),
                                         &ram_stops,
                                         ram_gib,
@@ -497,7 +497,7 @@ pub fn render_create_vm(
                                     .child(inspector_row(
                                         t.t("ui.create_kv_disk").to_string(),
                                         format!(
-                                            "{} GiB {}",
+                                            "{} GB {}",
                                             draft.disk_size_gib,
                                             draft.disk_format.as_str()
                                         ),

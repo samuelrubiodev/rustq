@@ -117,7 +117,7 @@ pub fn render_network_tab(
                         .child(settings_row(
                             t.t("ui.net_mode_title").to_string(),
                             if is_nat {
-                                t.t("ui.net_mode_desc").to_string()
+                                String::new()
                             } else {
                                 t.t("dashboard.net_isolated_hint").to_string()
                             },
@@ -302,7 +302,7 @@ pub fn render_network_tab(
                                             )
                                             .child(compact_button(
                                                 "net-add-fwd",
-                                                t.t("ui.net_add_confirm").to_string(),
+                                                t.t("ui.net_add_rule").to_string(),
                                                 Some("icons/plus.svg"),
                                                 ButtonVariant::SoftAccent,
                                                 theme,

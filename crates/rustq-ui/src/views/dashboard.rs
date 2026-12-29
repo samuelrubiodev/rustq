@@ -15,9 +15,9 @@ use rustq_core::{
 use crate::app::{RustQApp, VmDetailTab};
 use crate::compat_ui;
 use crate::components::{
-    ButtonVariant, Tone, banner, button, compat_pill, field_row, icon, icon_button, on_app,
-    segmented_option, soft_panel, tactile_slider, tactile_switch, toggle_card,
-    toggle_card_with_state,
+    ButtonVariant, Tone, banner, button, compat_pill, dropdown_option, dropdown_trigger, icon,
+    icon_button, on_app, seg_inline, seg_inline_option, segmented_option, settings_list,
+    settings_row, tab_bar, tactile_slider, tactile_switch, toggle_card, toggle_card_with_state,
 };
 use crate::theme::{ThemePalette, Tokens};
 use crate::views::display_menu::{
@@ -25,6 +25,16 @@ use crate::views::display_menu::{
     render_top_menu_strip,
 };
 use crate::views::{NavRoute, advanced, network_logs, storage_snapshots};
+
+fn accel_display(accel: AcceleratorKind, t: &crate::i18n::Translator) -> String {
+    match accel {
+        AcceleratorKind::Auto => t.t("settings.accel_auto").to_string(),
+        AcceleratorKind::Whpx => t.t("settings.accel_whpx").to_string(),
+        AcceleratorKind::Kvm => t.t("settings.accel_kvm").to_string(),
+        AcceleratorKind::Hvf => t.t("settings.accel_hvf").to_string(),
+        AcceleratorKind::Tcg => t.t("settings.accel_tcg").to_string(),
+    }
+}
 
 fn display_backend_label(backend: DisplayBackend, t: &crate::i18n::Translator) -> String {
     match backend {
@@ -126,7 +136,7 @@ fn render_empty_workspace(
         .flex_col()
         .items_center()
         .justify_center()
-        .gap(px(14.0))
+        .gap(Tokens::GAP_MD)
         .p(px(32.0))
         .child(
             img(if theme.is_dark {
@@ -140,7 +150,7 @@ fn render_empty_workspace(
         )
         .child(
             div()
-                .text_size(px(18.0))
+                .text_size(Tokens::TEXT_MD)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme.text_primary)
                 .child(t.t("dashboard.empty_title").to_string()),
@@ -149,7 +159,7 @@ fn render_empty_workspace(
             div()
                 .max_w(px(380.0))
                 .text_center()
-                .text_size(px(12.5))
+                .text_size(Tokens::TEXT_SM)
                 .text_color(theme.text_muted)
                 .child(t.t("dashboard.empty_body").to_string()),
         )
@@ -217,7 +227,7 @@ fn render_vm_header(
         .flex()
         .items_center()
         .justify_between()
-        .gap(px(14.0))
+        .gap(Tokens::GAP_MD)
         // Left: VM name + CompatPill + status line
         .child(
             div()
@@ -225,16 +235,16 @@ fn render_vm_header(
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(px(5.0))
+                .gap(Tokens::GAP_XS)
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(10.0))
+                        .gap(Tokens::GAP_MD)
                         .flex_wrap()
                         .child(
                             div()
-                                .text_size(px(20.0))
+                                .text_size(Tokens::TEXT_LG)
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(theme.text_primary)
                                 .truncate()
@@ -253,8 +263,8 @@ fn render_vm_header(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(7.0))
-                        .text_size(px(12.0))
+                        .gap(Tokens::GAP_SM)
+                        .text_size(Tokens::TEXT_SM)
                         .text_color(theme.text_muted)
                         .child(
                             div()
@@ -272,7 +282,7 @@ fn render_vm_header(
             div()
                 .flex()
                 .items_center()
-                .gap(px(6.0))
+                .gap(Tokens::GAP_SM)
                 .flex_shrink_0()
                 .child(icon_button(
                     "simple-hdr-iso",
@@ -366,7 +376,7 @@ fn render_vm_header(
             div()
                 .flex()
                 .items_center()
-                .gap(px(6.0))
+                .gap(Tokens::GAP_SM)
                 .flex_shrink_0()
                 .when(is_running || is_paused, |el| {
                     let vm_id_pause = vm.id.clone();
@@ -509,11 +519,11 @@ fn render_stage_bezel(
     let pill_fg = theme.pill_float_fg;
 
     let bezel = div()
-        .rounded(px(13.0))
+        .rounded(Tokens::RADIUS_LG)
         .bg(theme.bezel_bg)
         .border_1()
         .border_color(theme.border)
-        .p(px(8.0))
+        .p(px(6.0))
         .shadow(theme.shadow_bezel())
         .flex()
         .flex_col();
@@ -587,11 +597,11 @@ fn render_stage_bezel(
                     .flex_col()
                     .items_center()
                     .justify_center()
-                    .gap(px(12.0))
+                    .gap(Tokens::GAP_MD)
                     .child(
                         div()
                             .size(px(44.0))
-                            .rounded(px(12.0))
+                            .rounded(Tokens::RADIUS_LG)
                             .bg(rgba(0xFFFFFF0D))
                             .border_1()
                             .border_color(rgba(0xFFFFFF1A))
@@ -602,7 +612,7 @@ fn render_stage_bezel(
                     )
                     .child(
                         div()
-                            .text_size(px(13.0))
+                            .text_size(Tokens::TEXT_SM)
                             .text_color(rgb(0xA1A1AA))
                             .child(t.t("dashboard.stage_stopped_label").to_string()),
                     )
@@ -630,12 +640,12 @@ fn render_stage_bezel(
                     .flex_col()
                     .items_center()
                     .justify_center()
-                    .gap(px(10.0))
+                    .gap(Tokens::GAP_MD)
                     .px(px(24.0))
                     .child(
                         div()
                             .size(px(52.0))
-                            .rounded(px(14.0))
+                            .rounded(Tokens::RADIUS_LG)
                             .bg(rgba(0xFFFFFF12))
                             .border_1()
                             .border_color(rgba(0xFFFFFF22))
@@ -646,14 +656,14 @@ fn render_stage_bezel(
                     )
                     .child(
                         div()
-                            .text_size(px(14.0))
+                            .text_size(Tokens::TEXT_MD)
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(rgb(0xF4F4F5))
                             .child(vm.name.clone()),
                     )
                     .child(
                         div()
-                            .text_size(px(12.0))
+                            .text_size(Tokens::TEXT_SM)
                             .text_color(rgb(0xA1A1AA))
                             .child(t.t("dashboard.popout_active_hint").to_string()),
                     )
@@ -662,7 +672,7 @@ fn render_stage_bezel(
                             .mt(px(4.0))
                             .flex()
                             .items_center()
-                            .gap(px(8.0))
+                            .gap(Tokens::GAP_SM)
                             .child(button(
                                 if compact {
                                     "stage-compact-focus-popout"
@@ -699,12 +709,12 @@ fn render_stage_bezel(
                     .flex_col()
                     .items_center()
                     .justify_center()
-                    .gap(px(10.0))
+                    .gap(Tokens::GAP_MD)
                     .px(px(24.0))
                     .child(
                         div()
                             .size(px(52.0))
-                            .rounded(px(14.0))
+                            .rounded(Tokens::RADIUS_LG)
                             .bg(rgba(0xFFFFFF12))
                             .border_1()
                             .border_color(rgba(0xFFFFFF22))
@@ -715,24 +725,27 @@ fn render_stage_bezel(
                     )
                     .child(
                         div()
-                            .text_size(px(14.0))
+                            .text_size(Tokens::TEXT_MD)
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(rgb(0xF4F4F5))
                             .child(vm.name.clone()),
                     )
-                    .child(div().text_size(px(12.0)).text_color(rgb(0xA1A1AA)).child(
-                        if is_shutting_down {
-                            t.t("dashboard.status_shutting_down").to_string()
-                        } else if is_paused {
-                            t.t("dashboard.stage_paused_hint").to_string()
-                        } else if app.services.vm_runner.display_mode(&vm.id)
-                            == DisplayWindowMode::Embedded
-                        {
-                            t.t("dashboard.stage_connecting_hint").to_string()
-                        } else {
-                            t.t("dashboard.stage_running_hint").to_string()
-                        },
-                    ))
+                    .child(
+                        div()
+                            .text_size(Tokens::TEXT_SM)
+                            .text_color(rgb(0xA1A1AA))
+                            .child(if is_shutting_down {
+                                t.t("dashboard.status_shutting_down").to_string()
+                            } else if is_paused {
+                                t.t("dashboard.stage_paused_hint").to_string()
+                            } else if app.services.vm_runner.display_mode(&vm.id)
+                                == DisplayWindowMode::Embedded
+                            {
+                                t.t("dashboard.stage_connecting_hint").to_string()
+                            } else {
+                                t.t("dashboard.stage_running_hint").to_string()
+                            }),
+                    )
                     .into_any_element()
             }
         })
@@ -763,7 +776,7 @@ fn render_stage_bezel(
             .flex_1()
             .min_h_0()
             .w_full()
-            .rounded(Tokens::RADIUS_CONTROL)
+            .rounded(Tokens::RADIUS_SM)
             .overflow_hidden()
             .relative()
             .flex()
@@ -929,7 +942,7 @@ fn render_stage_bezel(
                         let pill = div()
                             .flex()
                             .items_center()
-                            .gap(px(2.0))
+                            .gap(Tokens::GAP_2XS)
                             .px(px(5.0))
                             .py(px(4.0))
                             .rounded(Tokens::RADIUS_PILL)
@@ -1076,7 +1089,7 @@ impl gpui::Render for DockHintTooltip {
             .bg(self.bg)
             .border_1()
             .border_color(self.border)
-            .text_size(px(11.0))
+            .text_size(Tokens::TEXT_XS)
             .text_color(self.fg)
             .child(self.text.clone())
     }
@@ -1097,8 +1110,8 @@ fn float_pill_btn(
         .rounded(Tokens::RADIUS_PILL)
         .flex()
         .items_center()
-        .gap(px(6.0))
-        .text_size(px(12.0))
+        .gap(Tokens::GAP_SM)
+        .text_size(Tokens::TEXT_SM)
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(fg)
         .cursor_pointer()
@@ -1160,7 +1173,7 @@ fn render_compat_popover(
         .overflow_hidden()
         .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .rounded(Tokens::RADIUS_SIDEBAR)
+        .rounded(Tokens::RADIUS_LG)
         .bg(theme.surface_elevated)
         .border_1()
         .border_color(border_strong)
@@ -1169,7 +1182,7 @@ fn render_compat_popover(
         .py(px(12.0))
         .flex()
         .flex_col()
-        .gap(px(10.0))
+        .gap(Tokens::GAP_MD)
         // Header (pinned, never clipped)
         .child(
             div()
@@ -1179,7 +1192,7 @@ fn render_compat_popover(
                 .justify_between()
                 .child(
                     div()
-                        .text_size(px(12.5))
+                        .text_size(Tokens::TEXT_SM)
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.text_primary)
                         .child(t.t("dashboard.compat_popover_title").to_string()),
@@ -1208,7 +1221,7 @@ fn render_compat_popover(
                 .overflow_y_scroll()
                 .flex()
                 .flex_col()
-                .gap(px(10.0))
+                .gap(Tokens::GAP_MD)
                 // Check rows
                 .child(
                     div()
@@ -1219,9 +1232,9 @@ fn render_compat_popover(
                                 .flex()
                                 .items_center()
                                 .justify_between()
-                                .gap(px(12.0))
+                                .gap(Tokens::GAP_MD)
                                 .py(px(4.0))
-                                .text_size(px(12.0))
+                                .text_size(Tokens::TEXT_SM)
                                 .child(div().text_color(theme.text_muted).child(k))
                                 .child(
                                     div()
@@ -1255,10 +1268,10 @@ fn render_compat_popover(
                             .border_color(theme.border_subtle)
                             .flex()
                             .flex_col()
-                            .gap(px(5.0))
+                            .gap(Tokens::GAP_XS)
                             .children(diagnostics.into_iter().map(|(_severity, msg)| {
                                 div()
-                                    .text_size(px(11.5))
+                                    .text_size(Tokens::TEXT_XS)
                                     .text_color(theme.text_secondary)
                                     .child(format!("• {msg}"))
                             })),
@@ -1273,7 +1286,7 @@ fn render_compat_popover(
                             .border_color(theme.border_subtle)
                             .flex()
                             .flex_wrap()
-                            .gap(px(6.0))
+                            .gap(Tokens::GAP_SM)
                             .children(pending_actions.into_iter().enumerate().map(
                                 |(idx, action)| {
                                     let label = compat_ui::compat_action_label(action, t);
@@ -1349,7 +1362,7 @@ fn render_quick_specs_popover(
         .w(px(360.0))
         .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .rounded(Tokens::RADIUS_SIDEBAR)
+        .rounded(Tokens::RADIUS_LG)
         .bg(theme.surface_elevated)
         .border_1()
         .border_color(theme.border_strong)
@@ -1358,7 +1371,7 @@ fn render_quick_specs_popover(
         .py(px(12.0))
         .flex()
         .flex_col()
-        .gap(px(12.0))
+        .gap(Tokens::GAP_MD)
         .child(
             div()
                 .flex()
@@ -1366,7 +1379,7 @@ fn render_quick_specs_popover(
                 .justify_between()
                 .child(
                     div()
-                        .text_size(px(12.5))
+                        .text_size(Tokens::TEXT_SM)
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.text_primary)
                         .child(t.t("dashboard.edit_specs").to_string()),
@@ -1431,7 +1444,7 @@ fn render_quick_specs_popover(
                 .child(
                     div()
                         .id("quick-specs-open-adv")
-                        .text_size(px(11.5))
+                        .text_size(Tokens::TEXT_XS)
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(theme.accent)
                         .cursor_pointer()
@@ -1453,7 +1466,7 @@ fn render_quick_specs_popover(
                         .bg(theme.surface)
                         .border_1()
                         .border_color(theme.border)
-                        .text_size(px(11.5))
+                        .text_size(Tokens::TEXT_XS)
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(theme.text_primary)
                         .cursor_pointer()
@@ -1475,7 +1488,7 @@ fn render_cold_edit_bar(
     div()
         .px(px(10.0))
         .py(px(7.0))
-        .rounded(Tokens::RADIUS_CONTROL)
+        .rounded(Tokens::RADIUS_MD)
         .bg(if dirty {
             theme.accent_subtle
         } else {
@@ -1490,12 +1503,12 @@ fn render_cold_edit_bar(
         .flex()
         .items_center()
         .justify_between()
-        .gap(px(8.0))
+        .gap(Tokens::GAP_SM)
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(px(11.5))
+                .text_size(Tokens::TEXT_XS)
                 .text_color(if dirty {
                     theme.text_primary
                 } else {
@@ -1512,7 +1525,7 @@ fn render_cold_edit_bar(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(6.0))
+                    .gap(Tokens::GAP_SM)
                     .flex_shrink_0()
                     .child(
                         div()
@@ -1521,7 +1534,7 @@ fn render_cold_edit_bar(
                             .py(px(3.0))
                             .rounded(Tokens::RADIUS_SM)
                             .bg(theme.accent)
-                            .text_size(px(11.0))
+                            .text_size(Tokens::TEXT_XS)
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(theme.text_on_accent)
                             .cursor_pointer()
@@ -1540,7 +1553,7 @@ fn render_cold_edit_bar(
                             .bg(theme.surface)
                             .border_1()
                             .border_color(theme.border)
-                            .text_size(px(11.0))
+                            .text_size(Tokens::TEXT_XS)
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(theme.text_primary)
                             .cursor_pointer()
@@ -1562,8 +1575,8 @@ fn spec_strip_item(
     div()
         .flex()
         .items_center()
-        .gap(px(6.0))
-        .text_size(px(12.0))
+        .gap(Tokens::GAP_SM)
+        .text_size(Tokens::TEXT_SM)
         .text_color(theme.text_secondary)
         .child(icon(icon_path, px(13.0), theme.text_muted))
         .child(text)
@@ -1593,7 +1606,7 @@ fn render_simple_stage(
         .min_h_0()
         .flex()
         .flex_col()
-        .gap(px(12.0))
+        .gap(Tokens::GAP_MD)
         .child(render_stage_bezel(app, vm, false, theme, cx))
         // Bottom unboxed spec strip
         .child(
@@ -1604,12 +1617,12 @@ fn render_simple_stage(
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(12.0))
+                .gap(Tokens::GAP_MD)
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(10.0))
+                        .gap(Tokens::GAP_MD)
                         .flex_wrap()
                         .child(spec_strip_item(
                             "icons/cpu.svg",
@@ -1618,7 +1631,7 @@ fn render_simple_stage(
                         ))
                         .child(
                             div()
-                                .text_size(px(12.0))
+                                .text_size(Tokens::TEXT_SM)
                                 .text_color(theme.text_muted.opacity(0.6))
                                 .child("·"),
                         )
@@ -1629,7 +1642,7 @@ fn render_simple_stage(
                         ))
                         .child(
                             div()
-                                .text_size(px(12.0))
+                                .text_size(Tokens::TEXT_SM)
                                 .text_color(theme.text_muted.opacity(0.6))
                                 .child("·"),
                         )
@@ -1640,14 +1653,14 @@ fn render_simple_stage(
                         ))
                         .child(
                             div()
-                                .text_size(px(12.0))
+                                .text_size(Tokens::TEXT_SM)
                                 .text_color(theme.text_muted.opacity(0.6))
                                 .child("·"),
                         )
                         .child(spec_strip_item("icons/zap.svg", accel, theme))
                         .child(
                             div()
-                                .text_size(px(12.0))
+                                .text_size(Tokens::TEXT_SM)
                                 .text_color(theme.text_muted.opacity(0.6))
                                 .child("·"),
                         )
@@ -1658,9 +1671,9 @@ fn render_simple_stage(
                         .id("simple-edit-specs-link")
                         .flex()
                         .items_center()
-                        .gap(px(5.0))
+                        .gap(Tokens::GAP_XS)
                         .flex_shrink_0()
-                        .text_size(px(12.0))
+                        .text_size(Tokens::TEXT_SM)
                         .text_color(theme.text_secondary)
                         .cursor_pointer()
                         .hover(move |s| s.text_color(hover_fg))
@@ -1690,7 +1703,7 @@ fn render_launch_plan_cmd_card(
     let copy_hover: gpui::Hsla = rgb(0x32323B).into();
 
     div()
-        .rounded(Tokens::RADIUS_PANEL)
+        .rounded(Tokens::RADIUS_LG)
         .bg(theme.sidebar_bg)
         .border_1()
         .border_color(theme.border)
@@ -1698,21 +1711,21 @@ fn render_launch_plan_cmd_card(
         .py(px(10.0))
         .flex()
         .flex_col()
-        .gap(px(8.0))
+        .gap(Tokens::GAP_SM)
         .child(
             div()
                 .id("cmd-card-toggle")
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(8.0))
+                .gap(Tokens::GAP_SM)
                 .cursor_pointer()
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(6.0))
-                        .text_size(px(12.0))
+                        .gap(Tokens::GAP_SM)
+                        .text_size(Tokens::TEXT_SM)
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(theme.text_secondary)
                         .child(icon(
@@ -1730,19 +1743,19 @@ fn render_launch_plan_cmd_card(
         )
         .child(
             div()
-                .rounded(px(7.0))
+                .rounded(Tokens::RADIUS_SM)
                 .bg(theme.terminal_bg)
                 .px(px(10.0))
                 .py(px(8.0))
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(8.0))
+                .gap(Tokens::GAP_SM)
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .text_size(px(11.0))
+                        .text_size(Tokens::TEXT_XS)
                         .text_color(theme.terminal_fg)
                         .when(!expanded, |el| el.truncate())
                         .child(command),
@@ -1753,11 +1766,11 @@ fn render_launch_plan_cmd_card(
                         .flex_shrink_0()
                         .px(px(10.0))
                         .py(px(4.0))
-                        .rounded(px(5.0))
+                        .rounded(Tokens::RADIUS_SM)
                         .bg(copy_bg)
                         .border_1()
                         .border_color(rgba(0xFFFFFF1F))
-                        .text_size(px(11.0))
+                        .text_size(Tokens::TEXT_XS)
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(rgb(0xF4F4F5))
                         .cursor_pointer()
@@ -1836,7 +1849,7 @@ fn render_hardware_split_tab(
         .min_w_0()
         .min_h_0()
         .flex()
-        .gap(px(18.0))
+        .gap(Tokens::GAP_LG)
         // Left column (55%): compact stage bezel + collapsible QEMU command
         .child(
             div()
@@ -1845,7 +1858,7 @@ fn render_hardware_split_tab(
                 .min_h_0()
                 .flex()
                 .flex_col()
-                .gap(px(12.0))
+                .gap(Tokens::GAP_MD)
                 .child(render_stage_bezel(app, vm, true, theme, cx))
                 .child(render_launch_plan_cmd_card(app, effective, theme, cx)),
         )
@@ -1859,7 +1872,7 @@ fn render_hardware_split_tab(
                 .overflow_y_scroll()
                 .flex()
                 .flex_col()
-                .gap(px(16.0))
+                .gap(Tokens::GAP_LG)
                 .when(is_running, |el| {
                     el.child(render_cold_edit_bar(dirty, theme, t, cx))
                 })
@@ -1905,7 +1918,7 @@ fn render_hardware_split_tab(
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(8.0))
+                        .gap(Tokens::GAP_SM)
                         .pb(px(14.0))
                         .border_b_1()
                         .border_color(theme.border_subtle)
@@ -1916,13 +1929,13 @@ fn render_hardware_split_tab(
                                 .justify_between()
                                 .child(
                                     div()
-                                        .text_size(px(12.0))
+                                        .text_size(Tokens::TEXT_SM)
                                         .text_color(theme.text_secondary)
                                         .child(t.t("dashboard.tab_storage").to_string()),
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(15.5))
+                                        .text_size(Tokens::TEXT_MD)
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(theme.text_primary)
                                         .child(disk_readout),
@@ -1945,7 +1958,7 @@ fn render_hardware_split_tab(
                         )
                         .child(
                             div()
-                                .text_size(px(11.5))
+                                .text_size(Tokens::TEXT_XS)
                                 .text_color(theme.text_muted)
                                 .child({
                                     let disk_fmt = app
@@ -1963,11 +1976,11 @@ fn render_hardware_split_tab(
                         .mt_auto()
                         .flex()
                         .flex_col()
-                        .gap(px(8.0))
+                        .gap(Tokens::GAP_SM)
                         .child(
                             div()
                                 .flex()
-                                .gap(px(8.0))
+                                .gap(Tokens::GAP_SM)
                                 .child(toggle_card_with_state(
                                     "toggle-hw-uefi",
                                     "UEFI (OVMF)",
@@ -2007,7 +2020,7 @@ fn render_hardware_split_tab(
                         .child(
                             div()
                                 .flex()
-                                .gap(px(8.0))
+                                .gap(Tokens::GAP_SM)
                                 .child(toggle_card_with_state(
                                     "toggle-hw-secboot",
                                     "SecureBoot",
@@ -2078,12 +2091,15 @@ fn render_overview_tab(
     div()
         .id("adv-overview-scroll")
         .flex_1()
+        .w_full()
+        .max_w(Tokens::CONTENT_MAX_W)
         .min_w_0()
         .min_h_0()
+        .pb(Tokens::PAGE_PAD_Y)
         .overflow_y_scroll()
         .flex()
         .flex_col()
-        .gap(px(14.0))
+        .gap(Tokens::GAP_MD)
         .when(is_running, |el| {
             el.child(render_cold_edit_bar(dirty, theme, t, cx))
         })
@@ -2115,16 +2131,16 @@ fn render_overview_tab(
                 ))
             },
         )
-        // Core spec & boot SoftPanel
+        // Core spec & boot SettingsList
         .child(
-            soft_panel(theme)
-                .child(field_row(
+            settings_list(theme)
+                .child(settings_row(
                     t.t("dashboard.field_iso_media").to_string(),
                     iso_display,
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(6.0))
+                        .gap(Tokens::GAP_SM)
                         .child(button(
                             "ov-pick-iso",
                             t.t("dashboard.select_iso").to_string(),
@@ -2148,21 +2164,11 @@ fn render_overview_tab(
                     false,
                     theme,
                 ))
-                .child(field_row(
+                .child(settings_row(
                     t.t("dashboard.field_boot_order").to_string(),
-                    match effective.boot_order {
-                        BootOrder::DiskThenIso => t.t("dashboard.boot_disk_first").to_string(),
-                        BootOrder::IsoThenDisk => t.t("dashboard.boot_iso_first").to_string(),
-                        BootOrder::BootMenu => t.t("dashboard.boot_menu").to_string(),
-                    },
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(4.0))
-                        .p(px(2.0))
-                        .rounded(Tokens::RADIUS_CONTROL)
-                        .bg(theme.control_bg)
-                        .child(segmented_option(
+                    String::new(),
+                    seg_inline(theme)
+                        .child(seg_inline_option(
                             "boot-disk-iso",
                             t.t("dashboard.boot_disk_first").to_string(),
                             effective.boot_order == BootOrder::DiskThenIso,
@@ -2174,7 +2180,7 @@ fn render_overview_tab(
                                 );
                             }),
                         ))
-                        .child(segmented_option(
+                        .child(seg_inline_option(
                             "boot-iso-disk",
                             t.t("dashboard.boot_iso_first").to_string(),
                             effective.boot_order == BootOrder::IsoThenDisk,
@@ -2186,7 +2192,7 @@ fn render_overview_tab(
                                 );
                             }),
                         ))
-                        .child(segmented_option(
+                        .child(seg_inline_option(
                             "boot-menu",
                             t.t("dashboard.boot_menu").to_string(),
                             effective.boot_order == BootOrder::BootMenu,
@@ -2201,59 +2207,67 @@ fn render_overview_tab(
                     false,
                     theme,
                 ))
-                .child(field_row(
-                    t.t("dashboard.field_accelerator").to_string(),
-                    format!(
-                        "{} · {} · {}",
-                        resolution
-                            .plan
-                            .accelerator
-                            .qemu_flag()
-                            .unwrap_or("tcg")
-                            .to_uppercase(),
-                        vm.architecture.label(),
-                        if vm.auto_guest_resolution {
-                            t.t("settings.guest_res_auto_short").to_string()
-                        } else {
-                            vm.guest_resolution.label()
-                        }
-                    ),
+                .child(
                     div()
                         .flex()
-                        .items_center()
-                        .flex_wrap()
-                        .gap(px(4.0))
-                        .p(px(2.0))
-                        .rounded(Tokens::RADIUS_CONTROL)
-                        .bg(theme.control_bg)
-                        .children(
-                            [
-                                (AcceleratorKind::Auto, "acc-auto", "Auto"),
-                                (AcceleratorKind::Whpx, "acc-whpx", "WHPX"),
-                                (AcceleratorKind::Kvm, "acc-kvm", "KVM"),
-                                (AcceleratorKind::Hvf, "acc-hvf", "HVF"),
-                                (AcceleratorKind::Tcg, "acc-tcg", "TCG"),
-                            ]
-                            .into_iter()
-                            .map(|(acc, id, label)| {
-                                segmented_option(
-                                    id,
-                                    label,
-                                    effective.accelerator == acc,
-                                    theme,
-                                    on_app(cx, move |this, cx| {
-                                        this.apply_tactile_hardware_edit(
-                                            move |d| d.accelerator = acc,
-                                            cx,
-                                        );
-                                    }),
-                                )
-                            }),
-                        ),
-                    false,
-                    theme,
-                ))
-                .child(field_row(
+                        .flex_col()
+                        .child(settings_row(
+                            t.t("dashboard.field_accelerator").to_string(),
+                            format!(
+                                "{} · {}",
+                                resolution
+                                    .plan
+                                    .accelerator
+                                    .qemu_flag()
+                                    .unwrap_or("tcg")
+                                    .to_uppercase(),
+                                vm.architecture.label(),
+                            ),
+                            dropdown_trigger(
+                                "ov-accel-dropdown",
+                                accel_display(effective.accelerator, t),
+                                app.overview_accel_dropdown_open,
+                                false,
+                                theme,
+                                on_app(cx, |this, cx| this.toggle_overview_accel_dropdown(cx)),
+                            ),
+                            false,
+                            theme,
+                        ))
+                        .when(app.overview_accel_dropdown_open, |d| {
+                            d.child(
+                                div()
+                                    .px(px(14.0))
+                                    .py(px(8.0))
+                                    .bg(theme.control_bg)
+                                    .border_t_1()
+                                    .border_b_1()
+                                    .border_color(theme.border_subtle)
+                                    .flex()
+                                    .flex_col()
+                                    .gap(Tokens::GAP_XS)
+                                    .children(AcceleratorKind::ALL.into_iter().map(|acc| {
+                                        dropdown_option(
+                                            SharedString::from(format!("ov-acc-{acc:?}")),
+                                            accel_display(acc, t),
+                                            "",
+                                            effective.accelerator == acc,
+                                            theme,
+                                            on_app(cx, move |this, cx| {
+                                                this.apply_tactile_hardware_edit(
+                                                    move |d| d.accelerator = acc,
+                                                    cx,
+                                                );
+                                                if this.overview_accel_dropdown_open {
+                                                    this.toggle_overview_accel_dropdown(cx);
+                                                }
+                                            }),
+                                        )
+                                    })),
+                            )
+                        }),
+                )
+                .child(settings_row(
                     t.t("dashboard.clipboard_sharing_label").to_string(),
                     t.t("dashboard.clipboard_sharing_desc").to_string(),
                     tactile_switch(
@@ -2271,7 +2285,7 @@ fn render_overview_tab(
                     false,
                     theme,
                 ))
-                .child(field_row(
+                .child(settings_row(
                     t.t("dashboard.vm_directory").to_string(),
                     vm.disk_path
                         .parent()
@@ -2296,9 +2310,9 @@ fn render_overview_tab(
         )
         // Lifecycle & danger actions (Force Stop, Delete VM)
         .child(
-            soft_panel(theme)
+            settings_list(theme)
                 .when(is_running, |el| {
-                    el.child(field_row(
+                    el.child(settings_row(
                         t.t("dashboard.force_stop_vm").to_string(),
                         t.t("dashboard.force_stop_hint").to_string(),
                         button(
@@ -2316,14 +2330,14 @@ fn render_overview_tab(
                         theme,
                     ))
                 })
-                .child(field_row(
+                .child(settings_row(
                     t.t("dashboard.delete_vm").to_string(),
                     t.t("dashboard.delete_vm_hint").to_string(),
                     if confirming_delete {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(6.0))
+                            .gap(Tokens::GAP_SM)
                             .child(button(
                                 "ov-del-confirm",
                                 t.t("dashboard.confirm_delete").to_string(),
@@ -2393,20 +2407,15 @@ fn render_advanced_stage(
         .min_h_0()
         .flex()
         .flex_col()
-        .gap(px(14.0))
+        .gap(Tokens::GAP_MD)
         // Segmented tab bar
         .child(
-            div().flex_shrink_0().flex().items_center().child(
-                div()
-                    .p(px(3.0))
-                    .rounded(px(9.0))
-                    .bg(theme.control_bg)
-                    .border_1()
-                    .border_color(theme.border_subtle)
-                    .flex()
-                    .items_center()
-                    .gap(px(3.0))
-                    .children(tabs.into_iter().map(|(tab, label)| {
+            div()
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .child(
+                    tab_bar(theme).children(tabs.into_iter().map(|(tab, label)| {
                         let active = app.active_vm_tab == tab;
                         segmented_option(
                             SharedString::from(format!("adv-tab-{tab:?}")),
@@ -2416,7 +2425,7 @@ fn render_advanced_stage(
                             on_app(cx, move |this, cx| this.set_vm_tab(tab, cx)),
                         )
                     })),
-            ),
+                ),
         )
         // Active tab body
         .child(match app.active_vm_tab {
@@ -2502,7 +2511,7 @@ pub fn render_dashboard(
         .pr(px(10.0))
         .flex()
         .flex_col()
-        .gap(px(14.0))
+        .gap(Tokens::GAP_MD)
         // Shared constant-height VM header
         .child(render_vm_header(app, &vm, &resolution, theme, cx))
         // Inline delete confirmation bar in Simple Mode
@@ -2516,25 +2525,25 @@ pub fn render_dashboard(
                         .flex_shrink_0()
                         .px(px(12.0))
                         .py(px(9.0))
-                        .rounded(Tokens::RADIUS_CONTROL)
+                        .rounded(Tokens::RADIUS_MD)
                         .bg(theme.danger_subtle)
                         .border_1()
                         .border_color(theme.danger.opacity(0.35))
                         .flex()
                         .items_center()
                         .justify_between()
-                        .gap(px(12.0))
+                        .gap(Tokens::GAP_MD)
                         .child(
                             div()
                                 .flex()
                                 .items_center()
-                                .gap(px(8.0))
+                                .gap(Tokens::GAP_SM)
                                 .flex_1()
                                 .min_w_0()
                                 .child(icon("icons/trash.svg", px(14.0), theme.danger))
                                 .child(
                                     div()
-                                        .text_size(px(12.0))
+                                        .text_size(Tokens::TEXT_SM)
                                         .text_color(theme.text_primary)
                                         .truncate()
                                         .min_w_0()
@@ -2545,7 +2554,7 @@ pub fn render_dashboard(
                             div()
                                 .flex()
                                 .items_center()
-                                .gap(px(6.0))
+                                .gap(Tokens::GAP_SM)
                                 .flex_shrink_0()
                                 .child(button(
                                     "simple-del-confirm",

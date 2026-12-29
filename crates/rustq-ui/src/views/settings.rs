@@ -8,7 +8,7 @@ use crate::app::{RustQApp, SettingsTab};
 use crate::components::{
     ButtonVariant, Tone, banner, compact_button, dropdown_option, dropdown_trigger,
     numeric_stepper, on_app, page_header, seg_inline, seg_inline_option, segmented_option,
-    settings_list, settings_row, tactile_switch,
+    settings_list, settings_row, tab_bar, tactile_switch,
 };
 use crate::theme::{ThemePalette, Tokens};
 
@@ -38,16 +38,17 @@ pub fn render_settings(
     div()
         .flex()
         .flex_col()
-        .gap(px(16.0))
-        .p(px(24.0))
-        .max_w(px(880.0))
+        .gap(Tokens::GAP_LG)
+        .px(Tokens::PAGE_PAD_X)
+        .py(Tokens::PAGE_PAD_Y)
+        .max_w(Tokens::CONTENT_MAX_W)
         .w_full()
         .child(
             div()
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(16.0))
+                .gap(Tokens::GAP_LG)
                 .child(page_header(
                     t.t("settings.title").to_string(),
                     t.t("settings.subtitle").to_string(),
@@ -57,7 +58,7 @@ pub fn render_settings(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap(Tokens::GAP_SM)
                         .child(compact_button(
                             "settings-reset",
                             t.t("ui.settings_reset").to_string(),
@@ -113,51 +114,45 @@ pub fn render_settings(
             },
         )
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(4.0))
-                .p(px(3.0))
-                .rounded(Tokens::RADIUS_CONTROL)
-                .bg(theme.control_bg)
-                .border_1()
-                .border_color(theme.border)
-                .child(segmented_option(
-                    "settings-tab-general",
-                    t.t("ui.settings_tab_general").to_string(),
-                    active_tab == SettingsTab::General,
-                    theme,
-                    on_app(cx, |this, cx| {
-                        this.set_settings_tab(SettingsTab::General, cx);
-                    }),
-                ))
-                .child(segmented_option(
-                    "settings-tab-engine",
-                    t.t("ui.settings_tab_engine").to_string(),
-                    active_tab == SettingsTab::EnginePaths,
-                    theme,
-                    on_app(cx, |this, cx| {
-                        this.set_settings_tab(SettingsTab::EnginePaths, cx);
-                    }),
-                ))
-                .child(segmented_option(
-                    "settings-tab-compat",
-                    t.t("ui.settings_tab_compat").to_string(),
-                    active_tab == SettingsTab::Compatibility,
-                    theme,
-                    on_app(cx, |this, cx| {
-                        this.set_settings_tab(SettingsTab::Compatibility, cx);
-                    }),
-                ))
-                .child(segmented_option(
-                    "settings-tab-defaults",
-                    t.t("ui.settings_tab_defaults").to_string(),
-                    active_tab == SettingsTab::Defaults,
-                    theme,
-                    on_app(cx, |this, cx| {
-                        this.set_settings_tab(SettingsTab::Defaults, cx);
-                    }),
-                )),
+            div().flex_shrink_0().flex().items_center().child(
+                tab_bar(theme)
+                    .child(segmented_option(
+                        "settings-tab-general",
+                        t.t("ui.settings_tab_general").to_string(),
+                        active_tab == SettingsTab::General,
+                        theme,
+                        on_app(cx, |this, cx| {
+                            this.set_settings_tab(SettingsTab::General, cx);
+                        }),
+                    ))
+                    .child(segmented_option(
+                        "settings-tab-engine",
+                        t.t("ui.settings_tab_engine").to_string(),
+                        active_tab == SettingsTab::EnginePaths,
+                        theme,
+                        on_app(cx, |this, cx| {
+                            this.set_settings_tab(SettingsTab::EnginePaths, cx);
+                        }),
+                    ))
+                    .child(segmented_option(
+                        "settings-tab-compat",
+                        t.t("ui.settings_tab_compat").to_string(),
+                        active_tab == SettingsTab::Compatibility,
+                        theme,
+                        on_app(cx, |this, cx| {
+                            this.set_settings_tab(SettingsTab::Compatibility, cx);
+                        }),
+                    ))
+                    .child(segmented_option(
+                        "settings-tab-defaults",
+                        t.t("ui.settings_tab_defaults").to_string(),
+                        active_tab == SettingsTab::Defaults,
+                        theme,
+                        on_app(cx, |this, cx| {
+                            this.set_settings_tab(SettingsTab::Defaults, cx);
+                        }),
+                    )),
+            ),
         )
         .child(match active_tab {
             SettingsTab::General => render_general_tab(app, theme, cx).into_any_element(),
@@ -313,7 +308,7 @@ fn render_general_tab(
                             .border_color(theme.border_subtle)
                             .flex()
                             .flex_col()
-                            .gap(px(4.0))
+                            .gap(Tokens::GAP_XS)
                             .child({
                                 let ent_auto = entity.clone();
                                 dropdown_option(
@@ -438,7 +433,7 @@ fn render_engine_paths_tab(
             div()
                 .flex()
                 .items_center()
-                .gap(px(6.0))
+                .gap(Tokens::GAP_SM)
                 .child(compact_button(
                     "settings-pick-qemu",
                     t.t("ui.settings_select_dir").to_string(),
@@ -498,22 +493,6 @@ fn render_compatibility_tab(
 ) -> impl IntoElement {
     let t = &app.translator;
     let draft = &app.draft_settings;
-    let layers = if app.kb_status.loaded_layers.is_empty() {
-        t.t("settings.kb_layer_embedded").to_string()
-    } else {
-        app.kb_status
-            .loaded_layers
-            .iter()
-            .map(|layer| {
-                if layer == "embedded" {
-                    t.t("settings.kb_layer_embedded")
-                } else {
-                    layer.as_str()
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
 
     settings_list(theme)
         .child(settings_row(
@@ -534,14 +513,9 @@ fn render_compatibility_tab(
         .child(settings_row(
             t.t("ui.settings_kb_sync_title").to_string(),
             format!(
-                "{} · {}: {} · {}: v{} · {}: {}",
-                t.t("ui.settings_kb_sync_desc"),
-                t.t("settings.kb_rules_label"),
+                "{} {}",
                 app.kb_status.rule_count,
-                t.t("settings.kb_schema_label"),
-                app.kb_status.schema_version,
-                t.t("settings.kb_layers_label"),
-                layers
+                t.t("settings.kb_rules_label").to_lowercase()
             ),
             compact_button(
                 "settings-kb-sync",
@@ -700,7 +674,7 @@ fn render_defaults_tab(
                             .border_color(theme.border_subtle)
                             .flex()
                             .flex_col()
-                            .gap(px(4.0))
+                            .gap(Tokens::GAP_XS)
                             .children(AcceleratorKind::ALL.into_iter().map(|accel| {
                                 let ent = entity.clone();
                                 dropdown_option(

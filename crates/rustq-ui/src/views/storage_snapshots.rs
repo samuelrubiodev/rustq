@@ -73,12 +73,12 @@ pub fn render_storage_tab(
 
     div()
         .w_full()
-        .max_w(px(760.0))
-        .p(px(4.0))
-        .pb(px(24.0))
+        .max_w(Tokens::CONTENT_MAX_W)
+        .p(Tokens::GAP_XS)
+        .pb(Tokens::PAGE_PAD_Y)
         .flex()
         .flex_col()
-        .gap(px(18.0))
+        .gap(Tokens::GAP_LG)
         .when(is_running, |el| {
             el.child(banner(
                 t.t("dashboard.edit_running_warning").to_string(),
@@ -99,7 +99,7 @@ pub fn render_storage_tab(
         .child(
             div()
                 .w_full()
-                .rounded(px(10.0))
+                .rounded(Tokens::RADIUS_LG)
                 .bg(theme.sidebar_bg)
                 .border_1()
                 .border_color(theme.border)
@@ -110,24 +110,24 @@ pub fn render_storage_tab(
                         .p(px(16.0))
                         .flex()
                         .flex_col()
-                        .gap(px(12.0))
+                        .gap(Tokens::GAP_MD)
                         .child(
                             div()
                                 .flex()
                                 .items_center()
                                 .justify_between()
-                                .gap(px(12.0))
+                                .gap(Tokens::GAP_MD)
                                 .child(
                                     div()
                                         .flex()
                                         .items_center()
-                                        .gap(px(12.0))
+                                        .gap(Tokens::GAP_MD)
                                         .flex_1()
                                         .min_w_0()
                                         .child(
                                             div()
                                                 .size(px(34.0))
-                                                .rounded(Tokens::RADIUS_CONTROL)
+                                                .rounded(Tokens::RADIUS_MD)
                                                 .bg(theme.control_bg)
                                                 .flex()
                                                 .items_center()
@@ -143,18 +143,18 @@ pub fn render_storage_tab(
                                             div()
                                                 .flex()
                                                 .flex_col()
-                                                .gap(px(2.0))
+                                                .gap(Tokens::GAP_2XS)
                                                 .flex_1()
                                                 .min_w_0()
                                                 .child(
                                                     div()
                                                         .flex()
                                                         .items_center()
-                                                        .gap(px(8.0))
+                                                        .gap(Tokens::GAP_SM)
                                                         .min_w_0()
                                                         .child(
                                                             div()
-                                                                .text_size(px(13.5))
+                                                                .text_size(Tokens::TEXT_SM)
                                                                 .font_weight(FontWeight::SEMIBOLD)
                                                                 .text_color(theme.text_primary)
                                                                 .child(
@@ -170,7 +170,7 @@ pub fn render_storage_tab(
                                                 )
                                                 .child(
                                                     div()
-                                                        .text_xs()
+                                                        .text_size(Tokens::TEXT_XS)
                                                         .text_color(theme.text_secondary)
                                                         .min_w_0()
                                                         .truncate()
@@ -182,7 +182,7 @@ pub fn render_storage_tab(
                                     div()
                                         .flex()
                                         .items_center()
-                                        .gap(px(6.0))
+                                        .gap(Tokens::GAP_SM)
                                         .flex_shrink_0()
                                         .when(!is_running, |row| {
                                             row.child(compact_button(
@@ -231,9 +231,9 @@ pub fn render_storage_tab(
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap(px(6.0))
+                                    .gap(Tokens::GAP_SM)
                                     .min_w_0()
-                                    .text_size(px(11.0))
+                                    .text_size(Tokens::TEXT_XS)
                                     .text_color(theme.text_muted)
                                     .child(
                                         div()
@@ -248,12 +248,12 @@ pub fn render_storage_tab(
                                 .flex()
                                 .items_center()
                                 .justify_between()
-                                .gap(px(10.0))
+                                .gap(Tokens::GAP_MD)
                                 .child(
                                     div()
                                         .flex_1()
                                         .min_w_0()
-                                        .text_size(px(11.0))
+                                        .text_size(Tokens::TEXT_XS)
                                         .text_color(theme.text_muted)
                                         .truncate()
                                         .child(disk_path_str),
@@ -262,7 +262,7 @@ pub fn render_storage_tab(
                                     div()
                                         .flex()
                                         .items_center()
-                                        .gap(px(4.0))
+                                        .gap(Tokens::GAP_XS)
                                         .flex_shrink_0()
                                         .child(compact_button(
                                             "storage-open-folder",
@@ -301,24 +301,24 @@ pub fn render_storage_tab(
                                 .flex()
                                 .items_center()
                                 .justify_between()
-                                .gap(px(12.0))
+                                .gap(Tokens::GAP_MD)
                                 .child(
                                     div()
                                         .flex()
                                         .flex_col()
-                                        .gap(px(2.0))
+                                        .gap(Tokens::GAP_2XS)
                                         .flex_1()
                                         .min_w_0()
                                         .child(
                                             div()
-                                                .text_xs()
+                                                .text_size(Tokens::TEXT_SM)
                                                 .font_weight(FontWeight::MEDIUM)
                                                 .text_color(theme.text_primary)
                                                 .child(t.t("ui.storage_expand_label").to_string()),
                                         )
                                         .child(
                                             div()
-                                                .text_size(px(11.0))
+                                                .text_size(Tokens::TEXT_XS)
                                                 .text_color(theme.text_muted)
                                                 .child(
                                                     t.t("dashboard.resize_guest_warning")
@@ -330,7 +330,7 @@ pub fn render_storage_tab(
                                     div()
                                         .flex()
                                         .items_center()
-                                        .gap(px(8.0))
+                                        .gap(Tokens::GAP_SM)
                                         .flex_shrink_0()
                                         .child(
                                             div().w(px(96.0)).child(app.resize_disk_input.clone()),
@@ -365,13 +365,13 @@ pub fn render_storage_tab(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(8.0))
+                .gap(Tokens::GAP_SM)
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .justify_between()
-                        .gap(px(10.0))
+                        .gap(Tokens::GAP_MD)
                         .child(section_kicker(
                             t.t("ui.storage_secondary_kicker").to_string(),
                             theme,
@@ -403,10 +403,10 @@ pub fn render_storage_tab(
                                         .flex()
                                         .items_center()
                                         .justify_between()
-                                        .gap(px(12.0))
+                                        .gap(Tokens::GAP_MD)
                                         .child(
                                             div()
-                                                .text_xs()
+                                                .text_size(Tokens::TEXT_SM)
                                                 .font_weight(FontWeight::MEDIUM)
                                                 .text_color(theme.text_primary)
                                                 .child(t.t("ui.storage_add_disk_size").to_string()),
@@ -415,7 +415,7 @@ pub fn render_storage_tab(
                                             div()
                                                 .flex()
                                                 .items_center()
-                                                .gap(px(8.0))
+                                                .gap(Tokens::GAP_SM)
                                                 .flex_shrink_0()
                                                 .child(
                                                     div()
@@ -450,7 +450,7 @@ pub fn render_storage_tab(
                             div()
                                 .px(px(16.0))
                                 .py(px(12.0))
-                                .text_xs()
+                                .text_size(Tokens::TEXT_SM)
                                 .text_color(theme.text_muted)
                                 .child(t.t("ui.storage_no_secondary").to_string())
                                 .into_any_element()
@@ -476,12 +476,12 @@ pub fn render_storage_tab(
                                         .flex()
                                         .items_center()
                                         .justify_between()
-                                        .gap(px(12.0))
+                                        .gap(Tokens::GAP_MD)
                                         .child(
                                             div()
                                                 .flex()
                                                 .items_center()
-                                                .gap(px(8.0))
+                                                .gap(Tokens::GAP_SM)
                                                 .flex_1()
                                                 .min_w_0()
                                                 .child(icon(
@@ -491,7 +491,7 @@ pub fn render_storage_tab(
                                                 ))
                                                 .child(
                                                     div()
-                                                        .text_xs()
+                                                        .text_size(Tokens::TEXT_SM)
                                                         .font_weight(FontWeight::MEDIUM)
                                                         .text_color(theme.text_primary)
                                                         .min_w_0()
@@ -532,7 +532,7 @@ pub fn render_storage_tab(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(8.0))
+                .gap(Tokens::GAP_SM)
                 .child(section_kicker(
                     t.t("ui.storage_optical_kicker").to_string(),
                     theme,
@@ -545,12 +545,12 @@ pub fn render_storage_tab(
                             .flex()
                             .items_center()
                             .justify_between()
-                            .gap(px(12.0))
+                            .gap(Tokens::GAP_MD)
                             .child(
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap(px(10.0))
+                                    .gap(Tokens::GAP_MD)
                                     .flex_1()
                                     .min_w_0()
                                     .child(icon(
@@ -566,12 +566,12 @@ pub fn render_storage_tab(
                                         div()
                                             .flex()
                                             .flex_col()
-                                            .gap(px(2.0))
+                                            .gap(Tokens::GAP_2XS)
                                             .flex_1()
                                             .min_w_0()
                                             .child(
                                                 div()
-                                                    .text_size(px(13.0))
+                                                    .text_size(Tokens::TEXT_SM)
                                                     .font_weight(FontWeight::MEDIUM)
                                                     .text_color(theme.text_primary)
                                                     .min_w_0()
@@ -587,7 +587,7 @@ pub fn render_storage_tab(
                                     div()
                                         .flex()
                                         .items_center()
-                                        .gap(px(6.0))
+                                        .gap(Tokens::GAP_SM)
                                         .flex_shrink_0()
                                         .when(iso_mounted, |btns| {
                                             btns.child(compact_button(
@@ -647,12 +647,12 @@ pub fn render_snapshots_tab(
 
     div()
         .w_full()
-        .max_w(px(760.0))
-        .p(px(4.0))
-        .pb(px(24.0))
+        .max_w(Tokens::CONTENT_MAX_W)
+        .p(Tokens::GAP_XS)
+        .pb(Tokens::PAGE_PAD_Y)
         .flex()
         .flex_col()
-        .gap(px(14.0))
+        .gap(Tokens::GAP_MD)
         .when(!is_qcow2, |el| {
             el.child(banner(
                 t.t("dashboard.snapshots_raw_warning").to_string(),
@@ -683,12 +683,12 @@ pub fn render_snapshots_tab(
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(12.0))
+                .gap(Tokens::GAP_MD)
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap(Tokens::GAP_SM)
                         .child(section_kicker(
                             t.t("ui.snapshots_kicker").to_string(),
                             theme,
@@ -699,7 +699,7 @@ pub fn render_snapshots_tab(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(6.0))
+                        .gap(Tokens::GAP_SM)
                         .flex_shrink_0()
                         .when(can_mutate, |row| {
                             row.child(compact_button(
@@ -737,7 +737,7 @@ pub fn render_snapshots_tab(
                                 .w_full()
                                 .flex()
                                 .items_center()
-                                .gap(px(8.0))
+                                .gap(Tokens::GAP_SM)
                                 .child(
                                     div()
                                         .flex_1()
@@ -771,7 +771,7 @@ pub fn render_snapshots_tab(
                     div()
                         .px(px(16.0))
                         .py(px(16.0))
-                        .text_xs()
+                        .text_size(Tokens::TEXT_SM)
                         .text_color(theme.text_muted)
                         .child(t.t("ui.snapshots_empty").to_string())
                         .into_any_element()
@@ -797,12 +797,12 @@ pub fn render_snapshots_tab(
                                         .flex()
                                         .items_center()
                                         .justify_between()
-                                        .gap(px(12.0))
+                                        .gap(Tokens::GAP_MD)
                                         .child(
                                             div()
                                                 .flex()
                                                 .items_center()
-                                                .gap(px(12.0))
+                                                .gap(Tokens::GAP_MD)
                                                 .flex_1()
                                                 .min_w_0()
                                                 // 8x8 timeline dot (filled accent for latest, hollow for older)
@@ -824,18 +824,18 @@ pub fn render_snapshots_tab(
                                                     div()
                                                         .flex()
                                                         .flex_col()
-                                                        .gap(px(2.0))
+                                                        .gap(Tokens::GAP_2XS)
                                                         .flex_1()
                                                         .min_w_0()
                                                         .child(
                                                             div()
                                                                 .flex()
                                                                 .items_center()
-                                                                .gap(px(8.0))
+                                                                .gap(Tokens::GAP_SM)
                                                                 .min_w_0()
                                                                 .child(
                                                                     div()
-                                                                        .text_xs()
+                                                                        .text_size(Tokens::TEXT_SM)
                                                                         .font_weight(
                                                                             FontWeight::SEMIBOLD,
                                                                         )
@@ -857,56 +857,70 @@ pub fn render_snapshots_tab(
                                                         )
                                                         .child(
                                                             div()
-                                                                .text_size(px(11.0))
+                                                                .text_size(Tokens::TEXT_XS)
                                                                 .text_color(theme.text_muted)
                                                                 .min_w_0()
                                                                 .truncate()
-                                                                .child(format!(
-                                                                    "{} · {}",
-                                                                    snap.date, snap.vm_size
-                                                                )),
+                                                                .child(snap.date.clone()),
                                                         ),
                                                 ),
                                         )
-                                        .when(can_mutate, |row| {
-                                            row.child(
-                                                div()
-                                                    .flex()
-                                                    .items_center()
-                                                    .gap(px(6.0))
-                                                    .flex_shrink_0()
-                                                    .child(compact_button(
-                                                        SharedString::from(format!(
-                                                            "snap-restore-{idx}"
-                                                        )),
-                                                        t.t("ui.snapshots_restore").to_string(),
-                                                        Some("icons/refresh-cw.svg"),
-                                                        ButtonVariant::Secondary,
-                                                        theme,
-                                                        on_app(cx, move |this, cx| {
-                                                            this.restore_snapshot(
-                                                                tag_restore.clone(),
-                                                                cx,
-                                                            );
-                                                        }),
-                                                    ))
-                                                    .child(compact_button(
-                                                        SharedString::from(format!(
-                                                            "snap-delete-{idx}"
-                                                        )),
-                                                        t.t("ui.snapshots_delete").to_string(),
-                                                        Some("icons/trash.svg"),
-                                                        ButtonVariant::DangerGhost,
-                                                        theme,
-                                                        on_app(cx, move |this, cx| {
-                                                            this.delete_snapshot(
-                                                                tag_delete.clone(),
-                                                                cx,
-                                                            );
-                                                        }),
-                                                    )),
-                                            )
-                                        })
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(Tokens::GAP_MD)
+                                                .flex_shrink_0()
+                                                .child(
+                                                    div()
+                                                        .text_size(Tokens::TEXT_XS)
+                                                        .text_color(theme.text_muted)
+                                                        .text_right()
+                                                        .min_w(px(56.0))
+                                                        .child(snap.vm_size.clone()),
+                                                )
+                                                .when(can_mutate, |row| {
+                                                    row.child(
+                                                        div()
+                                                            .flex()
+                                                            .items_center()
+                                                            .gap(Tokens::GAP_SM)
+                                                            .flex_shrink_0()
+                                                            .child(compact_button(
+                                                                SharedString::from(format!(
+                                                                    "snap-restore-{idx}"
+                                                                )),
+                                                                t.t("ui.snapshots_restore")
+                                                                    .to_string(),
+                                                                Some("icons/refresh-cw.svg"),
+                                                                ButtonVariant::Secondary,
+                                                                theme,
+                                                                on_app(cx, move |this, cx| {
+                                                                    this.restore_snapshot(
+                                                                        tag_restore.clone(),
+                                                                        cx,
+                                                                    );
+                                                                }),
+                                                            ))
+                                                            .child(compact_button(
+                                                                SharedString::from(format!(
+                                                                    "snap-delete-{idx}"
+                                                                )),
+                                                                t.t("ui.snapshots_delete")
+                                                                    .to_string(),
+                                                                Some("icons/trash.svg"),
+                                                                ButtonVariant::DangerGhost,
+                                                                theme,
+                                                                on_app(cx, move |this, cx| {
+                                                                    this.delete_snapshot(
+                                                                        tag_delete.clone(),
+                                                                        cx,
+                                                                    );
+                                                                }),
+                                                            )),
+                                                    )
+                                                }),
+                                        )
                                 }),
                         )
                         .into_any_element()

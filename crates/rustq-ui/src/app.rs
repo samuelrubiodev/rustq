@@ -249,6 +249,7 @@ pub struct RustQApp {
     pub storage_add_disk_open: bool,
     pub snapshots_new_open: bool,
     pub net_add_rule_open: bool,
+    pub overview_accel_dropdown_open: bool,
     pub adv_cpu_dropdown_open: bool,
     pub net_nic_dropdown_open: bool,
     pub settings_res_dropdown_open: bool,
@@ -623,6 +624,7 @@ impl RustQApp {
             storage_add_disk_open: false,
             snapshots_new_open: false,
             net_add_rule_open: false,
+            overview_accel_dropdown_open: false,
             adv_cpu_dropdown_open: false,
             net_nic_dropdown_open: false,
             settings_res_dropdown_open: false,
@@ -899,6 +901,7 @@ impl RustQApp {
             self.storage_add_disk_open = false;
             self.snapshots_new_open = false;
             self.net_add_rule_open = false;
+            self.overview_accel_dropdown_open = false;
             self.adv_cpu_dropdown_open = false;
             self.net_nic_dropdown_open = false;
             self.dashboard_notice = None;
@@ -932,6 +935,7 @@ impl RustQApp {
         self.storage_add_disk_open = false;
         self.snapshots_new_open = false;
         self.net_add_rule_open = false;
+        self.overview_accel_dropdown_open = false;
         self.adv_cpu_dropdown_open = false;
         self.net_nic_dropdown_open = false;
         if matches!(tab, VmDetailTab::Hardware | VmDetailTab::Storage) {
@@ -1021,6 +1025,7 @@ impl RustQApp {
         let any_open = self.compat_popover_open
             || self.quick_specs_popover_open
             || had_display_menu
+            || self.overview_accel_dropdown_open
             || self.adv_cpu_dropdown_open
             || self.net_nic_dropdown_open
             || self.settings_res_dropdown_open
@@ -1034,6 +1039,7 @@ impl RustQApp {
             if had_display_menu && !self.top_menu_hovered {
                 self.schedule_top_menu_hide(cx);
             }
+            self.overview_accel_dropdown_open = false;
             self.adv_cpu_dropdown_open = false;
             self.net_nic_dropdown_open = false;
             self.settings_res_dropdown_open = false;
@@ -1089,6 +1095,11 @@ impl RustQApp {
 
     pub fn toggle_net_add_rule(&mut self, cx: &mut Context<Self>) {
         self.net_add_rule_open = !self.net_add_rule_open;
+        cx.notify();
+    }
+
+    pub fn toggle_overview_accel_dropdown(&mut self, cx: &mut Context<Self>) {
+        self.overview_accel_dropdown_open = !self.overview_accel_dropdown_open;
         cx.notify();
     }
 

@@ -309,7 +309,7 @@ impl Render for PopoutDisplayWindow {
         let left = div()
             .flex()
             .items_center()
-            .gap(px(6.0))
+            .gap(Tokens::GAP_SM)
             .min_w_0()
             .child(
                 div()
@@ -320,7 +320,7 @@ impl Render for PopoutDisplayWindow {
             )
             .child(
                 div()
-                    .text_size(px(12.5))
+                    .text_size(Tokens::TEXT_SM)
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(theme.text_primary)
                     .truncate()
@@ -330,7 +330,7 @@ impl Render for PopoutDisplayWindow {
         let right = div()
             .flex()
             .items_center()
-            .gap(px(4.0))
+            .gap(Tokens::GAP_XS)
             .child(display_toolbar_button(
                 "popout-display-pause",
                 if is_paused {

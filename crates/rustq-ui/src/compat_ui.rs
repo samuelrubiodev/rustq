@@ -350,13 +350,13 @@ pub fn render_os_summary_row(
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(12.0))
+                .gap(Tokens::GAP_MD)
                 .py(px(7.0))
                 .border_b_1()
                 .border_color(theme.border_subtle)
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(Tokens::TEXT_SM)
                         .text_color(theme.text_muted)
                         .flex_shrink_0()
                         .child(t.t("compat.os_label").to_string()),
@@ -365,11 +365,11 @@ pub fn render_os_summary_row(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(6.0))
+                        .gap(Tokens::GAP_SM)
                         .min_w_0()
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(Tokens::TEXT_SM)
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(theme.text_primary)
                                 .min_w_0()
@@ -435,7 +435,7 @@ pub fn render_os_summary_row(
                     .border_color(theme.border_subtle)
                     .flex()
                     .flex_col()
-                    .gap(px(5.0))
+                    .gap(Tokens::GAP_XS)
                     .when_some(edition, |card, ed| {
                         card.child(compact_detail_kv(
                             t.t("compat.iso_edition").to_string(),
@@ -505,17 +505,17 @@ fn compact_detail_kv(
         .flex()
         .items_center()
         .justify_between()
-        .gap(px(8.0))
+        .gap(Tokens::GAP_SM)
         .child(
             div()
-                .text_size(px(11.0))
+                .text_size(Tokens::TEXT_XS)
                 .text_color(theme.text_muted)
                 .flex_shrink_0()
                 .child(label),
         )
         .child(
             div()
-                .text_size(px(11.0))
+                .text_size(Tokens::TEXT_XS)
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(value_color)
                 .min_w_0()
@@ -619,7 +619,7 @@ pub fn render_preflight_banner(
             .border_color(border)
             .flex()
             .flex_col()
-            .gap(px(8.0))
+            .gap(Tokens::GAP_SM)
             .child(
                 div()
                     .w_full()
@@ -627,18 +627,18 @@ pub fn render_preflight_banner(
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(8.0))
+                    .gap(Tokens::GAP_SM)
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(7.0))
+                            .gap(Tokens::GAP_SM)
                             .flex_1()
                             .min_w_0()
                             .child(icon(icon_path, px(13.0), accent_fg))
                             .child(
                                 div()
-                                    .text_xs()
+                                    .text_size(Tokens::TEXT_SM)
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(theme.text_primary)
                                     .min_w_0()
@@ -649,14 +649,14 @@ pub fn render_preflight_banner(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(6.0))
+                            .gap(Tokens::GAP_SM)
                             .flex_shrink_0()
                             .when(
                                 is_probing && resolution.readiness != LaunchReadiness::Ready,
                                 |row| {
                                     row.child(
                                         div()
-                                            .text_size(px(10.5))
+                                            .text_size(Tokens::TEXT_XS)
                                             .text_color(theme.text_muted)
                                             .child(t.t("compat.probing_qemu").to_string()),
                                     )
@@ -694,7 +694,7 @@ pub fn render_preflight_banner(
                         .border_color(theme.border_subtle)
                         .flex()
                         .flex_col()
-                        .gap(px(4.0))
+                        .gap(Tokens::GAP_XS)
                         .children(visible_diags.into_iter().map(|(sev, msg)| {
                             let bullet_color = match sev {
                                 DiagnosticSeverity::Blocker => theme.danger,
@@ -708,18 +708,18 @@ pub fn render_preflight_banner(
                                 .min_w_0()
                                 .flex()
                                 .items_start()
-                                .gap(px(6.0))
+                                .gap(Tokens::GAP_SM)
                                 .child(
                                     div()
                                         .mt(px(5.0))
                                         .size(px(4.0))
-                                        .rounded(px(999.0))
+                                        .rounded(Tokens::RADIUS_PILL)
                                         .bg(bullet_color)
                                         .flex_shrink_0(),
                                 )
                                 .child(
                                     div()
-                                        .text_xs()
+                                        .text_size(Tokens::TEXT_SM)
                                         .text_color(theme.text_secondary)
                                         .flex_1()
                                         .min_w_0()
@@ -735,7 +735,7 @@ pub fn render_preflight_banner(
                         .pt(px(2.0))
                         .flex()
                         .flex_wrap()
-                        .gap(px(6.0))
+                        .gap(Tokens::GAP_SM)
                         .children(actions.into_iter().enumerate().map(|(idx, action)| {
                             let label = compat_action_label(action, t);
                             let vm_id_for_btn = vm_id.clone();
@@ -810,7 +810,7 @@ pub fn render_diagnosis_and_recovery_card(
             .border_color(theme.border_strong)
             .flex()
             .flex_col()
-            .gap(px(10.0));
+            .gap(Tokens::GAP_MD);
 
         // 1. Diagnosis section
         if let Some(report) = diagnosis {
@@ -846,16 +846,16 @@ pub fn render_diagnosis_and_recovery_card(
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(8.0))
+                    .gap(Tokens::GAP_SM)
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(8.0))
+                            .gap(Tokens::GAP_SM)
                             .child(icon("icons/alert-triangle.svg", px(14.0), cert_fg))
                             .child(
                                 div()
-                                    .text_xs()
+                                    .text_size(Tokens::TEXT_SM)
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(theme.text_primary)
                                     .child(t.t("compat.diag_title").to_string()),
@@ -864,11 +864,11 @@ pub fn render_diagnosis_and_recovery_card(
                                 div()
                                     .px(px(7.0))
                                     .py(px(2.0))
-                                    .rounded(px(999.0))
+                                    .rounded(Tokens::RADIUS_PILL)
                                     .bg(cert_bg)
                                     .border_1()
                                     .border_color(cert_border)
-                                    .text_size(px(10.0))
+                                    .text_size(Tokens::TEXT_XS)
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(cert_fg)
                                     .child(cert_label),
@@ -897,7 +897,7 @@ pub fn render_diagnosis_and_recovery_card(
             if report.causes.is_empty() {
                 inner = inner.child(
                     div()
-                        .text_xs()
+                        .text_size(Tokens::TEXT_SM)
                         .text_color(theme.text_secondary)
                         .child(t.t("compat.diag_unknown_summary").to_string()),
                 );
@@ -909,7 +909,7 @@ pub fn render_diagnosis_and_recovery_card(
                         .border_color(theme.border_subtle)
                         .flex()
                         .flex_col()
-                        .gap(px(5.0))
+                        .gap(Tokens::GAP_XS)
                         .children(report.causes.iter().take(3).map(|cause| {
                             let localized = localize_diagnosed_cause(cause, t);
                             let line = if advanced_mode {
@@ -918,7 +918,7 @@ pub fn render_diagnosis_and_recovery_card(
                                 localized
                             };
                             div()
-                                .text_xs()
+                                .text_size(Tokens::TEXT_SM)
                                 .font_weight(gpui::FontWeight::MEDIUM)
                                 .text_color(theme.text_primary)
                                 .child(line)
@@ -933,7 +933,7 @@ pub fn render_diagnosis_and_recovery_card(
                         .py(px(6.0))
                         .rounded(Tokens::RADIUS_SM)
                         .bg(theme.terminal_bg)
-                        .text_size(px(10.5))
+                        .text_size(Tokens::TEXT_XS)
                         .text_color(theme.text_secondary)
                         .child(last_line.clone()),
                 );
@@ -944,17 +944,17 @@ pub fn render_diagnosis_and_recovery_card(
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(3.0))
+                        .gap(Tokens::GAP_XS)
                         .child(
                             div()
-                                .text_size(px(10.5))
+                                .text_size(Tokens::TEXT_XS)
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(theme.text_muted)
                                 .child(t.t("compat.diag_notes_title").to_string()),
                         )
                         .children(report.investigative_notes.iter().map(|note| {
                             div()
-                                .text_size(px(10.5))
+                                .text_size(Tokens::TEXT_XS)
                                 .text_color(theme.text_muted)
                                 .child(format!("• {note}"))
                         })),
@@ -994,10 +994,10 @@ pub fn render_diagnosis_and_recovery_card(
                     .border_color(theme.border_subtle)
                     .flex()
                     .flex_col()
-                    .gap(px(8.0))
+                    .gap(Tokens::GAP_SM)
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(Tokens::TEXT_SM)
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(trial_fg)
                             .child(format!("{banner_prefix} — {}", trial.candidate_label)),
@@ -1006,7 +1006,7 @@ pub fn render_diagnosis_and_recovery_card(
                         div()
                             .flex()
                             .flex_wrap()
-                            .gap(px(6.0))
+                            .gap(Tokens::GAP_SM)
                             .when(show_commit, |row| {
                                 row.child(button(
                                     SharedString::from(format!("{id_prefix}-rec-commit")),
@@ -1057,10 +1057,10 @@ pub fn render_diagnosis_and_recovery_card(
                     .border_color(theme.border_subtle)
                     .flex()
                     .flex_col()
-                    .gap(px(8.0))
+                    .gap(Tokens::GAP_SM)
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(Tokens::TEXT_SM)
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(theme.text_primary)
                             .child(t.t("compat.recovery_title").to_string()),
@@ -1069,10 +1069,10 @@ pub fn render_diagnosis_and_recovery_card(
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(6.0))
+                            .gap(Tokens::GAP_SM)
                             .child(
                                 div()
-                                    .text_xs()
+                                    .text_size(Tokens::TEXT_SM)
                                     .text_color(theme.text_secondary)
                                     .child(describe_recovery_mutation(&cand.mutation, t)),
                             )
@@ -1080,7 +1080,7 @@ pub fn render_diagnosis_and_recovery_card(
                                 div()
                                     .flex()
                                     .flex_wrap()
-                                    .gap(px(6.0))
+                                    .gap(Tokens::GAP_SM)
                                     .child(button(
                                         SharedString::from(format!("{id_prefix}-rec-try")),
                                         t.t("compat.recovery_try_btn").to_string(),
@@ -1106,10 +1106,10 @@ pub fn render_diagnosis_and_recovery_card(
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(6.0))
+                            .gap(Tokens::GAP_SM)
                             .child(
                                 div()
-                                    .text_xs()
+                                    .text_size(Tokens::TEXT_SM)
                                     .text_color(theme.text_muted)
                                     .child(t.t("compat.recovery_exhausted").to_string()),
                             )
@@ -1152,16 +1152,16 @@ pub fn render_decision_trace_panel(
         .border_color(theme.border)
         .flex()
         .flex_col()
-        .gap(px(10.0))
+        .gap(Tokens::GAP_MD)
         .child(
             div()
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(8.0))
+                .gap(Tokens::GAP_SM)
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(Tokens::TEXT_SM)
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.text_primary)
                         .child(t.t("compat.trace_title").to_string()),
@@ -1194,17 +1194,17 @@ pub fn render_decision_trace_panel(
                     .border_color(theme.border_subtle)
                     .flex()
                     .flex_col()
-                    .gap(px(4.0))
+                    .gap(Tokens::GAP_XS)
                     .child(
                         div()
-                            .text_size(px(10.5))
+                            .text_size(Tokens::TEXT_XS)
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(theme.text_muted)
                             .child(t.t("compat.trace_matched_rules").to_string()),
                     )
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(Tokens::TEXT_SM)
                             .text_color(theme.text_primary)
                             .child(matched),
                     ),
@@ -1213,7 +1213,7 @@ pub fn render_decision_trace_panel(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(8.0))
+                    .gap(Tokens::GAP_SM)
                     .children(trace.axes.iter().map(|axis| {
                         let runner_ups_text = axis
                             .runner_ups
@@ -1236,23 +1236,23 @@ pub fn render_decision_trace_panel(
                             .border_color(theme.border_subtle)
                             .flex()
                             .flex_col()
-                            .gap(px(4.0))
+                            .gap(Tokens::GAP_XS)
                             .child(
                                 div()
                                     .flex()
                                     .items_center()
                                     .justify_between()
-                                    .gap(px(8.0))
+                                    .gap(Tokens::GAP_SM)
                                     .child(
                                         div()
-                                            .text_xs()
+                                            .text_size(Tokens::TEXT_SM)
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(theme.accent)
                                             .child(axis.axis.to_string()),
                                     )
                                     .child(
                                         div()
-                                            .text_xs()
+                                            .text_size(Tokens::TEXT_SM)
                                             .font_weight(gpui::FontWeight::MEDIUM)
                                             .text_color(theme.text_primary)
                                             .child(format!(
@@ -1265,7 +1265,7 @@ pub fn render_decision_trace_panel(
                             .when(!runner_ups_text.is_empty(), |el| {
                                 el.child(
                                     div()
-                                        .text_size(px(10.5))
+                                        .text_size(Tokens::TEXT_XS)
                                         .text_color(theme.text_secondary)
                                         .child(format!(
                                             "{}: {runner_ups_text}",
@@ -1276,7 +1276,7 @@ pub fn render_decision_trace_panel(
                             .when(!rejected_text.is_empty(), |el| {
                                 el.child(
                                     div()
-                                        .text_size(px(10.5))
+                                        .text_size(Tokens::TEXT_XS)
                                         .text_color(theme.text_muted)
                                         .child(format!(
                                             "{}: {rejected_text}",

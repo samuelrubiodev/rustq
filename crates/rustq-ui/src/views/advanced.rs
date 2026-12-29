@@ -11,7 +11,7 @@ use crate::components::{
     on_app, section_kicker, seg_inline, seg_inline_option, settings_list, settings_row,
     settings_row_vertical, tactile_switch, tag,
 };
-use crate::theme::ThemePalette;
+use crate::theme::{ThemePalette, Tokens};
 
 fn build_qemu_preview(app: &RustQApp, vm: &VmSpec) -> String {
     app.preview_command(vm)
@@ -122,12 +122,12 @@ pub fn render_advanced_tab(
 
     div()
         .w_full()
-        .max_w(px(780.0))
-        .p(px(4.0))
-        .pb(px(24.0))
+        .max_w(Tokens::CONTENT_MAX_W)
+        .p(Tokens::GAP_XS)
+        .pb(Tokens::PAGE_PAD_Y)
         .flex()
         .flex_col()
-        .gap(px(16.0))
+        .gap(Tokens::GAP_LG)
         .when(is_running, |el| {
             el.child(banner(
                 t.t("dashboard.adv_tuning_running_locked").to_string(),
@@ -142,25 +142,25 @@ pub fn render_advanced_tab(
                 .w_full()
                 .px(px(14.0))
                 .py(px(10.0))
-                .rounded(px(10.0))
+                .rounded(Tokens::RADIUS_LG)
                 .bg(theme.sidebar_bg)
                 .border_1()
                 .border_color(theme.border)
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(12.0))
+                .gap(Tokens::GAP_MD)
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap(Tokens::GAP_SM)
                         .flex_1()
                         .min_w_0()
                         .child(icon("icons/cpu.svg", px(14.0), theme.text_secondary))
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(Tokens::TEXT_SM)
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.text_primary)
                                 .min_w_0()
@@ -178,7 +178,7 @@ pub fn render_advanced_tab(
                         })
                         .child(
                             div()
-                                .text_size(px(11.0))
+                                .text_size(Tokens::TEXT_XS)
                                 .text_color(theme.text_muted)
                                 .min_w_0()
                                 .truncate()
@@ -246,7 +246,7 @@ pub fn render_advanced_tab(
                                     .border_color(theme.border_subtle)
                                     .flex()
                                     .flex_col()
-                                    .gap(px(2.0))
+                                    .gap(Tokens::GAP_2XS)
                                     .children(CpuModelPreset::ALL.into_iter().map(|preset| {
                                         let label = if preset == CpuModelPreset::Auto {
                                             format!("Auto ({})", plan.cpu.model)
@@ -331,7 +331,7 @@ pub fn render_advanced_tab(
                             div()
                                 .flex()
                                 .items_center()
-                                .gap(px(10.0))
+                                .gap(Tokens::GAP_MD)
                                 .child(if is_windows {
                                     tag(
                                         t.t("ui.adv_hyperv_recommended").to_string(),
@@ -368,23 +368,23 @@ pub fn render_advanced_tab(
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(10.0))
+                        .gap(Tokens::GAP_MD)
                         .when(!extra_args.is_empty(), |col| {
-                            col.child(div().flex().flex_wrap().gap(px(6.0)).children(
+                            col.child(div().flex().flex_wrap().gap(Tokens::GAP_SM).children(
                                 extra_args.iter().enumerate().map(|(idx, arg)| {
                                     let arg_text = arg.clone();
                                     div()
                                         .id(SharedString::from(format!("adv-extra-arg-{idx}")))
                                         .px(px(8.0))
                                         .py(px(3.0))
-                                        .rounded(px(5.0))
+                                        .rounded(Tokens::RADIUS_SM)
                                         .bg(theme.surface)
                                         .border_1()
                                         .border_color(theme.border)
                                         .flex()
                                         .items_center()
-                                        .gap(px(5.0))
-                                        .text_size(px(11.0))
+                                        .gap(Tokens::GAP_XS)
+                                        .text_size(Tokens::TEXT_XS)
                                         .text_color(theme.text_primary)
                                         .when(!is_running, |el| el.cursor_pointer())
                                         .child(arg_text)
@@ -404,7 +404,7 @@ pub fn render_advanced_tab(
                             ))
                         })
                         .when(!is_running, |col| {
-                            col.child(div().flex().flex_wrap().gap(px(6.0)).children(
+                            col.child(div().flex().flex_wrap().gap(Tokens::GAP_SM).children(
                                 quick_fixes.into_iter().map(|(id_slug, key, tokens)| {
                                     let active = has_flag_sequence(&extra_args, tokens);
                                     let owned_tokens: Vec<String> =
@@ -413,7 +413,7 @@ pub fn render_advanced_tab(
                                         .id(SharedString::from(format!("adv-quick-{id_slug}")))
                                         .px(px(9.0))
                                         .py(px(4.0))
-                                        .rounded(px(6.0))
+                                        .rounded(Tokens::RADIUS_SM)
                                         .bg(if active {
                                             theme.accent_subtle
                                         } else {
@@ -425,7 +425,7 @@ pub fn render_advanced_tab(
                                         } else {
                                             theme.border
                                         })
-                                        .text_size(px(11.0))
+                                        .text_size(Tokens::TEXT_XS)
                                         .font_weight(if active {
                                             FontWeight::SEMIBOLD
                                         } else {
@@ -438,7 +438,7 @@ pub fn render_advanced_tab(
                                         })
                                         .flex()
                                         .items_center()
-                                        .gap(px(5.0))
+                                        .gap(Tokens::GAP_XS)
                                         .cursor_pointer()
                                         .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
                                         .child(icon(
@@ -464,7 +464,7 @@ pub fn render_advanced_tab(
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap(px(8.0))
+                                    .gap(Tokens::GAP_SM)
                                     .child(
                                         div().flex_1().min_w_0().child(app.qemu_arg_input.clone()),
                                     )
@@ -488,7 +488,7 @@ pub fn render_advanced_tab(
         .child(
             div()
                 .w_full()
-                .rounded(px(10.0))
+                .rounded(Tokens::RADIUS_LG)
                 .bg(theme.sidebar_bg)
                 .border_1()
                 .border_color(theme.border)
@@ -502,14 +502,14 @@ pub fn render_advanced_tab(
                         .flex()
                         .items_center()
                         .justify_between()
-                        .gap(px(10.0))
+                        .gap(Tokens::GAP_MD)
                         .cursor_pointer()
                         .hover(move |s| s.bg(hover_bg))
                         .child(
                             div()
                                 .flex()
                                 .items_center()
-                                .gap(px(8.0))
+                                .gap(Tokens::GAP_SM)
                                 .child(icon(
                                     if app.show_vm_command {
                                         "icons/chevron-down.svg"
@@ -521,7 +521,7 @@ pub fn render_advanced_tab(
                                 ))
                                 .child(
                                     div()
-                                        .text_xs()
+                                        .text_size(Tokens::TEXT_SM)
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(theme.text_primary)
                                         .child(t.t("ui.adv_cmd_title").to_string()),
@@ -554,7 +554,7 @@ pub fn render_advanced_tab(
                             .bg(theme.terminal_bg)
                             .border_t_1()
                             .border_color(theme.border_subtle)
-                            .text_xs()
+                            .text_size(Tokens::TEXT_XS)
                             .text_color(theme.terminal_fg)
                             .child(cmd),
                     )
@@ -577,7 +577,7 @@ pub fn render_advanced_tab(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(8.0))
+                .gap(Tokens::GAP_SM)
                 .child(section_kicker(
                     t.t("ui.maintenance_kicker").to_string(),
                     theme,
@@ -598,7 +598,7 @@ pub fn render_advanced_tab(
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap(px(8.0))
+                                    .gap(Tokens::GAP_SM)
                                     .child(
                                         div().w(px(180.0)).child(app.clone_vm_name_input.clone()),
                                     )
@@ -624,7 +624,7 @@ pub fn render_advanced_tab(
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap(px(6.0))
+                                    .gap(Tokens::GAP_SM)
                                     .child(compact_button(
                                         "adv-del-confirm",
                                         t.t("dashboard.confirm_delete").to_string(),

@@ -104,14 +104,14 @@ pub fn compat_pill(
         .flex()
         .items_center()
         .flex_shrink_0()
-        .gap(px(6.0))
+        .gap(Tokens::GAP_SM)
         .px(px(8.0))
         .py(px(3.0))
         .rounded(Tokens::RADIUS_PILL)
         .bg(style.bg)
         .border_1()
         .border_color(style.border)
-        .text_size(px(11.5))
+        .text_size(Tokens::TEXT_XS)
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(style.text_fg)
         .cursor_pointer()
@@ -144,14 +144,14 @@ pub fn compat_pill_static(
         .flex()
         .items_center()
         .flex_shrink_0()
-        .gap(px(6.0))
+        .gap(Tokens::GAP_SM)
         .px(px(8.0))
         .py(px(3.0))
         .rounded(Tokens::RADIUS_PILL)
         .bg(style.bg)
         .border_1()
         .border_color(style.border)
-        .text_size(px(11.5))
+        .text_size(Tokens::TEXT_XS)
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(style.text_fg)
         .child(
@@ -164,65 +164,17 @@ pub fn compat_pill_static(
         .child(label.into())
 }
 
-/// Soft surface panel (`bg: sidebar_bg`, `1px` hairline border, `10px` radius) matching `proto-design`.
-pub fn soft_panel(theme: &ThemePalette) -> Div {
-    div()
-        .bg(theme.sidebar_bg)
-        .border_1()
-        .border_color(theme.border)
-        .rounded(Tokens::RADIUS_PANEL)
-        .px(px(16.0))
-        .py(px(14.0))
-        .flex()
-        .flex_col()
-}
-
-/// Flat 2-column property row inside a `soft_panel` (zero card-in-card nesting).
-pub fn field_row(
-    title: impl Into<SharedString>,
-    subtitle: impl Into<SharedString>,
-    right: impl IntoElement,
-    is_last: bool,
-    theme: &ThemePalette,
-) -> impl IntoElement {
-    let subtitle_str: SharedString = subtitle.into();
+/// Shared segmented tab bar container for top-level view and VM tabs.
+pub fn tab_bar(theme: &ThemePalette) -> Div {
     div()
         .flex()
         .items_center()
-        .justify_between()
-        .gap(px(16.0))
-        .py(px(9.0))
-        .when(!is_last, |el| {
-            el.border_b_1().border_color(theme.border_subtle)
-        })
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(2.0))
-                .flex_1()
-                .min_w_0()
-                .child(
-                    div()
-                        .text_size(px(13.0))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(theme.text_primary)
-                        .truncate()
-                        .min_w_0()
-                        .child(title.into()),
-                )
-                .when(!subtitle_str.is_empty(), |el| {
-                    el.child(
-                        div()
-                            .text_size(px(11.5))
-                            .text_color(theme.text_muted)
-                            .truncate()
-                            .min_w_0()
-                            .child(subtitle_str),
-                    )
-                }),
-        )
-        .child(div().flex_shrink_0().child(right))
+        .gap(Tokens::GAP_XS)
+        .p(px(3.0))
+        .rounded(Tokens::RADIUS_MD)
+        .bg(theme.control_bg)
+        .border_1()
+        .border_color(theme.border)
 }
 
 /// 32x32 ghost header icon button with optional terracotta notification count badge.
@@ -243,7 +195,7 @@ pub fn icon_button(
         .id(id.into())
         .relative()
         .size(px(32.0))
-        .rounded(Tokens::RADIUS_CONTROL)
+        .rounded(Tokens::RADIUS_MD)
         .border_1()
         .border_color(gpui::transparent_black())
         .flex()
@@ -268,7 +220,7 @@ pub fn icon_button(
                     .rounded(Tokens::RADIUS_PILL)
                     .bg(accent)
                     .text_color(text_on_accent)
-                    .text_size(px(9.0))
+                    .text_size(Tokens::TEXT_XS)
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .flex()
                     .items_center()
@@ -372,14 +324,14 @@ pub fn toggle_card_with_state(
         .min_h(px(42.0))
         .px(px(12.0))
         .py(px(6.0))
-        .rounded(px(9.0))
+        .rounded(Tokens::RADIUS_MD)
         .bg(theme.sidebar_bg)
         .border_1()
         .border_color(theme.border)
         .flex()
         .items_center()
         .justify_between()
-        .gap(px(10.0))
+        .gap(Tokens::GAP_MD)
         .when(disabled, |el| el.opacity(0.55))
         .when(!disabled, |el| {
             el.cursor_pointer()
@@ -391,10 +343,10 @@ pub fn toggle_card_with_state(
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(px(1.0))
+                .gap(Tokens::GAP_2XS)
                 .child(
                     div()
-                        .text_size(px(12.0))
+                        .text_size(Tokens::TEXT_SM)
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(if disabled {
                             theme.text_secondary
@@ -408,7 +360,7 @@ pub fn toggle_card_with_state(
                 .when_some(subtitle, |col, sub| {
                     col.child(
                         div()
-                            .text_size(px(10.5))
+                            .text_size(Tokens::TEXT_XS)
                             .text_color(theme.text_muted)
                             .truncate()
                             .min_w_0()
@@ -505,7 +457,7 @@ pub fn tactile_slider(
     div()
         .flex()
         .flex_col()
-        .gap(px(9.0))
+        .gap(Tokens::GAP_SM)
         .w_full()
         .pb(px(14.0))
         .border_b_1()
@@ -515,10 +467,10 @@ pub fn tactile_slider(
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(12.0))
+                .gap(Tokens::GAP_MD)
                 .child(
                     div()
-                        .text_size(px(12.0))
+                        .text_size(Tokens::TEXT_SM)
                         .text_color(theme.text_secondary)
                         .child(label.into()),
                 )
@@ -606,7 +558,7 @@ pub fn tactile_slider(
                         .top(px(0.0))
                         .px(px(2.0))
                         .cursor_pointer()
-                        .text_size(px(11.0))
+                        .text_size(Tokens::TEXT_XS)
                         .font_weight(if is_active {
                             gpui::FontWeight::SEMIBOLD
                         } else {
@@ -712,14 +664,14 @@ pub fn button(
         .flex()
         .items_center()
         .justify_center()
-        .gap(px(7.0))
+        .gap(Tokens::GAP_SM)
         .px(px(13.0))
-        .rounded(Tokens::RADIUS_CONTROL)
+        .rounded(Tokens::RADIUS_MD)
         .bg(bg)
         .border_1()
         .border_color(border)
         .when(!shadow.is_empty(), |el| el.shadow(shadow))
-        .text_size(px(12.5))
+        .text_size(Tokens::TEXT_SM)
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(fg)
         .cursor_pointer()
@@ -774,7 +726,7 @@ pub fn segmented_option(
         .border_1()
         .border_color(border)
         .when(!shadow.is_empty(), |el| el.shadow(shadow))
-        .text_size(px(12.5))
+        .text_size(Tokens::TEXT_SM)
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(fg)
         .cursor_pointer()
@@ -793,10 +745,10 @@ pub fn banner(
     div()
         .flex()
         .items_center()
-        .gap(px(8.0))
+        .gap(Tokens::GAP_SM)
         .px(px(12.0))
         .py(px(8.0))
-        .rounded(Tokens::RADIUS_CONTROL)
+        .rounded(Tokens::RADIUS_MD)
         .bg(bg)
         .border_1()
         .border_color(fg.opacity(0.22))
@@ -805,7 +757,7 @@ pub fn banner(
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(px(12.0))
+                .text_size(Tokens::TEXT_SM)
                 .text_color(theme.text_primary)
                 .child(message.into()),
         )
@@ -828,7 +780,7 @@ pub fn toast_overlay(
         .max_w(px(340.0))
         .flex()
         .items_center()
-        .gap(px(8.0))
+        .gap(Tokens::GAP_SM)
         .px(px(12.0))
         .py(px(8.0))
         .rounded(Tokens::RADIUS_MD)
@@ -847,7 +799,7 @@ pub fn toast_overlay(
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(px(12.0))
+                .text_size(Tokens::TEXT_SM)
                 .text_color(theme.text_primary)
                 .child(message.into()),
         )
@@ -874,17 +826,17 @@ pub fn page_header(
         .flex()
         .flex_col()
         .justify_center()
-        .gap(px(4.0))
+        .gap(Tokens::GAP_XS)
         .child(
             div()
-                .text_size(px(20.0))
+                .text_size(Tokens::TEXT_LG)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme.text_primary)
                 .child(title.into()),
         )
         .child(
             div()
-                .text_size(px(12.0))
+                .text_size(Tokens::TEXT_SM)
                 .text_color(theme.text_muted)
                 .child(subtitle.into()),
         )
@@ -895,7 +847,7 @@ pub fn inspector_section_header(
     theme: &ThemePalette,
 ) -> impl IntoElement {
     div()
-        .text_size(px(11.5))
+        .text_size(Tokens::TEXT_XS)
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(theme.text_secondary)
         .pb(px(6.0))
@@ -912,20 +864,20 @@ pub fn inspector_row(
         .flex()
         .items_center()
         .justify_between()
-        .gap(px(12.0))
+        .gap(Tokens::GAP_MD)
         .py(px(7.0))
         .border_b_1()
         .border_color(theme.border_subtle)
         .child(
             div()
-                .text_xs()
+                .text_size(Tokens::TEXT_XS)
                 .text_color(theme.text_muted)
                 .flex_shrink_0()
                 .child(label.into()),
         )
         .child(
             div()
-                .text_xs()
+                .text_size(Tokens::TEXT_XS)
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(value_color.unwrap_or(theme.text_primary))
                 .min_w_0()
@@ -956,10 +908,10 @@ pub fn command_preview_row(
         .flex()
         .items_center()
         .justify_between()
-        .gap(px(10.0))
+        .gap(Tokens::GAP_MD)
         .px(px(12.0))
         .py(px(9.0))
-        .rounded(Tokens::RADIUS_CONTROL)
+        .rounded(Tokens::RADIUS_MD)
         .bg(theme.sidebar_bg)
         .border_1()
         .border_color(theme.border)
@@ -969,11 +921,11 @@ pub fn command_preview_row(
             div()
                 .flex()
                 .items_center()
-                .gap(px(8.0))
+                .gap(Tokens::GAP_SM)
                 .child(icon("icons/terminal.svg", px(14.0), theme.text_secondary))
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(Tokens::TEXT_SM)
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(theme.text_primary)
                         .child(label.into()),
@@ -981,7 +933,7 @@ pub fn command_preview_row(
         )
         .child(
             div()
-                .text_xs()
+                .text_size(Tokens::TEXT_XS)
                 .text_color(theme.text_muted)
                 .child(action_label.into()),
         )
@@ -1022,7 +974,7 @@ pub fn step_slider(
     div()
         .flex()
         .flex_col()
-        .gap(px(8.0))
+        .gap(Tokens::GAP_SM)
         .w_full()
         .child(
             div()
@@ -1090,7 +1042,7 @@ pub fn step_slider(
                         .py(px(2.0))
                         .rounded(Tokens::RADIUS_SM)
                         .cursor_pointer()
-                        .text_size(px(11.0))
+                        .text_size(Tokens::TEXT_XS)
                         .font_weight(if is_active {
                             gpui::FontWeight::SEMIBOLD
                         } else {
@@ -1118,7 +1070,7 @@ pub fn setting_row(
         .flex()
         .items_center()
         .justify_between()
-        .gap(px(24.0))
+        .gap(Tokens::GAP_XL)
         .py(px(12.0))
         .border_b_1()
         .border_color(theme.border_subtle)
@@ -1126,19 +1078,19 @@ pub fn setting_row(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(2.0))
+                .gap(Tokens::GAP_2XS)
                 .flex_1()
                 .min_w_0()
                 .child(
                     div()
-                        .text_size(px(13.0))
+                        .text_size(Tokens::TEXT_SM)
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(theme.text_primary)
                         .child(label.into()),
                 )
                 .child(
                     div()
-                        .text_size(px(11.5))
+                        .text_size(Tokens::TEXT_XS)
                         .text_color(theme.text_muted)
                         .child(description.into()),
                 ),
@@ -1169,7 +1121,7 @@ pub fn numeric_stepper(
     div()
         .flex()
         .items_center()
-        .gap(px(4.0))
+        .gap(Tokens::GAP_XS)
         .child(
             div()
                 .id(SharedString::from(format!("{id_prefix}-dec")))
@@ -1249,11 +1201,11 @@ pub fn tag(
         .flex_shrink_0()
         .px(px(7.0))
         .py(px(2.0))
-        .rounded(px(5.0))
+        .rounded(Tokens::RADIUS_SM)
         .bg(bg)
         .border_1()
         .border_color(border)
-        .text_size(px(11.0))
+        .text_size(Tokens::TEXT_XS)
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(fg)
         .child(label.into())
@@ -1318,13 +1270,13 @@ pub fn compact_button(
         .items_center()
         .justify_center()
         .flex_shrink_0()
-        .gap(px(5.0))
+        .gap(Tokens::GAP_XS)
         .px(px(10.0))
-        .rounded(px(7.0))
+        .rounded(Tokens::RADIUS_SM)
         .bg(bg)
         .border_1()
         .border_color(border)
-        .text_size(px(12.0))
+        .text_size(Tokens::TEXT_SM)
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(fg)
         .cursor_pointer()
@@ -1352,7 +1304,7 @@ pub fn compact_icon_button(
         .items_center()
         .justify_center()
         .flex_shrink_0()
-        .rounded(px(7.0))
+        .rounded(Tokens::RADIUS_SM)
         .bg(theme.surface)
         .border_1()
         .border_color(theme.border)
@@ -1419,7 +1371,7 @@ pub fn tactile_switch(
 /// Uppercase section kicker label (11px semibold muted) above a `settings_list`.
 pub fn section_kicker(label: impl Into<SharedString>, theme: &ThemePalette) -> Div {
     div()
-        .text_size(px(11.0))
+        .text_size(Tokens::TEXT_XS)
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(theme.text_muted)
         .child(label.into())
@@ -1432,7 +1384,7 @@ pub fn settings_list(theme: &ThemePalette) -> Div {
         .bg(theme.sidebar_bg)
         .border_1()
         .border_color(theme.border)
-        .rounded(px(10.0))
+        .rounded(Tokens::RADIUS_LG)
         .flex()
         .flex_col()
 }
@@ -1453,7 +1405,7 @@ pub fn settings_row(
         .flex()
         .items_center()
         .justify_between()
-        .gap(px(16.0))
+        .gap(Tokens::GAP_LG)
         .when(!is_last, |el| {
             el.border_b_1().border_color(theme.border_subtle)
         })
@@ -1463,10 +1415,10 @@ pub fn settings_row(
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(px(2.0))
+                .gap(Tokens::GAP_2XS)
                 .child(
                     div()
-                        .text_size(px(13.0))
+                        .text_size(Tokens::TEXT_SM)
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(theme.text_primary)
                         .min_w_0()
@@ -1476,7 +1428,7 @@ pub fn settings_row(
                 .when(!desc.is_empty(), |el| {
                     el.child(
                         div()
-                            .text_size(px(11.5))
+                            .text_size(Tokens::TEXT_XS)
                             .text_color(theme.text_muted)
                             .min_w_0()
                             .child(desc),
@@ -1502,7 +1454,7 @@ pub fn settings_row_vertical(
         .py(px(12.0))
         .flex()
         .flex_col()
-        .gap(px(8.0))
+        .gap(Tokens::GAP_SM)
         .when(!is_last, |el| {
             el.border_b_1().border_color(theme.border_subtle)
         })
@@ -1512,17 +1464,17 @@ pub fn settings_row_vertical(
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(12.0))
+                .gap(Tokens::GAP_MD)
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .gap(px(2.0))
+                        .gap(Tokens::GAP_2XS)
                         .child(
                             div()
-                                .text_size(px(13.0))
+                                .text_size(Tokens::TEXT_SM)
                                 .font_weight(gpui::FontWeight::MEDIUM)
                                 .text_color(theme.text_primary)
                                 .min_w_0()
@@ -1532,7 +1484,7 @@ pub fn settings_row_vertical(
                         .when(!desc.is_empty(), |el| {
                             el.child(
                                 div()
-                                    .text_size(px(11.5))
+                                    .text_size(Tokens::TEXT_XS)
                                     .text_color(theme.text_muted)
                                     .min_w_0()
                                     .child(desc),
@@ -1582,7 +1534,7 @@ pub fn disclosure_row(
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(12.0))
+                .gap(Tokens::GAP_MD)
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover_bg))
                 .child(
@@ -1591,10 +1543,10 @@ pub fn disclosure_row(
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .gap(px(2.0))
+                        .gap(Tokens::GAP_2XS)
                         .child(
                             div()
-                                .text_size(px(13.0))
+                                .text_size(Tokens::TEXT_SM)
                                 .font_weight(gpui::FontWeight::MEDIUM)
                                 .text_color(theme.text_primary)
                                 .min_w_0()
@@ -1604,7 +1556,7 @@ pub fn disclosure_row(
                         .when(!sub.is_empty(), |el| {
                             el.child(
                                 div()
-                                    .text_size(px(11.5))
+                                    .text_size(Tokens::TEXT_XS)
                                     .text_color(theme.text_muted)
                                     .min_w_0()
                                     .truncate()
@@ -1640,21 +1592,21 @@ pub fn inline_drawer(theme: &ThemePalette) -> Div {
         .py(px(12.0))
         .flex()
         .flex_col()
-        .gap(px(10.0))
+        .gap(Tokens::GAP_MD)
 }
 
 /// Compact inline segmented control container (`NAT | Aislada`, `Auto | Off | On`, `Todos | Avisos | Sistema`).
 pub fn seg_inline(theme: &ThemePalette) -> Div {
     div()
         .p(px(2.0))
-        .rounded(px(7.0))
+        .rounded(Tokens::RADIUS_MD)
         .bg(theme.control_bg)
         .border_1()
         .border_color(theme.border_subtle)
         .flex()
         .items_center()
         .flex_shrink_0()
-        .gap(px(2.0))
+        .gap(Tokens::GAP_2XS)
 }
 
 /// Option inside a `seg_inline` segmented control.
@@ -1691,7 +1643,7 @@ pub fn seg_inline_option(
         .id(id.into())
         .h(px(24.0))
         .px(px(10.0))
-        .rounded(px(5.0))
+        .rounded(Tokens::RADIUS_SM)
         .bg(bg)
         .border_1()
         .border_color(border)
@@ -1699,7 +1651,7 @@ pub fn seg_inline_option(
         .items_center()
         .justify_center()
         .flex_shrink_0()
-        .text_size(px(11.5))
+        .text_size(Tokens::TEXT_XS)
         .font_weight(if selected {
             gpui::FontWeight::MEDIUM
         } else {
@@ -1739,14 +1691,14 @@ pub fn dropdown_trigger(
         .min_w(px(160.0))
         .max_w(px(260.0))
         .px(px(10.0))
-        .rounded(px(7.0))
+        .rounded(Tokens::RADIUS_SM)
         .bg(theme.surface)
         .border_1()
         .border_color(border)
         .flex()
         .items_center()
         .justify_between()
-        .gap(px(8.0))
+        .gap(Tokens::GAP_SM)
         .when(disabled, |el| el.opacity(0.45))
         .when(!disabled, |el| {
             el.cursor_pointer().hover(move |s| s.bg(hover_bg))
@@ -1756,7 +1708,7 @@ pub fn dropdown_trigger(
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_size(px(12.0))
+                .text_size(Tokens::TEXT_SM)
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(theme.text_primary)
                 .child(label.into()),
@@ -1800,12 +1752,12 @@ pub fn dropdown_option(
         .w_full()
         .px(px(10.0))
         .py(px(6.0))
-        .rounded(px(6.0))
+        .rounded(Tokens::RADIUS_SM)
         .bg(bg)
         .flex()
         .items_center()
         .justify_between()
-        .gap(px(10.0))
+        .gap(Tokens::GAP_MD)
         .cursor_pointer()
         .hover(move |s| s.bg(hover_bg))
         .child(
@@ -1814,10 +1766,10 @@ pub fn dropdown_option(
                 .min_w_0()
                 .flex()
                 .items_center()
-                .gap(px(8.0))
+                .gap(Tokens::GAP_SM)
                 .child(
                     div()
-                        .text_size(px(12.0))
+                        .text_size(Tokens::TEXT_SM)
                         .font_weight(if selected {
                             gpui::FontWeight::SEMIBOLD
                         } else {
@@ -1831,7 +1783,7 @@ pub fn dropdown_option(
                 .when(!detail_str.is_empty(), |el| {
                     el.child(
                         div()
-                            .text_size(px(11.0))
+                            .text_size(Tokens::TEXT_XS)
                             .text_color(theme.text_muted)
                             .min_w_0()
                             .truncate()

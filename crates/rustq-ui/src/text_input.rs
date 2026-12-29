@@ -242,7 +242,7 @@ impl Render for TextInput {
             .flex()
             .items_center()
             .justify_between()
-            .gap(px(6.0))
+            .gap(Tokens::GAP_SM)
             .overflow_hidden()
             .cursor_text()
             .on_mouse_down(
@@ -260,8 +260,7 @@ impl Render for TextInput {
                     .flex_1()
                     .min_w_0()
                     .overflow_hidden()
-                    .when(self.compact || self.numeric_pill, |el| el.text_xs())
-                    .when(!self.compact && !self.numeric_pill, |el| el.text_sm())
+                    .text_size(Tokens::TEXT_SM)
                     .when(self.numeric_pill && !is_empty, |el| {
                         el.font_weight(gpui::FontWeight::BOLD)
                     })
@@ -279,7 +278,7 @@ impl Render for TextInput {
                 el.child(
                     div()
                         .flex_shrink_0()
-                        .text_size(px(11.0))
+                        .text_size(Tokens::TEXT_XS)
                         .text_color(theme.text_muted)
                         .child(suffix),
                 )

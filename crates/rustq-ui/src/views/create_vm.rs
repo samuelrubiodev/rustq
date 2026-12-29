@@ -195,9 +195,9 @@ pub fn render_create_vm(
         .flex_1()
         .min_w_0()
         .min_h_0()
-        .gap(px(14.0))
-        .px(px(24.0))
-        .py(px(20.0))
+        .gap(Tokens::GAP_MD)
+        .px(Tokens::PAGE_PAD_X)
+        .py(Tokens::PAGE_PAD_Y)
         // Header
         .child(div().flex_shrink_0().child(page_header(
             t.t("create_vm.title").to_string(),
@@ -232,7 +232,7 @@ pub fn render_create_vm(
                 .flex_1()
                 .min_w_0()
                 .min_h_0()
-                .gap(px(16.0))
+                .gap(Tokens::GAP_LG)
                 // Left column (62% width, scrollable)
                 .child(
                     div()
@@ -245,9 +245,9 @@ pub fn render_create_vm(
                         .pb(px(16.0))
                         .flex()
                         .flex_col()
-                        .gap(px(14.0))
+                        .gap(Tokens::GAP_MD)
                         // 4 compact preset cards
-                        .child(div().w_full().flex().gap(px(8.0)).children(
+                        .child(div().w_full().flex().gap(Tokens::GAP_SM).children(
                             presets.into_iter().map(|preset| {
                                 let (ico, title, sub) = preset_meta(preset, t);
                                 let selected = draft.active_preset == Some(preset);
@@ -256,7 +256,7 @@ pub fn render_create_vm(
                                     .flex_1()
                                     .min_w_0()
                                     .p(px(11.0))
-                                    .rounded(px(9.0))
+                                    .rounded(Tokens::RADIUS_MD)
                                     .bg(if selected {
                                         theme.accent_subtle
                                     } else {
@@ -272,7 +272,7 @@ pub fn render_create_vm(
                                     .when(!selected, |d| d.hover(move |s| s.bg(hover_bg)))
                                     .flex()
                                     .flex_col()
-                                    .gap(px(5.0))
+                                    .gap(Tokens::GAP_XS)
                                     .child(icon(
                                         ico,
                                         px(15.0),
@@ -284,7 +284,7 @@ pub fn render_create_vm(
                                     ))
                                     .child(
                                         div()
-                                            .text_xs()
+                                            .text_size(Tokens::TEXT_SM)
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(if selected {
                                                 theme.accent
@@ -297,7 +297,7 @@ pub fn render_create_vm(
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(10.5))
+                                            .text_size(Tokens::TEXT_XS)
                                             .text_color(theme.text_muted)
                                             .min_w_0()
                                             .truncate()
@@ -328,7 +328,7 @@ pub fn render_create_vm(
                                     div()
                                         .flex()
                                         .items_center()
-                                        .gap(px(6.0))
+                                        .gap(Tokens::GAP_SM)
                                         .when(iso_filename.is_some(), |row| {
                                             row.child(compact_button(
                                                 "create-clear-iso",
@@ -433,23 +433,23 @@ pub fn render_create_vm(
                         div()
                             .w_full()
                             .p(px(16.0))
-                            .rounded(px(10.0))
+                            .rounded(Tokens::RADIUS_LG)
                             .bg(theme.sidebar_bg)
                             .border_1()
                             .border_color(theme.border)
                             .flex()
                             .flex_col()
-                            .gap(px(12.0))
+                            .gap(Tokens::GAP_MD)
                             // Summary Header + Compat Pill
                             .child(
                                 div()
                                     .flex()
                                     .items_center()
                                     .justify_between()
-                                    .gap(px(8.0))
+                                    .gap(Tokens::GAP_SM)
                                     .child(
                                         div()
-                                            .text_sm()
+                                            .text_size(Tokens::TEXT_MD)
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(theme.text_primary)
                                             .child(t.t("ui.create_summary_title").to_string()),
@@ -535,7 +535,7 @@ pub fn render_create_vm(
                                     div()
                                         .flex()
                                         .flex_col()
-                                        .gap(px(8.0))
+                                        .gap(Tokens::GAP_SM)
                                         .pt(px(4.0))
                                         .border_t_1()
                                         .border_color(theme.border_subtle)
@@ -544,7 +544,7 @@ pub fn render_create_vm(
                                                 .flex()
                                                 .items_center()
                                                 .justify_between()
-                                                .gap(px(8.0))
+                                                .gap(Tokens::GAP_SM)
                                                 .child(
                                                     div()
                                                         .id("create-toggle-cmd-preview")
@@ -553,7 +553,7 @@ pub fn render_create_vm(
                                                         .py(px(4.0))
                                                         .flex()
                                                         .items_center()
-                                                        .gap(px(6.0))
+                                                        .gap(Tokens::GAP_SM)
                                                         .cursor_pointer()
                                                         .on_click(cx.listener(|this, _, _, cx| {
                                                             this.toggle_create_cmd_preview(cx);
@@ -565,7 +565,7 @@ pub fn render_create_vm(
                                                         ))
                                                         .child(
                                                             div()
-                                                                .text_size(px(11.5))
+                                                                .text_size(Tokens::TEXT_XS)
                                                                 .font_weight(FontWeight::MEDIUM)
                                                                 .text_color(theme.text_secondary)
                                                                 .truncate()
@@ -601,7 +601,7 @@ pub fn render_create_vm(
                                                         .bg(theme.terminal_bg)
                                                         .border_1()
                                                         .border_color(theme.border_subtle)
-                                                        .text_size(px(10.5))
+                                                        .text_size(Tokens::TEXT_XS)
                                                         .text_color(theme.terminal_fg)
                                                         .max_h(px(120.0))
                                                         .overflow_y_scroll()
@@ -609,7 +609,7 @@ pub fn render_create_vm(
                                                 )
                                                 .child(
                                                     div()
-                                                        .text_size(px(10.5))
+                                                        .text_size(Tokens::TEXT_XS)
                                                         .text_color(theme.text_muted)
                                                         .min_w_0()
                                                         .truncate()
@@ -624,15 +624,15 @@ pub fn render_create_vm(
                                     .id("create-vm-submit")
                                     .w_full()
                                     .h(px(36.0))
-                                    .rounded(Tokens::RADIUS_CONTROL)
+                                    .rounded(Tokens::RADIUS_MD)
                                     .bg(accent)
                                     .text_color(text_on_accent)
-                                    .text_size(px(13.0))
+                                    .text_size(Tokens::TEXT_SM)
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .gap(px(7.0))
+                                    .gap(Tokens::GAP_SM)
                                     .when(app.create_vm_busy, |el| el.opacity(0.6))
                                     .when(!app.create_vm_busy, |el| {
                                         el.cursor_pointer().hover(move |s| s.bg(accent_hover))
@@ -681,17 +681,17 @@ fn render_create_advanced_body(
     div()
         .flex()
         .flex_col()
-        .gap(px(10.0))
+        .gap(Tokens::GAP_MD)
         // Architecture & Disk Format
         .child(
             div()
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(12.0))
+                .gap(Tokens::GAP_MD)
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(Tokens::TEXT_SM)
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(theme.text_primary)
                         .child(t.t("create_vm.arch_label").to_string()),
@@ -723,10 +723,10 @@ fn render_create_advanced_body(
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(12.0))
+                .gap(Tokens::GAP_MD)
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(Tokens::TEXT_SM)
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(theme.text_primary)
                         .child(t.t("create_vm.field_firmware").to_string()),
@@ -765,16 +765,16 @@ fn render_create_advanced_body(
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(12.0))
+                .gap(Tokens::GAP_MD)
                 .child(
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(1.0))
+                        .gap(Tokens::GAP_2XS)
                         .min_w_0()
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(Tokens::TEXT_SM)
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(if secboot_disabled {
                                     theme.text_secondary
@@ -786,7 +786,7 @@ fn render_create_advanced_body(
                         .when_some(sec_caps.secure_boot_reason, |col, reason| {
                             col.child(
                                 div()
-                                    .text_size(px(10.5))
+                                    .text_size(Tokens::TEXT_XS)
                                     .text_color(theme.text_muted)
                                     .child(reason),
                             )
@@ -811,16 +811,16 @@ fn render_create_advanced_body(
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(12.0))
+                .gap(Tokens::GAP_MD)
                 .child(
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(1.0))
+                        .gap(Tokens::GAP_2XS)
                         .min_w_0()
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(Tokens::TEXT_SM)
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(if tpm_disabled {
                                     theme.text_secondary
@@ -832,7 +832,7 @@ fn render_create_advanced_body(
                         .when_some(sec_caps.tpm_reason, |col, reason| {
                             col.child(
                                 div()
-                                    .text_size(px(10.5))
+                                    .text_size(Tokens::TEXT_XS)
                                     .text_color(theme.text_muted)
                                     .child(reason),
                             )
@@ -862,10 +862,10 @@ fn render_create_advanced_body(
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(12.0))
+                .gap(Tokens::GAP_MD)
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(Tokens::TEXT_SM)
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(theme.text_primary)
                         .child(t.t("settings.disk_format_label").to_string()),
@@ -892,16 +892,16 @@ fn render_create_advanced_body(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(6.0))
+                .gap(Tokens::GAP_SM)
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .justify_between()
-                        .gap(px(12.0))
+                        .gap(Tokens::GAP_MD)
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(Tokens::TEXT_SM)
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.text_primary)
                                 .child(t.t("settings.accel_label").to_string()),
@@ -925,7 +925,7 @@ fn render_create_advanced_body(
                             .border_color(theme.border_subtle)
                             .flex()
                             .flex_col()
-                            .gap(px(2.0))
+                            .gap(Tokens::GAP_2XS)
                             .children(AcceleratorKind::ALL.into_iter().map(|accel| {
                                 let ent = entity.clone();
                                 dropdown_option(
@@ -952,16 +952,16 @@ fn render_create_advanced_body(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(6.0))
+                .gap(Tokens::GAP_SM)
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .justify_between()
-                        .gap(px(12.0))
+                        .gap(Tokens::GAP_MD)
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(Tokens::TEXT_SM)
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.text_primary)
                                 .child(t.t("settings.guest_res_label").to_string()),
@@ -989,7 +989,7 @@ fn render_create_advanced_body(
                             .border_color(theme.border_subtle)
                             .flex()
                             .flex_col()
-                            .gap(px(2.0))
+                            .gap(Tokens::GAP_2XS)
                             .child({
                                 let ent_auto = entity.clone();
                                 dropdown_option(
@@ -1048,15 +1048,15 @@ fn render_create_advanced_body(
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(12.0))
+                    .gap(Tokens::GAP_MD)
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(6.0))
+                            .gap(Tokens::GAP_SM)
                             .child(
                                 div()
-                                    .text_xs()
+                                    .text_size(Tokens::TEXT_SM)
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(theme.text_primary)
                                     .child(t.t("compat.assist_media_label").to_string()),

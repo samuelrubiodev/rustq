@@ -59,9 +59,9 @@ pub fn display_toolbar_button(
         .border_color(border)
         .flex()
         .items_center()
-        .gap(px(5.0))
+        .gap(Tokens::GAP_XS)
         .flex_shrink_0()
-        .text_size(px(11.5))
+        .text_size(Tokens::TEXT_XS)
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(fg)
         .cursor_pointer()
@@ -89,14 +89,14 @@ pub fn render_display_toolbar(
         .flex()
         .items_center()
         .justify_between()
-        .gap(px(8.0))
+        .gap(Tokens::GAP_SM)
         .child(
             div()
                 .flex_1()
                 .min_w_0()
                 .flex()
                 .items_center()
-                .gap(px(6.0))
+                .gap(Tokens::GAP_SM)
                 .child(left),
         )
         .child(
@@ -104,7 +104,7 @@ pub fn render_display_toolbar(
                 .flex_shrink_0()
                 .flex()
                 .items_center()
-                .gap(px(4.0))
+                .gap(Tokens::GAP_XS)
                 .child(right),
         )
 }

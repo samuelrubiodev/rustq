@@ -1,5 +1,5 @@
 use gpui::{Context, IntoElement, div, prelude::*, px};
-use rustq_core::{QemuDetectionReport, QemuSource, RuntimeInstallLocation, RuntimeInstallStage};
+use rustq_core::{QemuDetectionReport, RuntimeInstallLocation, RuntimeInstallStage};
 
 use crate::app::{EngineScanState, RuntimeActionState, RustQApp};
 use crate::components::{
@@ -71,15 +71,6 @@ fn native_install_options_for_host() -> Vec<NativeInstallOption> {
     }
 }
 
-fn source_label(source: QemuSource, t: &crate::i18n::Translator) -> String {
-    match source {
-        QemuSource::Manual => t.t("ui.engine_source_manual").to_string(),
-        QemuSource::Portable => t.t("ui.engine_source_managed").to_string(),
-        QemuSource::WellKnownLocation => t.t("ui.engine_source_system").to_string(),
-        QemuSource::SystemPath => t.t("ui.engine_source_path").to_string(),
-    }
-}
-
 fn kv_line(
     label: impl Into<gpui::SharedString>,
     value: impl Into<gpui::SharedString>,
@@ -91,12 +82,12 @@ fn kv_line(
         .flex()
         .items_center()
         .justify_between()
-        .gap(px(12.0))
+        .gap(Tokens::GAP_MD)
         .py(px(4.0))
         .child(
             div()
                 .flex_shrink_0()
-                .text_xs()
+                .text_size(Tokens::TEXT_XS)
                 .text_color(theme.text_muted)
                 .child(label.into()),
         )
@@ -104,7 +95,7 @@ fn kv_line(
             div()
                 .flex_1()
                 .min_w_0()
-                .text_xs()
+                .text_size(Tokens::TEXT_XS)
                 .text_color(theme.text_primary)
                 .text_right()
                 .truncate()
@@ -162,12 +153,11 @@ pub fn render_downloads(
     let (hero_icon_color, hero_title, hero_tag, hero_subtitle) = match &app.engine_state {
         EngineScanState::Completed(QemuDetectionReport::Found(inst)) => {
             let version = inst.version.trim_start_matches("QEMU ").trim();
-            let src = source_label(inst.source, t);
             (
                 theme.text_secondary,
                 format!("QEMU {version}"),
                 None,
-                format!("{src} · {}", inst.root_dir.display()),
+                inst.root_dir.display().to_string(),
             )
         }
         EngineScanState::Completed(QemuDetectionReport::Missing { .. }) => (
@@ -223,7 +213,7 @@ pub fn render_downloads(
         div()
             .flex()
             .items_center()
-            .gap(px(8.0))
+            .gap(Tokens::GAP_SM)
             .child(compact_button(
                 "dl-refresh-manifest",
                 refresh_label,
@@ -269,9 +259,10 @@ pub fn render_downloads(
     div()
         .flex()
         .flex_col()
-        .gap(px(18.0))
-        .p(px(28.0))
-        .max_w(px(1040.0))
+        .gap(Tokens::GAP_LG)
+        .px(Tokens::PAGE_PAD_X)
+        .py(Tokens::PAGE_PAD_Y)
+        .max_w(Tokens::CONTENT_MAX_W)
         .w_full()
         .min_w_0()
         .child(
@@ -279,7 +270,7 @@ pub fn render_downloads(
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(16.0))
+                .gap(Tokens::GAP_LG)
                 .child(div().flex_1().min_w_0().child(page_header(
                     t.t("ui.engine_title").to_string(),
                     t.t("downloads.subtitle").to_string(),
@@ -336,13 +327,13 @@ pub fn render_downloads(
                 .w_full()
                 .min_w_0()
                 .p(px(16.0))
-                .rounded(px(10.0))
+                .rounded(Tokens::RADIUS_LG)
                 .bg(theme.sidebar_bg)
                 .border_1()
                 .border_color(theme.border)
                 .flex()
                 .flex_col()
-                .gap(px(12.0))
+                .gap(Tokens::GAP_MD)
                 .child(
                     div()
                         .w_full()
@@ -350,18 +341,18 @@ pub fn render_downloads(
                         .flex()
                         .items_center()
                         .justify_between()
-                        .gap(px(16.0))
+                        .gap(Tokens::GAP_LG)
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
                                 .flex()
                                 .items_center()
-                                .gap(px(12.0))
+                                .gap(Tokens::GAP_MD)
                                 .child(
                                     div()
                                         .size(px(40.0))
-                                        .rounded(px(9.0))
+                                        .rounded(Tokens::RADIUS_MD)
                                         .bg(theme.control_bg)
                                         .flex()
                                         .items_center()
@@ -375,16 +366,16 @@ pub fn render_downloads(
                                         .min_w_0()
                                         .flex()
                                         .flex_col()
-                                        .gap(px(3.0))
+                                        .gap(Tokens::GAP_XS)
                                         .child(
                                             div()
                                                 .min_w_0()
                                                 .flex()
                                                 .items_center()
-                                                .gap(px(8.0))
+                                                .gap(Tokens::GAP_SM)
                                                 .child(
                                                     div()
-                                                        .text_sm()
+                                                        .text_size(Tokens::TEXT_MD)
                                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                                         .text_color(theme.text_primary)
                                                         .min_w_0()
@@ -398,7 +389,7 @@ pub fn render_downloads(
                                         .child(
                                             div()
                                                 .min_w_0()
-                                                .text_xs()
+                                                .text_size(Tokens::TEXT_XS)
                                                 .text_color(theme.text_secondary)
                                                 .truncate()
                                                 .child(hero_subtitle),
@@ -418,13 +409,13 @@ pub fn render_downloads(
                                 .w_full()
                                 .flex()
                                 .flex_col()
-                                .gap(px(6.0))
+                                .gap(Tokens::GAP_SM)
                                 .pt(px(10.0))
                                 .border_t_1()
                                 .border_color(theme.border_subtle)
                                 .child(
                                     div()
-                                        .text_xs()
+                                        .text_size(Tokens::TEXT_SM)
                                         .font_weight(gpui::FontWeight::MEDIUM)
                                         .text_color(theme.text_primary)
                                         .child(stage_label),
@@ -442,7 +433,7 @@ pub fn render_downloads(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap(Tokens::GAP_SM)
                         .flex_shrink_0()
                         .when_some(missing_source_tag, |el, (label, tone)| {
                             el.child(tag(label, tone, theme))
@@ -536,9 +527,8 @@ pub fn render_downloads(
                     move |_, cx| {
                         e_toggle_alt.update(cx, |this, cx| this.toggle_engine_alt_install(cx));
                     },
-                    inline_drawer(theme)
-                        .gap(px(8.0))
-                        .children(native_options.into_iter().map(|opt| {
+                    inline_drawer(theme).gap(Tokens::GAP_SM).children(
+                        native_options.into_iter().map(|opt| {
                             let e_copy = entity.clone();
                             let cmd_owned = opt.command.to_string();
                             div()
@@ -547,7 +537,7 @@ pub fn render_downloads(
                                 .flex()
                                 .items_center()
                                 .justify_between()
-                                .gap(px(10.0))
+                                .gap(Tokens::GAP_MD)
                                 .px(px(12.0))
                                 .py(px(8.0))
                                 .rounded(Tokens::RADIUS_SM)
@@ -560,17 +550,17 @@ pub fn render_downloads(
                                         .min_w_0()
                                         .flex()
                                         .flex_col()
-                                        .gap(px(2.0))
+                                        .gap(Tokens::GAP_2XS)
                                         .child(
                                             div()
-                                                .text_size(px(10.5))
+                                                .text_size(Tokens::TEXT_XS)
                                                 .font_weight(gpui::FontWeight::MEDIUM)
                                                 .text_color(theme.terminal_muted)
                                                 .child(opt.label),
                                         )
                                         .child(
                                             div()
-                                                .text_xs()
+                                                .text_size(Tokens::TEXT_XS)
                                                 .text_color(theme.terminal_fg)
                                                 .min_w_0()
                                                 .truncate()
@@ -590,7 +580,8 @@ pub fn render_downloads(
                                         });
                                     },
                                 )))
-                        })),
+                        }),
+                    ),
                 ))
                 .child(disclosure_row(
                     "dl-tech-details",
@@ -603,7 +594,7 @@ pub fn render_downloads(
                         e_toggle_tech.update(cx, |this, cx| this.toggle_engine_tech_details(cx));
                     },
                     inline_drawer(theme)
-                        .gap(px(4.0))
+                        .gap(Tokens::GAP_XS)
                         .when_some(found_inst.clone(), |el, inst| {
                             el.child(kv_line(
                                 t.t("ui.engine_path_root").to_string(),
@@ -684,7 +675,7 @@ pub fn render_downloads(
                                 .flex()
                                 .items_center()
                                 .justify_end()
-                                .gap(px(8.0))
+                                .gap(Tokens::GAP_SM)
                                 .pt(px(8.0))
                                 .mt(px(4.0))
                                 .border_t_1()

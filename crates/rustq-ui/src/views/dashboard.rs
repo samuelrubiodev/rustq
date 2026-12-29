@@ -2396,37 +2396,98 @@ fn render_advanced_stage(
         t.t("dashboard.hide_display_pane").to_string()
     };
 
+    let pane_toggle_btn = div().flex_shrink_0().child(icon_button(
+        "adv-toggle-display-pane",
+        pane_toggle_icon,
+        pane_toggle_tooltip,
+        None,
+        theme,
+        on_app(cx, |this, cx| {
+            this.toggle_advanced_stage_collapsed(cx);
+        }),
+    ));
+    let pane_toggle_btn = if app.advanced_stage_anim_epoch > 0 {
+        let anim_epoch = app.advanced_stage_anim_epoch;
+        pane_toggle_btn
+            .with_animation(
+                ("adv-toggle-pane-btn-anim", anim_epoch),
+                Animation::new(Duration::from_millis(150)).with_easing(ease_out_quint()),
+                move |el, delta| {
+                    let nudge = if collapsed { -3.0 } else { 3.0 } * (1.0 - delta);
+                    el.relative().left(px(nudge)).opacity(0.65 + 0.35 * delta)
+                },
+            )
+            .into_any_element()
+    } else {
+        pane_toggle_btn.into_any_element()
+    };
+
     div()
         .flex()
         .flex_row()
         .flex_1()
         .min_w_0()
         .min_h_0()
-        .gap(Tokens::GAP_LG)
         // Persistent left column: display bezel + collapsible QEMU command card
-        .when(!collapsed, |el| {
-            el.child(
+        .when(!collapsed || app.advanced_stage_animating, |el| {
+            let pane_inner = div()
+                .w_full()
+                .min_w(px(360.0))
+                .h_full()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .gap(Tokens::GAP_MD)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .child(render_stage_bezel(app, vm, true, theme, cx)),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .child(render_launch_plan_cmd_card(app, effective, theme, cx)),
+                );
+
+            let pane_col = if app.advanced_stage_animating && app.advanced_stage_anim_epoch > 0 {
+                let anim_epoch = app.advanced_stage_anim_epoch;
                 div()
-                    .w(relative(0.46))
-                    .min_w(px(360.0))
+                    .overflow_hidden()
+                    .h_full()
                     .min_h_0()
                     .flex()
                     .flex_col()
-                    .gap(Tokens::GAP_MD)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_h_0()
-                            .flex()
-                            .flex_col()
-                            .child(render_stage_bezel(app, vm, true, theme, cx)),
+                    .child(pane_inner)
+                    .with_animation(
+                        ("adv-display-pane-anim", anim_epoch),
+                        Animation::new(Duration::from_millis(210)).with_easing(ease_out_quint()),
+                        move |el, delta| {
+                            let progress = if collapsed { 1.0 - delta } else { delta };
+                            el.w(relative(0.46 * progress))
+                                .min_w(px(360.0 * progress))
+                                .mr(Tokens::GAP_LG * progress)
+                                .opacity(progress)
+                                .relative()
+                                .left(px(-14.0 * (1.0 - progress)))
+                        },
                     )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .child(render_launch_plan_cmd_card(app, effective, theme, cx)),
-                    ),
-            )
+                    .into_any_element()
+            } else {
+                div()
+                    .w(relative(0.46))
+                    .min_w(px(360.0))
+                    .mr(Tokens::GAP_LG)
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(pane_inner)
+                    .into_any_element()
+            };
+
+            el.child(pane_col)
         })
         // Right column: tabbed inspector filling the remaining width
         .child(
@@ -2444,16 +2505,7 @@ fn render_advanced_stage(
                         .flex()
                         .items_center()
                         .gap(Tokens::GAP_SM)
-                        .child(div().flex_shrink_0().child(icon_button(
-                            "adv-toggle-display-pane",
-                            pane_toggle_icon,
-                            pane_toggle_tooltip,
-                            None,
-                            theme,
-                            on_app(cx, |this, cx| {
-                                this.toggle_advanced_stage_collapsed(cx);
-                            }),
-                        )))
+                        .child(pane_toggle_btn)
                         .child(
                             div()
                                 .id("adv-tab-bar-scroll")

@@ -242,6 +242,9 @@ pub struct RustQApp {
     pub qemu_arg_input: Entity<TextInput>,
     pub show_vm_command: bool,
     pub advanced_stage_collapsed: bool,
+    pub advanced_stage_anim_epoch: u64,
+    pub advanced_stage_animating: bool,
+    advanced_stage_anim_task: Option<Task<()>>,
     pub compat_popover_open: bool,
     pub quick_specs_popover_open: bool,
     pub editing_vm: Option<VmSpec>,
@@ -625,6 +628,9 @@ impl RustQApp {
             qemu_arg_input,
             show_vm_command: false,
             advanced_stage_collapsed: false,
+            advanced_stage_anim_epoch: 0,
+            advanced_stage_animating: false,
+            advanced_stage_anim_task: None,
             compat_popover_open: false,
             quick_specs_popover_open: false,
             editing_vm: None,
@@ -1289,6 +1295,21 @@ impl RustQApp {
 
     pub fn toggle_advanced_stage_collapsed(&mut self, cx: &mut Context<Self>) {
         self.advanced_stage_collapsed = !self.advanced_stage_collapsed;
+        let epoch = self.advanced_stage_anim_epoch.wrapping_add(1);
+        self.advanced_stage_anim_epoch = epoch;
+        self.advanced_stage_animating = true;
+        self.advanced_stage_anim_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(230))
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                if app.advanced_stage_anim_epoch == epoch {
+                    app.advanced_stage_anim_task = None;
+                    app.advanced_stage_animating = false;
+                    cx.notify();
+                }
+            });
+        }));
         cx.notify();
     }
 

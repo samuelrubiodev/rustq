@@ -120,6 +120,14 @@ const ICON_ENTRIES: &[(&str, &[u8])] = &[
         include_bytes!("../../../resources/icons/maximize-2.svg"),
     ),
     (
+        "icons/panel-left-close.svg",
+        include_bytes!("../../../resources/icons/panel-left-close.svg"),
+    ),
+    (
+        "icons/panel-left-open.svg",
+        include_bytes!("../../../resources/icons/panel-left-open.svg"),
+    ),
+    (
         "icons/edit-2.svg",
         include_bytes!("../../../resources/icons/edit-2.svg"),
     ),

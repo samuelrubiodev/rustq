@@ -343,6 +343,8 @@ pub fn render_os_summary_row(
         .min_w_0()
         .flex()
         .flex_col()
+        .border_b_1()
+        .border_color(theme.border_subtle)
         .child(
             div()
                 .w_full()
@@ -351,9 +353,8 @@ pub fn render_os_summary_row(
                 .items_center()
                 .justify_between()
                 .gap(Tokens::GAP_MD)
-                .py(px(7.0))
-                .border_b_1()
-                .border_color(theme.border_subtle)
+                .px(px(16.0))
+                .py(px(10.0))
                 .child(
                     div()
                         .text_size(Tokens::TEXT_SM)
@@ -423,72 +424,72 @@ pub fn render_os_summary_row(
             let show_apply = suggested.is_some_and(|s| s != guest_os);
 
             col.child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .mt(px(6.0))
-                    .mb(px(4.0))
-                    .p(px(10.0))
-                    .rounded(Tokens::RADIUS_SM)
-                    .bg(theme.control_bg)
-                    .border_1()
-                    .border_color(theme.border_subtle)
-                    .flex()
-                    .flex_col()
-                    .gap(Tokens::GAP_XS)
-                    .when_some(edition, |card, ed| {
-                        card.child(compact_detail_kv(
-                            t.t("compat.iso_edition").to_string(),
-                            ed,
-                            theme.text_primary,
+                div().w_full().min_w_0().px(px(16.0)).pb(px(12.0)).child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .p(px(10.0))
+                        .rounded(Tokens::RADIUS_SM)
+                        .bg(theme.control_bg)
+                        .border_1()
+                        .border_color(theme.border_subtle)
+                        .flex()
+                        .flex_col()
+                        .gap(Tokens::GAP_XS)
+                        .when_some(edition, |card, ed| {
+                            card.child(compact_detail_kv(
+                                t.t("compat.iso_edition").to_string(),
+                                ed,
+                                theme.text_primary,
+                                theme,
+                            ))
+                        })
+                        .when_some(build, |card, b| {
+                            card.child(compact_detail_kv(
+                                t.t("compat.iso_build").to_string(),
+                                b.to_string(),
+                                theme.text_primary,
+                                theme,
+                            ))
+                        })
+                        .child(compact_detail_kv(
+                            t.t("compat.iso_verification").to_string(),
+                            verification,
+                            verification_color,
                             theme,
                         ))
-                    })
-                    .when_some(build, |card, b| {
-                        card.child(compact_detail_kv(
-                            t.t("compat.iso_build").to_string(),
-                            b.to_string(),
-                            theme.text_primary,
-                            theme,
-                        ))
-                    })
-                    .child(compact_detail_kv(
-                        t.t("compat.iso_verification").to_string(),
-                        verification,
-                        verification_color,
-                        theme,
-                    ))
-                    .when(facts.has_efi_boot, |card| {
-                        card.child(compact_detail_kv(
-                            t.t("compat.iso_efi_boot").to_string(),
-                            t.t("compat.iso_yes").to_string(),
-                            theme.text_primary,
-                            theme,
-                        ))
-                    })
-                    .when(show_apply, |card| {
-                        let target_profile = suggested.unwrap_or(GuestOsProfile::Generic);
-                        let cta_label = if vm_id_for_align.is_some() {
-                            t.t("compat.iso_align_profile").to_string()
-                        } else {
-                            t.t("compat.iso_apply_profile").to_string()
-                        };
-                        let vm_id_opt = vm_id_for_align.clone();
-                        card.child(div().pt(px(4.0)).flex().child(button(
-                            SharedString::from(format!("{id_prefix}-apply-iso-profile")),
-                            cta_label,
-                            None,
-                            ButtonVariant::Secondary,
-                            theme,
-                            on_app(cx, move |this, cx| {
-                                if let Some(ref vm_id) = vm_id_opt {
-                                    this.align_vm_guest_os_from_iso(vm_id, target_profile, cx);
-                                } else {
-                                    this.set_vm_draft_guest_os(target_profile, cx);
-                                }
-                            }),
-                        )))
-                    }),
+                        .when(facts.has_efi_boot, |card| {
+                            card.child(compact_detail_kv(
+                                t.t("compat.iso_efi_boot").to_string(),
+                                t.t("compat.iso_yes").to_string(),
+                                theme.text_primary,
+                                theme,
+                            ))
+                        })
+                        .when(show_apply, |card| {
+                            let target_profile = suggested.unwrap_or(GuestOsProfile::Generic);
+                            let cta_label = if vm_id_for_align.is_some() {
+                                t.t("compat.iso_align_profile").to_string()
+                            } else {
+                                t.t("compat.iso_apply_profile").to_string()
+                            };
+                            let vm_id_opt = vm_id_for_align.clone();
+                            card.child(div().pt(px(4.0)).flex().child(button(
+                                SharedString::from(format!("{id_prefix}-apply-iso-profile")),
+                                cta_label,
+                                None,
+                                ButtonVariant::Secondary,
+                                theme,
+                                on_app(cx, move |this, cx| {
+                                    if let Some(ref vm_id) = vm_id_opt {
+                                        this.align_vm_guest_os_from_iso(vm_id, target_profile, cx);
+                                    } else {
+                                        this.set_vm_draft_guest_os(target_profile, cx);
+                                    }
+                                }),
+                            )))
+                        }),
+                ),
             )
         })
 }

@@ -189,7 +189,7 @@ fn render_vm_header(
     let is_paused = app.paused_vm_ids.contains(&vm.id);
     let is_shutting_down = app.shutting_down_vm_ids.contains(&vm.id);
     let is_popped_out = app.is_vm_popped_out(&vm.id);
-    let bezel_visible = !is_advanced || app.active_vm_tab == VmDetailTab::Hardware;
+    let bezel_visible = !is_advanced || !app.advanced_stage_collapsed;
     let bezel_has_primary = bezel_visible && ((!is_running && !is_paused) || is_popped_out);
     let header_cta_variant = if bezel_has_primary {
         ButtonVariant::Secondary
@@ -197,27 +197,34 @@ fn render_vm_header(
         ButtonVariant::Primary
     };
     let pill_label = build_compat_pill_label(vm, resolution, t);
+    let has_error =
+        !is_running && !is_paused && !is_shutting_down && app.vm_diagnoses.contains_key(&vm.id);
 
     let (dot_color, status_line) = if is_shutting_down {
         (
-            theme.warning,
+            Some(theme.warning),
             t.t("dashboard.status_shutting_down").to_string(),
         )
     } else if is_paused {
-        (theme.warning, t.t("dashboard.status_paused").to_string())
+        (
+            Some(theme.warning),
+            t.t("dashboard.status_paused").to_string(),
+        )
     } else if is_running {
         let uptime = app
             .format_vm_uptime(&vm.id)
             .unwrap_or_else(|| "00:00:00".to_string());
         (
-            theme.success,
+            Some(theme.success),
             format!("{} · {uptime}", t.t("dashboard.status_running")),
         )
-    } else {
+    } else if has_error {
         (
-            theme.text_muted.opacity(0.6),
+            Some(theme.danger),
             t.t("dashboard.status_stopped").to_string(),
         )
+    } else {
+        (None, t.t("dashboard.status_stopped").to_string())
     };
 
     let iso_count = vm.iso_path.as_ref().map(|_| 1usize);
@@ -267,13 +274,15 @@ fn render_vm_header(
                         .gap(Tokens::GAP_SM)
                         .text_size(Tokens::TEXT_SM)
                         .text_color(theme.text_muted)
-                        .child(
-                            div()
-                                .size(px(6.0))
-                                .rounded(Tokens::RADIUS_PILL)
-                                .bg(dot_color)
-                                .flex_shrink_0(),
-                        )
+                        .when_some(dot_color, |el, color| {
+                            el.child(
+                                div()
+                                    .size(px(6.0))
+                                    .rounded(Tokens::RADIUS_PILL)
+                                    .bg(color)
+                                    .flex_shrink_0(),
+                            )
+                        })
                         .child(status_line),
                 ),
         )
@@ -539,7 +548,7 @@ fn render_stage_bezel(
         .flex_col();
 
     let bezel = if compact {
-        bezel.h(px(250.0)).flex_shrink_0()
+        bezel.flex_1().min_h(px(200.0))
     } else {
         bezel.flex_1().min_h_0()
     };
@@ -1781,8 +1790,8 @@ fn render_launch_plan_cmd_card(
         )
 }
 
-/// Advanced Hardware 55% / 45% split view faithfully matching `image_5562ea.png`.
-fn render_hardware_split_tab(
+/// Renders the Hardware controls tab (CPU, RAM, disk usage, firmware and security toggles).
+fn render_hardware_tab(
     app: &RustQApp,
     vm: &VmSpec,
     resolution: &CompatResolution,
@@ -1838,223 +1847,203 @@ fn render_hardware_split_tab(
     );
 
     div()
+        .id("adv-hardware-right-scroll")
         .flex_1()
+        .w_full()
+        .when(app.advanced_stage_collapsed, |el| {
+            el.max_w(Tokens::CONTENT_MAX_W)
+        })
         .min_w_0()
         .min_h_0()
+        .pb(Tokens::PAGE_PAD_Y)
+        .overflow_y_scroll()
         .flex()
+        .flex_col()
         .gap(Tokens::GAP_LG)
-        // Left column (55%): compact stage bezel + collapsible QEMU command
+        .when(is_running, |el| {
+            el.child(render_cold_edit_bar(dirty, theme, t, cx))
+        })
+        .child(tactile_slider(
+            "hw-cpu",
+            t.t("dashboard.cpu_cores_label").to_string(),
+            app.edit_cpu_input.clone(),
+            &cpu_stops,
+            cpu_val,
+            "",
+            theme,
+            {
+                let entity = cx.entity().clone();
+                move |stop, _, cx| {
+                    entity.update(cx, |this, cx| {
+                        this.apply_tactile_hardware_edit(|d| d.cpu_cores = stop as u16, cx);
+                    });
+                }
+            },
+        ))
+        .child(tactile_slider(
+            "hw-ram",
+            t.t("dashboard.ram_memory_label").to_string(),
+            app.edit_ram_input.clone(),
+            &ram_stops,
+            ram_gib,
+            " GB",
+            theme,
+            {
+                let entity = cx.entity().clone();
+                move |stop, _, cx| {
+                    entity.update(cx, |this, cx| {
+                        this.apply_tactile_hardware_edit(|d| d.memory_mib = stop * 1024, cx);
+                    });
+                }
+            },
+        ))
+        // Storage honest bar block
         .child(
             div()
-                .w(relative(0.55))
-                .min_w_0()
-                .min_h_0()
                 .flex()
                 .flex_col()
-                .gap(Tokens::GAP_MD)
-                .child(render_stage_bezel(app, vm, true, theme, cx))
-                .child(render_launch_plan_cmd_card(app, effective, theme, cx)),
-        )
-        // Right column (45%): cold-edit bar + CPU slider + RAM slider + storage bar + 2x2 toggles
-        .child(
-            div()
-                .id("adv-hardware-right-scroll")
-                .flex_1()
-                .min_w_0()
-                .min_h_0()
-                .overflow_y_scroll()
-                .flex()
-                .flex_col()
-                .gap(Tokens::GAP_LG)
-                .when(is_running, |el| {
-                    el.child(render_cold_edit_bar(dirty, theme, t, cx))
-                })
-                .child(tactile_slider(
-                    "hw-cpu",
-                    t.t("dashboard.cpu_cores_label").to_string(),
-                    app.edit_cpu_input.clone(),
-                    &cpu_stops,
-                    cpu_val,
-                    "",
-                    theme,
-                    {
-                        let entity = cx.entity().clone();
-                        move |stop, _, cx| {
-                            entity.update(cx, |this, cx| {
-                                this.apply_tactile_hardware_edit(|d| d.cpu_cores = stop as u16, cx);
-                            });
-                        }
-                    },
-                ))
-                .child(tactile_slider(
-                    "hw-ram",
-                    t.t("dashboard.ram_memory_label").to_string(),
-                    app.edit_ram_input.clone(),
-                    &ram_stops,
-                    ram_gib,
-                    " GB",
-                    theme,
-                    {
-                        let entity = cx.entity().clone();
-                        move |stop, _, cx| {
-                            entity.update(cx, |this, cx| {
-                                this.apply_tactile_hardware_edit(
-                                    |d| d.memory_mib = stop * 1024,
-                                    cx,
-                                );
-                            });
-                        }
-                    },
-                ))
-                // Storage honest bar block
+                .gap(Tokens::GAP_SM)
+                .pb(px(14.0))
+                .border_b_1()
+                .border_color(theme.border_subtle)
                 .child(
                     div()
                         .flex()
-                        .flex_col()
-                        .gap(Tokens::GAP_SM)
-                        .pb(px(14.0))
-                        .border_b_1()
-                        .border_color(theme.border_subtle)
+                        .items_baseline()
+                        .justify_between()
                         .child(
                             div()
-                                .flex()
-                                .items_baseline()
-                                .justify_between()
-                                .child(
-                                    div()
-                                        .text_size(Tokens::TEXT_SM)
-                                        .text_color(theme.text_secondary)
-                                        .child(t.t("dashboard.tab_storage").to_string()),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(Tokens::TEXT_MD)
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(theme.text_primary)
-                                        .child(disk_readout),
-                                ),
+                                .text_size(Tokens::TEXT_SM)
+                                .text_color(theme.text_secondary)
+                                .child(t.t("dashboard.tab_storage").to_string()),
                         )
                         .child(
                             div()
-                                .w_full()
-                                .h(px(7.0))
-                                .rounded(Tokens::RADIUS_PILL)
-                                .bg(theme.slider_track)
-                                .overflow_hidden()
-                                .when(disk_fraction > 0.0, |bar| {
-                                    bar.child(
-                                        div()
-                                            .h_full()
-                                            .w(relative(disk_fraction))
-                                            .rounded(Tokens::RADIUS_PILL)
-                                            .bg(theme.text_secondary),
-                                    )
-                                }),
-                        )
-                        .child(
-                            div()
-                                .text_size(Tokens::TEXT_XS)
-                                .text_color(theme.text_muted)
-                                .child({
-                                    let disk_fmt = app
-                                        .selected_disk_info
-                                        .as_ref()
-                                        .map(|d| d.format.as_str())
-                                        .unwrap_or_else(|| vm.disk_format.as_str());
-                                    format!("VirtIO ({disk_fmt})")
-                                }),
+                                .text_size(Tokens::TEXT_MD)
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(theme.text_primary)
+                                .child(disk_readout),
                         ),
                 )
-                // 2x2 Tactile Toggle Cards (100% Flexbox)
                 .child(
                     div()
-                        .mt_auto()
+                        .w_full()
+                        .h(px(7.0))
+                        .rounded(Tokens::RADIUS_PILL)
+                        .bg(theme.slider_track)
+                        .overflow_hidden()
+                        .when(disk_fraction > 0.0, |bar| {
+                            bar.child(
+                                div()
+                                    .h_full()
+                                    .w(relative(disk_fraction))
+                                    .rounded(Tokens::RADIUS_PILL)
+                                    .bg(theme.text_secondary),
+                            )
+                        }),
+                )
+                .child(
+                    div()
+                        .text_size(Tokens::TEXT_XS)
+                        .text_color(theme.text_muted)
+                        .child({
+                            let disk_fmt = app
+                                .selected_disk_info
+                                .as_ref()
+                                .map(|d| d.format.as_str())
+                                .unwrap_or_else(|| vm.disk_format.as_str());
+                            format!("VirtIO ({disk_fmt})")
+                        }),
+                ),
+        )
+        // 2x2 Tactile Toggle Cards (100% Flexbox)
+        .child(
+            div()
+                .mt_auto()
+                .flex()
+                .flex_col()
+                .gap(Tokens::GAP_SM)
+                .child(
+                    div()
                         .flex()
-                        .flex_col()
                         .gap(Tokens::GAP_SM)
-                        .child(
-                            div()
-                                .flex()
-                                .gap(Tokens::GAP_SM)
-                                .child(toggle_card_with_state(
-                                    "toggle-hw-uefi",
-                                    "UEFI (OVMF)",
-                                    sec_caps.uefi_reason.map(SharedString::from),
-                                    uefi_on,
-                                    !sec_caps.uefi_available,
-                                    theme,
-                                    on_app(cx, move |this, cx| {
-                                        this.apply_tactile_hardware_edit(
-                                            |d| {
-                                                if d.firmware == FirmwareMode::Uefi {
-                                                    d.firmware = FirmwareMode::Bios;
-                                                    d.security.secure_boot = false;
-                                                } else {
-                                                    d.firmware = FirmwareMode::Uefi;
-                                                }
-                                            },
-                                            cx,
-                                        );
-                                    }),
-                                ))
-                                .child(toggle_card_with_state(
-                                    "toggle-hw-tpm",
-                                    "TPM 2.0",
-                                    sec_caps.tpm_reason.map(SharedString::from),
-                                    tpm_on,
-                                    !sec_caps.tpm_available,
-                                    theme,
-                                    on_app(cx, move |this, cx| {
-                                        this.apply_tactile_hardware_edit(
-                                            |d| d.security.tpm_enabled = !d.security.tpm_enabled,
-                                            cx,
-                                        );
-                                    }),
-                                )),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .gap(Tokens::GAP_SM)
-                                .child(toggle_card_with_state(
-                                    "toggle-hw-secboot",
-                                    "SecureBoot",
-                                    sec_caps.secure_boot_reason.map(SharedString::from),
-                                    secboot_on,
-                                    !sec_caps.secure_boot_available,
-                                    theme,
-                                    on_app(cx, move |this, cx| {
-                                        this.apply_tactile_hardware_edit(
-                                            |d| {
-                                                d.security.secure_boot = !d.security.secure_boot;
-                                                if d.security.secure_boot {
-                                                    d.firmware = FirmwareMode::Uefi;
-                                                }
-                                            },
-                                            cx,
-                                        );
-                                    }),
-                                ))
-                                .child(toggle_card(
-                                    "toggle-hw-nat",
-                                    t.t("dashboard.toggle_network_nat").to_string(),
-                                    nat_on,
-                                    theme,
-                                    on_app(cx, move |this, cx| {
-                                        this.apply_tactile_hardware_edit(
-                                            |d| {
-                                                d.network.mode =
-                                                    if d.network.mode == NetworkMode::UserNat {
-                                                        NetworkMode::Isolated
-                                                    } else {
-                                                        NetworkMode::UserNat
-                                                    };
-                                            },
-                                            cx,
-                                        );
-                                    }),
-                                )),
-                        ),
+                        .child(toggle_card_with_state(
+                            "toggle-hw-uefi",
+                            "UEFI (OVMF)",
+                            sec_caps.uefi_reason.map(SharedString::from),
+                            uefi_on,
+                            !sec_caps.uefi_available,
+                            theme,
+                            on_app(cx, move |this, cx| {
+                                this.apply_tactile_hardware_edit(
+                                    |d| {
+                                        if d.firmware == FirmwareMode::Uefi {
+                                            d.firmware = FirmwareMode::Bios;
+                                            d.security.secure_boot = false;
+                                        } else {
+                                            d.firmware = FirmwareMode::Uefi;
+                                        }
+                                    },
+                                    cx,
+                                );
+                            }),
+                        ))
+                        .child(toggle_card_with_state(
+                            "toggle-hw-tpm",
+                            "TPM 2.0",
+                            sec_caps.tpm_reason.map(SharedString::from),
+                            tpm_on,
+                            !sec_caps.tpm_available,
+                            theme,
+                            on_app(cx, move |this, cx| {
+                                this.apply_tactile_hardware_edit(
+                                    |d| d.security.tpm_enabled = !d.security.tpm_enabled,
+                                    cx,
+                                );
+                            }),
+                        )),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap(Tokens::GAP_SM)
+                        .child(toggle_card_with_state(
+                            "toggle-hw-secboot",
+                            "SecureBoot",
+                            sec_caps.secure_boot_reason.map(SharedString::from),
+                            secboot_on,
+                            !sec_caps.secure_boot_available,
+                            theme,
+                            on_app(cx, move |this, cx| {
+                                this.apply_tactile_hardware_edit(
+                                    |d| {
+                                        d.security.secure_boot = !d.security.secure_boot;
+                                        if d.security.secure_boot {
+                                            d.firmware = FirmwareMode::Uefi;
+                                        }
+                                    },
+                                    cx,
+                                );
+                            }),
+                        ))
+                        .child(toggle_card(
+                            "toggle-hw-nat",
+                            t.t("dashboard.toggle_network_nat").to_string(),
+                            nat_on,
+                            theme,
+                            on_app(cx, move |this, cx| {
+                                this.apply_tactile_hardware_edit(
+                                    |d| {
+                                        d.network.mode = if d.network.mode == NetworkMode::UserNat {
+                                            NetworkMode::Isolated
+                                        } else {
+                                            NetworkMode::UserNat
+                                        };
+                                    },
+                                    cx,
+                                );
+                            }),
+                        )),
                 ),
         )
 }
@@ -2087,7 +2076,9 @@ fn render_overview_tab(
         .id("adv-overview-scroll")
         .flex_1()
         .w_full()
-        .max_w(Tokens::CONTENT_MAX_W)
+        .when(app.advanced_stage_collapsed, |el| {
+            el.max_w(Tokens::CONTENT_MAX_W)
+        })
         .min_w_0()
         .min_h_0()
         .pb(Tokens::PAGE_PAD_Y)
@@ -2098,17 +2089,6 @@ fn render_overview_tab(
         .when(is_running, |el| {
             el.child(render_cold_edit_bar(dirty, theme, t, cx))
         })
-        // OS Summary & ISO inspection from compat_ui
-        .child(compat_ui::render_os_summary_row(
-            "ov-iso",
-            vm.guest_os,
-            vm.iso_path.as_deref().and_then(|p| app.cached_iso_facts(p)),
-            app.expanded_iso_details.contains("ov-iso"),
-            Some(vm.id.clone()),
-            theme,
-            t,
-            cx,
-        ))
         // Diagnosis & Guided Recovery (if present)
         .when(
             app.vm_diagnoses.contains_key(&vm.id) || app.vm_recovery_sessions.contains_key(&vm.id),
@@ -2126,9 +2106,19 @@ fn render_overview_tab(
                 ))
             },
         )
-        // Core spec & boot SettingsList
+        // OS summary, core spec & boot SettingsList
         .child(
             settings_list(theme)
+                .child(compat_ui::render_os_summary_row(
+                    "ov-iso",
+                    vm.guest_os,
+                    vm.iso_path.as_deref().and_then(|p| app.cached_iso_facts(p)),
+                    app.expanded_iso_details.contains("ov-iso"),
+                    Some(vm.id.clone()),
+                    theme,
+                    t,
+                    cx,
+                ))
                 .child(settings_row(
                     t.t("dashboard.field_iso_media").to_string(),
                     iso_display,
@@ -2386,6 +2376,12 @@ fn render_advanced_stage(
 ) -> impl IntoElement {
     let t = &app.translator;
     let is_running = app.running_vm_ids.contains(&vm.id);
+    let collapsed = app.advanced_stage_collapsed;
+    let effective = app
+        .editing_vm
+        .as_ref()
+        .filter(|e| e.id == vm.id)
+        .unwrap_or(vm);
     let tabs = [
         (VmDetailTab::General, t.t("dashboard.tab_general")),
         (VmDetailTab::Hardware, t.t("dashboard.tab_hardware")),
@@ -2395,90 +2391,161 @@ fn render_advanced_stage(
         (VmDetailTab::Logs, t.t("dashboard.tab_logs")),
         (VmDetailTab::Advanced, t.t("dashboard.tab_advanced")),
     ];
+    let pane_toggle_icon = if collapsed {
+        "icons/panel-left-open.svg"
+    } else {
+        "icons/panel-left-close.svg"
+    };
+    let pane_toggle_tooltip = if collapsed {
+        t.t("dashboard.show_display_pane").to_string()
+    } else {
+        t.t("dashboard.hide_display_pane").to_string()
+    };
 
     div()
+        .flex()
+        .flex_row()
         .flex_1()
         .min_w_0()
         .min_h_0()
-        .flex()
-        .flex_col()
-        .gap(Tokens::GAP_MD)
-        // Segmented tab bar
+        .gap(Tokens::GAP_LG)
+        // Persistent left column: display bezel + collapsible QEMU command card
+        .when(!collapsed, |el| {
+            el.child(
+                div()
+                    .w(relative(0.46))
+                    .min_w(px(360.0))
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .gap(Tokens::GAP_MD)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .flex()
+                            .flex_col()
+                            .child(render_stage_bezel(app, vm, true, theme, cx)),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .child(render_launch_plan_cmd_card(app, effective, theme, cx)),
+                    ),
+            )
+        })
+        // Right column: tabbed inspector filling the remaining width
         .child(
             div()
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .child(
-                    tab_bar(theme).children(tabs.into_iter().map(|(tab, label)| {
-                        let active = app.active_vm_tab == tab;
-                        segmented_option(
-                            SharedString::from(format!("adv-tab-{tab:?}")),
-                            label.to_string(),
-                            active,
-                            theme,
-                            on_app(cx, move |this, cx| this.set_vm_tab(tab, cx)),
-                        )
-                    })),
-                ),
-        )
-        // Active tab body
-        .child(match app.active_vm_tab {
-            VmDetailTab::General => {
-                render_overview_tab(app, vm, resolution, theme, cx).into_any_element()
-            }
-            VmDetailTab::Hardware => {
-                render_hardware_split_tab(app, vm, resolution, theme, cx).into_any_element()
-            }
-            VmDetailTab::Storage => div()
-                .id("adv-storage-scroll")
                 .flex_1()
                 .min_w_0()
                 .min_h_0()
-                .overflow_y_scroll()
-                .child(storage_snapshots::render_storage_tab(
-                    app, vm, is_running, theme, cx,
-                ))
-                .into_any_element(),
-            VmDetailTab::Snapshots => div()
-                .id("adv-snapshots-scroll")
-                .flex_1()
-                .min_w_0()
-                .min_h_0()
-                .overflow_y_scroll()
-                .child(storage_snapshots::render_snapshots_tab(
-                    app, vm, is_running, theme, cx,
-                ))
-                .into_any_element(),
-            VmDetailTab::Network => div()
-                .id("adv-network-scroll")
-                .flex_1()
-                .min_w_0()
-                .min_h_0()
-                .overflow_y_scroll()
-                .child(network_logs::render_network_tab(
-                    app, vm, is_running, theme, cx,
-                ))
-                .into_any_element(),
-            VmDetailTab::Logs => div()
                 .flex()
                 .flex_col()
-                .flex_1()
-                .min_w_0()
-                .min_h_0()
-                .child(network_logs::render_logs_tab(app, theme, cx))
-                .into_any_element(),
-            VmDetailTab::Advanced => div()
-                .id("adv-tuning-scroll")
-                .flex_1()
-                .min_w_0()
-                .min_h_0()
-                .overflow_y_scroll()
-                .child(advanced::render_advanced_tab(
-                    app, vm, is_running, theme, cx,
-                ))
-                .into_any_element(),
-        })
+                .gap(Tokens::GAP_MD)
+                // Segmented tab bar + display pane visibility toggle
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(Tokens::GAP_SM)
+                        .child(
+                            div()
+                                .id("adv-tab-bar-scroll")
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_x_scroll()
+                                .flex()
+                                .items_center()
+                                .child(tab_bar(theme).flex_shrink_0().children(
+                                    tabs.into_iter().map(|(tab, label)| {
+                                        let active = app.active_vm_tab == tab;
+                                        segmented_option(
+                                            SharedString::from(format!("adv-tab-{tab:?}")),
+                                            label.to_string(),
+                                            active,
+                                            theme,
+                                            on_app(cx, move |this, cx| this.set_vm_tab(tab, cx)),
+                                        )
+                                    }),
+                                )),
+                        )
+                        .child(div().flex_shrink_0().child(icon_button(
+                            "adv-toggle-display-pane",
+                            pane_toggle_icon,
+                            pane_toggle_tooltip,
+                            None,
+                            theme,
+                            on_app(cx, |this, cx| {
+                                this.toggle_advanced_stage_collapsed(cx);
+                            }),
+                        ))),
+                )
+                // Active tab body
+                .child(match app.active_vm_tab {
+                    VmDetailTab::General => {
+                        render_overview_tab(app, vm, resolution, theme, cx).into_any_element()
+                    }
+                    VmDetailTab::Hardware => {
+                        render_hardware_tab(app, vm, resolution, theme, cx).into_any_element()
+                    }
+                    VmDetailTab::Storage => div()
+                        .id("adv-storage-scroll")
+                        .flex_1()
+                        .w_full()
+                        .min_w_0()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .child(storage_snapshots::render_storage_tab(
+                            app, vm, is_running, theme, cx,
+                        ))
+                        .into_any_element(),
+                    VmDetailTab::Snapshots => div()
+                        .id("adv-snapshots-scroll")
+                        .flex_1()
+                        .w_full()
+                        .min_w_0()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .child(storage_snapshots::render_snapshots_tab(
+                            app, vm, is_running, theme, cx,
+                        ))
+                        .into_any_element(),
+                    VmDetailTab::Network => div()
+                        .id("adv-network-scroll")
+                        .flex_1()
+                        .w_full()
+                        .min_w_0()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .child(network_logs::render_network_tab(
+                            app, vm, is_running, theme, cx,
+                        ))
+                        .into_any_element(),
+                    VmDetailTab::Logs => div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .w_full()
+                        .min_w_0()
+                        .min_h_0()
+                        .child(network_logs::render_logs_tab(app, theme, cx))
+                        .into_any_element(),
+                    VmDetailTab::Advanced => div()
+                        .id("adv-tuning-scroll")
+                        .flex_1()
+                        .w_full()
+                        .min_w_0()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .child(advanced::render_advanced_tab(
+                            app, vm, is_running, theme, cx,
+                        ))
+                        .into_any_element(),
+                }),
+        )
 }
 
 /// Main Dashboard workspace: renders either the serene empty state or the selected VM

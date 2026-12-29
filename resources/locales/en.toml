@@ -301,6 +301,8 @@ menu_display = "Display"
 menu_devices = "Devices"
 toolbar_clipboard = "Clipboard"
 toolbar_auto_resize = "Auto-resize 1:1"
+hide_display_pane = "Hide display pane"
+show_display_pane = "Show display pane"
 
 [create_vm]
 title = "New Machine"

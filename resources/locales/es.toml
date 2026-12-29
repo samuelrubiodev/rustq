@@ -301,6 +301,8 @@ menu_display = "Pantalla"
 menu_devices = "Dispositivos"
 toolbar_clipboard = "Portapapeles"
 toolbar_auto_resize = "Auto-resolución 1:1"
+hide_display_pane = "Ocultar visor"
+show_display_pane = "Mostrar visor"
 
 [create_vm]
 title = "Nueva máquina"

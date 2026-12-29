@@ -241,6 +241,7 @@ pub struct RustQApp {
     pub fwd_label_input: Entity<TextInput>,
     pub qemu_arg_input: Entity<TextInput>,
     pub show_vm_command: bool,
+    pub advanced_stage_collapsed: bool,
     pub compat_popover_open: bool,
     pub quick_specs_popover_open: bool,
     pub editing_vm: Option<VmSpec>,
@@ -623,6 +624,7 @@ impl RustQApp {
             fwd_label_input,
             qemu_arg_input,
             show_vm_command: false,
+            advanced_stage_collapsed: false,
             compat_popover_open: false,
             quick_specs_popover_open: false,
             editing_vm: None,
@@ -1282,6 +1284,11 @@ impl RustQApp {
 
     pub fn toggle_vm_command(&mut self, cx: &mut Context<Self>) {
         self.show_vm_command = !self.show_vm_command;
+        cx.notify();
+    }
+
+    pub fn toggle_advanced_stage_collapsed(&mut self, cx: &mut Context<Self>) {
+        self.advanced_stage_collapsed = !self.advanced_stage_collapsed;
         cx.notify();
     }
 

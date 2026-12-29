@@ -962,7 +962,13 @@ pub fn render_diagnosis_and_recovery_card(
                 );
             }
 
-            if recovery_session.is_none() && !has_trial_for_vm {
+            let can_offer_recovery = !(report.overall_certainty == CauseCertainty::Confirmed
+                && report
+                    .causes
+                    .iter()
+                    .all(|c| c.suggested_mutations.is_empty()));
+
+            if recovery_session.is_none() && !has_trial_for_vm && can_offer_recovery {
                 inner = inner.child(div().flex().child(button(
                     SharedString::from(format!("{id_prefix}-start-recovery")),
                     t.t("compat.recovery_start_btn").to_string(),

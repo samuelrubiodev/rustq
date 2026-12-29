@@ -629,6 +629,9 @@ whpx_irqchip_failure = "Failed to initialize the WHPX interrupt controller. Try 
 [compat.diag.kb009]
 cpu_or_hyperv_unsupported = "The selected CPU model or Hyper-V enlightenments are not supported on this host."
 
+[compat.diag.kb010]
+disk_write_lock = "Another QEMU process is currently using this machine's disk or firmware image. Close it before starting again."
+
 [ui]
 # Sidebar Engine status
 engine_missing_short = "Missing"

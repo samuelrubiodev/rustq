@@ -629,6 +629,9 @@ whpx_irqchip_failure = "Error al inicializar el controlador de interrupciones en
 [compat.diag.kb009]
 cpu_or_hyperv_unsupported = "El modelo de procesador o las extensiones Hyper-V no son compatibles con este equipo."
 
+[compat.diag.kb010]
+disk_write_lock = "Otro proceso de QEMU está usando el disco o firmware de esta máquina. Ciérralo antes de volver a arrancarla."
+
 [ui]
 # Sidebar Engine status
 engine_missing_short = "Falta"

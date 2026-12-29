@@ -9,7 +9,7 @@ use crate::components::icon;
 use crate::theme::{ThemePalette, Tokens};
 
 /// Height of the idle top bezel strip sitting outside the VNC framebuffer (0 px overlap).
-pub const TOP_MENU_BEZEL_HEIGHT: f32 = 14.0;
+pub const TOP_MENU_BEZEL_HEIGHT: f32 = 20.0;
 
 /// Grace period before collapsing the top floating menu after the pointer leaves.
 pub const TOP_MENU_HIDE_DELAY: Duration = Duration::from_millis(300);
@@ -155,20 +155,48 @@ fn build_category_items(
     }
 }
 
-/// Renders the thin `14 px` top bezel handle placed directly above the VNC framebuffer.
+/// Renders the thin `20 px` top bezel handle placed directly above the VNC framebuffer.
+/// When `capture_hint` is `Some`, a discreet active-input indicator sits in the right corner.
 pub fn render_top_menu_strip(
     id_prefix: &'static str,
     menu_visible: bool,
+    capture_hint: Option<SharedString>,
     theme: &ThemePalette,
     on_hover: impl Fn(bool, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
     let pill_fg = theme.pill_float_fg;
+    let success = theme.success;
     let strip_id = SharedString::from(format!("{id_prefix}-strip"));
     let group_name = SharedString::from(format!("{id_prefix}-strip-group"));
+
+    let capture_indicator = capture_hint.map(|hint| {
+        div()
+            .absolute()
+            .right(px(10.0))
+            .top_0()
+            .bottom_0()
+            .flex()
+            .items_center()
+            .gap(px(5.0))
+            .child(
+                div()
+                    .size(px(5.0))
+                    .rounded(Tokens::RADIUS_PILL)
+                    .bg(success)
+                    .flex_shrink_0(),
+            )
+            .child(
+                div()
+                    .text_size(px(10.5))
+                    .text_color(pill_fg.opacity(0.68))
+                    .child(hint),
+            )
+    });
 
     if menu_visible {
         div()
             .id(strip_id)
+            .relative()
             .w_full()
             .h(px(TOP_MENU_BEZEL_HEIGHT))
             .flex_shrink_0()
@@ -188,11 +216,13 @@ pub fn render_top_menu_strip(
                     .rounded(Tokens::RADIUS_PILL)
                     .bg(pill_fg.opacity(0.45)),
             )
+            .when_some(capture_indicator, |el, indicator| el.child(indicator))
             .into_any_element()
     } else {
         div()
             .id(strip_id)
             .group(group_name.clone())
+            .relative()
             .w_full()
             .h(px(TOP_MENU_BEZEL_HEIGHT))
             .flex_shrink_0()
@@ -219,6 +249,7 @@ pub fn render_top_menu_strip(
                     .bg(pill_fg.opacity(0.32))
                     .group_hover(group_name, |s| s.bg(pill_fg.opacity(0.72))),
             )
+            .when_some(capture_indicator, |el, indicator| el.child(indicator))
             .into_any_element()
     }
 }

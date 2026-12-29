@@ -1,10 +1,10 @@
 use gpui::{
-    Context, Entity, IntoElement, MouseButton, Render, Task, WeakEntity, Window, div, prelude::*,
-    px, rgb,
+    Context, Entity, IntoElement, MouseButton, Render, SharedString, Task, WeakEntity, Window, div,
+    prelude::*, px, rgb,
 };
 
 use crate::app::RustQApp;
-use crate::display_view::VmDisplayView;
+use crate::display_view::{DisplayCaptureChanged, VmDisplayView};
 use crate::theme::{ThemePalette, Tokens};
 use crate::views::display_menu::{
     DisplayMenuCallbacks, DisplayMenuCategory, DisplayMenuLabels, DisplayMenuState,
@@ -21,7 +21,6 @@ pub struct PopoutDisplayConfig {
     pub vnc_port: u16,
     pub auto_resize: bool,
     pub clipboard_sharing: bool,
-    pub hud_active: String,
 }
 
 /// Independent native GPUI window hosting a 60 FPS interactive [`VmDisplayView`]
@@ -51,16 +50,18 @@ impl PopoutDisplayWindow {
             vnc_port,
             auto_resize,
             clipboard_sharing,
-            hud_active,
         } = config;
         let display_view = cx.new(|cx| {
             let mut view = VmDisplayView::new(cx);
-            view.set_hud_active_label(hud_active);
             view.set_clipboard_sharing(clipboard_sharing);
             view.sync_target(Some((vm_id.clone(), vnc_port)), true, auto_resize, cx);
             view.request_capture_on_next_render(cx);
             view
         });
+        cx.subscribe(&display_view, |_, _, _: &DisplayCaptureChanged, cx| {
+            cx.notify();
+        })
+        .detach();
 
         if let Some(app_entity) = app.upgrade() {
             let display_view_for_obs = display_view.clone();
@@ -214,6 +215,7 @@ impl Render for PopoutDisplayWindow {
             pause_label,
             shutdown_label,
             reembed_label,
+            control_active_hint,
         ) = self
             .app
             .read_with(cx, |app, _| {
@@ -251,6 +253,7 @@ impl Render for PopoutDisplayWindow {
                     pause_label,
                     shutdown_label,
                     t.t("dashboard.reembed_display").to_string(),
+                    t.t("dashboard.control_active_hint").to_string(),
                 )
             })
             .unwrap_or_else(|_| {
@@ -269,6 +272,7 @@ impl Render for PopoutDisplayWindow {
                     "Pausar".to_string(),
                     "Apagar".to_string(),
                     "Volver a incrustar".to_string(),
+                    "Control activo · Ctrl+Alt".to_string(),
                 )
             });
 
@@ -279,6 +283,11 @@ impl Render for PopoutDisplayWindow {
         };
         let top_menu_open = self.active_display_menu.is_some();
         let top_menu_visible = self.top_menu_expanded || top_menu_open;
+        let capture_hint = self
+            .display_view
+            .read(cx)
+            .is_captured()
+            .then(|| SharedString::from(control_active_hint));
 
         let app_for_clip = self.app.clone();
         let vm_id_clip = self.vm_id.clone();
@@ -447,6 +456,7 @@ impl Render for PopoutDisplayWindow {
                     .child(render_top_menu_strip(
                         "popout-top-menu",
                         top_menu_visible,
+                        capture_hint,
                         &theme,
                         move |hovered, _, cx| {
                             popout_for_strip.update(cx, |this, cx| {

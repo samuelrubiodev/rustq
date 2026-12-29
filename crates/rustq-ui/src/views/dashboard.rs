@@ -742,12 +742,17 @@ fn render_stage_bezel(
             .relative()
             .flex()
             .flex_col()
-            // Dedicated 14 px top bezel strip outside the VNC framebuffer (0 px overlap)
+            // Dedicated 20 px top bezel strip outside the VNC framebuffer (0 px overlap)
             .when(show_embedded_dock, |el| {
                 let app_for_top_strip = cx.entity().clone();
+                let capture_hint =
+                    app.display_view.read(cx).is_captured().then(|| {
+                        SharedString::from(t.t("dashboard.control_active_hint").to_string())
+                    });
                 el.child(render_top_menu_strip(
                     "embedded-top-menu",
                     top_menu_visible,
+                    capture_hint,
                     theme,
                     move |hovered, _, cx| {
                         app_for_top_strip.update(cx, |this, cx| {

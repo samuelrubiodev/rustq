@@ -24,7 +24,7 @@ use rustq_core::{
 use tracing::{error, info};
 
 use crate::components::Tone;
-use crate::display_view::{DisplayViewEvent, VmDisplayView};
+use crate::display_view::{DisplayCaptureChanged, DisplayViewEvent, VmDisplayView};
 use crate::i18n::Translator;
 use crate::popout_display::{PopoutDisplayConfig, PopoutDisplayWindow};
 use crate::text_input::TextInput;
@@ -548,6 +548,10 @@ impl RustQApp {
                 }
             },
         )
+        .detach();
+        cx.subscribe(&display_view, |_, _, _: &DisplayCaptureChanged, cx| {
+            cx.notify();
+        })
         .detach();
 
         let mut app = Self {
@@ -1881,11 +1885,6 @@ impl RustQApp {
     }
 
     pub fn sync_display_preview(&mut self, cx: &mut Context<Self>) {
-        let hud_active = self
-            .translator
-            .t("dashboard.control_active_hint")
-            .to_string();
-
         let (target, interactive_enabled, auto_resize, clipboard_sharing) =
             if self.route == NavRoute::Dashboard {
                 self.selected_vm()
@@ -1912,7 +1911,6 @@ impl RustQApp {
                 (None, false, false, false)
             };
         self.display_view.update(cx, |view, cx| {
-            view.set_hud_active_label(hud_active);
             view.set_clipboard_sharing(clipboard_sharing);
             view.sync_target(target, interactive_enabled, auto_resize, cx);
         });
@@ -1984,11 +1982,6 @@ impl RustQApp {
                         )
                     });
 
-                let hud_active = self
-                    .translator
-                    .t("dashboard.control_active_hint")
-                    .to_string();
-
                 // Disconnect the main embedded VNC session before opening the pop-out
                 // so we never hold two concurrent VNC clients for the same VM.
                 self.popout_opening.insert(vm_id.clone());
@@ -2022,7 +2015,6 @@ impl RustQApp {
                                     vnc_port,
                                     auto_resize,
                                     clipboard_sharing,
-                                    hud_active,
                                 },
                                 weak_app,
                                 window,

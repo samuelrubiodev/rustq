@@ -6,9 +6,9 @@ use rustq_core::{
 
 use crate::app::{RustQApp, SettingsTab};
 use crate::components::{
-    ButtonVariant, TagTone, Tone, banner, compact_button, dropdown_option, dropdown_trigger,
+    ButtonVariant, Tone, banner, compact_button, dropdown_option, dropdown_trigger,
     numeric_stepper, on_app, page_header, seg_inline, seg_inline_option, segmented_option,
-    settings_list, settings_row, tactile_switch, tag,
+    settings_list, settings_row, tactile_switch,
 };
 use crate::theme::{ThemePalette, Tokens};
 
@@ -485,7 +485,7 @@ fn render_engine_paths_tab(
         .child(settings_row(
             t.t("settings.settings_file_label").to_string(),
             settings_file_path,
-            tag("TOML", TagTone::Neutral, theme),
+            div(),
             true,
             theme,
         ))
@@ -543,29 +543,20 @@ fn render_compatibility_tab(
                 t.t("settings.kb_layers_label"),
                 layers
             ),
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .child(tag(
-                    format!("v{}", app.kb_status.schema_version),
-                    TagTone::Success,
-                    theme,
-                ))
-                .child(compact_button(
-                    "settings-kb-sync",
-                    if app.kb_sync_busy {
-                        t.t("settings.kb_syncing").to_string()
-                    } else {
-                        t.t("ui.settings_kb_sync_now").to_string()
-                    },
-                    Some("icons/refresh-cw.svg"),
-                    ButtonVariant::Secondary,
-                    theme,
-                    on_app(cx, |this, cx| {
-                        this.trigger_kb_sync(false, cx);
-                    }),
-                )),
+            compact_button(
+                "settings-kb-sync",
+                if app.kb_sync_busy {
+                    t.t("settings.kb_syncing").to_string()
+                } else {
+                    t.t("ui.settings_kb_sync_now").to_string()
+                },
+                Some("icons/refresh-cw.svg"),
+                ButtonVariant::Secondary,
+                theme,
+                on_app(cx, |this, cx| {
+                    this.trigger_kb_sync(false, cx);
+                }),
+            ),
             false,
             theme,
         ))

@@ -59,14 +59,6 @@ pub enum VmDetailTab {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum InventoryStatusFilter {
-    #[default]
-    All,
-    Running,
-    Stopped,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SettingsTab {
     #[default]
     General,
@@ -215,7 +207,6 @@ pub struct RustQApp {
     pub selected_vm_id: Option<String>,
     pub active_vm_tab: VmDetailTab,
     pub inventory_filter_input: Entity<TextInput>,
-    pub inventory_status_filter: InventoryStatusFilter,
     pub vm_logs_cache: Vec<String>,
     pub fwd_protocol: PortProtocol,
     pub fwd_host_port_input: Entity<TextInput>,
@@ -590,7 +581,6 @@ impl RustQApp {
             selected_vm_id: None,
             active_vm_tab: VmDetailTab::General,
             inventory_filter_input,
-            inventory_status_filter: InventoryStatusFilter::All,
             vm_logs_cache: Vec::new(),
             fwd_protocol: PortProtocol::Tcp,
             fwd_host_port_input,

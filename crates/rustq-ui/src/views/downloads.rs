@@ -159,34 +159,33 @@ pub fn render_downloads(
         _ => None,
     };
 
-    let (hero_icon_color, hero_title, hero_tag_label, hero_tag_tone, hero_subtitle) =
-        match &app.engine_state {
-            EngineScanState::Completed(QemuDetectionReport::Found(inst)) => {
-                let version = inst.version.trim_start_matches("QEMU ").trim();
-                let src = source_label(inst.source, t);
-                (
-                    theme.success,
-                    format!("QEMU {version}"),
-                    t.t("ui.engine_verified").to_string(),
-                    TagTone::Success,
-                    format!("{src} · {}", inst.root_dir.display()),
-                )
-            }
-            EngineScanState::Completed(QemuDetectionReport::Missing { .. }) => (
-                theme.warning,
-                t.t("ui.engine_not_found_title").to_string(),
-                t.t("ui.engine_required").to_string(),
-                TagTone::Warning,
-                t.t("ui.engine_not_found_desc").to_string(),
-            ),
-            EngineScanState::Scanning => (
-                theme.text_muted,
-                t.t("downloads.status_scanning").to_string(),
+    let (hero_icon_color, hero_title, hero_tag, hero_subtitle) = match &app.engine_state {
+        EngineScanState::Completed(QemuDetectionReport::Found(inst)) => {
+            let version = inst.version.trim_start_matches("QEMU ").trim();
+            let src = source_label(inst.source, t);
+            (
+                theme.text_secondary,
+                format!("QEMU {version}"),
+                None,
+                format!("{src} · {}", inst.root_dir.display()),
+            )
+        }
+        EngineScanState::Completed(QemuDetectionReport::Missing { .. }) => (
+            theme.warning,
+            t.t("ui.engine_not_found_title").to_string(),
+            Some((t.t("ui.engine_required").to_string(), TagTone::Warning)),
+            t.t("ui.engine_not_found_desc").to_string(),
+        ),
+        EngineScanState::Scanning => (
+            theme.text_muted,
+            t.t("downloads.status_scanning").to_string(),
+            Some((
                 t.t("ui.engine_scanning_short").to_string(),
                 TagTone::Neutral,
-                t.t("downloads.subtitle").to_string(),
-            ),
-        };
+            )),
+            t.t("downloads.subtitle").to_string(),
+        ),
+    };
 
     let hero_cta = if is_installing {
         compact_button(
@@ -260,10 +259,9 @@ pub fn render_downloads(
         .into_any_element()
     };
 
-    let (detected_source_label, detected_source_tone) = match found_inst.as_ref() {
-        Some(inst) => (source_label(inst.source, t), TagTone::Neutral),
-        None => (t.t("ui.engine_source_none").to_string(), TagTone::Warning),
-    };
+    let missing_source_tag = found_inst
+        .is_none()
+        .then(|| (t.t("ui.engine_source_none").to_string(), TagTone::Warning));
 
     let has_manual_path = app.draft_settings.manual_qemu_path.is_some();
     let native_options = native_install_options_for_host();
@@ -364,9 +362,7 @@ pub fn render_downloads(
                                     div()
                                         .size(px(40.0))
                                         .rounded(px(9.0))
-                                        .bg(theme.surface)
-                                        .border_1()
-                                        .border_color(theme.border)
+                                        .bg(theme.control_bg)
                                         .flex()
                                         .items_center()
                                         .justify_center()
@@ -395,7 +391,9 @@ pub fn render_downloads(
                                                         .truncate()
                                                         .child(hero_title),
                                                 )
-                                                .child(tag(hero_tag_label, hero_tag_tone, theme)),
+                                                .when_some(hero_tag, |el, (label, tone)| {
+                                                    el.child(tag(label, tone, theme))
+                                                }),
                                         )
                                         .child(
                                             div()
@@ -446,7 +444,9 @@ pub fn render_downloads(
                         .items_center()
                         .gap(px(8.0))
                         .flex_shrink_0()
-                        .child(tag(detected_source_label, detected_source_tone, theme))
+                        .when_some(missing_source_tag, |el, (label, tone)| {
+                            el.child(tag(label, tone, theme))
+                        })
                         .when(has_manual_path, |el| {
                             el.child(compact_button(
                                 "dl-clear-manual-path",

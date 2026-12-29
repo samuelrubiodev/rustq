@@ -128,9 +128,7 @@ pub fn render_storage_tab(
                                             div()
                                                 .size(px(34.0))
                                                 .rounded(Tokens::RADIUS_CONTROL)
-                                                .bg(theme.surface)
-                                                .border_1()
-                                                .border_color(theme.border)
+                                                .bg(theme.control_bg)
                                                 .flex()
                                                 .items_center()
                                                 .justify_center()
@@ -138,7 +136,7 @@ pub fn render_storage_tab(
                                                 .child(icon(
                                                     "icons/hard-drive.svg",
                                                     px(16.0),
-                                                    theme.accent,
+                                                    theme.text_secondary,
                                                 )),
                                         )
                                         .child(
@@ -559,7 +557,7 @@ pub fn render_storage_tab(
                                         "icons/disc.svg",
                                         px(15.0),
                                         if iso_mounted {
-                                            theme.accent
+                                            theme.text_secondary
                                         } else {
                                             theme.text_muted
                                         },
@@ -573,32 +571,14 @@ pub fn render_storage_tab(
                                             .min_w_0()
                                             .child(
                                                 div()
-                                                    .flex()
-                                                    .items_center()
-                                                    .gap(px(8.0))
+                                                    .text_size(px(13.0))
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(theme.text_primary)
                                                     .min_w_0()
-                                                    .child(
-                                                        div()
-                                                            .text_size(px(13.0))
-                                                            .font_weight(FontWeight::MEDIUM)
-                                                            .text_color(theme.text_primary)
-                                                            .min_w_0()
-                                                            .truncate()
-                                                            .child(iso_file_name.unwrap_or_else(
-                                                                || {
-                                                                    t.t("ui.storage_iso_empty")
-                                                                        .to_string()
-                                                                },
-                                                            )),
-                                                    )
-                                                    .when(iso_mounted, |row| {
-                                                        row.child(tag(
-                                                            t.t("ui.storage_iso_mounted")
-                                                                .to_string(),
-                                                            TagTone::Success,
-                                                            theme,
-                                                        ))
-                                                    }),
+                                                    .truncate()
+                                                    .child(iso_file_name.unwrap_or_else(|| {
+                                                        t.t("ui.storage_iso_empty").to_string()
+                                                    })),
                                             ),
                                     ),
                             )

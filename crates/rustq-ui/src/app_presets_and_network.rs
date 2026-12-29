@@ -6,7 +6,7 @@ use rustq_core::{
     VmPreset, WhpxIrqchipMode, split_qemu_args,
 };
 
-use crate::app::{FeedbackNotice, InventoryStatusFilter, RustQApp};
+use crate::app::{FeedbackNotice, RustQApp};
 use crate::components::Tone;
 
 impl RustQApp {
@@ -38,15 +38,6 @@ impl RustQApp {
             .update(cx, |inp, cx| inp.set_value(ram_str, cx));
         self.create_disk_input
             .update(cx, |inp, cx| inp.set_value(disk_str, cx));
-        cx.notify();
-    }
-
-    pub fn set_inventory_status_filter(
-        &mut self,
-        filter: InventoryStatusFilter,
-        cx: &mut Context<Self>,
-    ) {
-        self.inventory_status_filter = filter;
         cx.notify();
     }
 

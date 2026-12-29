@@ -177,6 +177,14 @@ fn render_vm_header(
     let is_running = app.running_vm_ids.contains(&vm.id);
     let is_paused = app.paused_vm_ids.contains(&vm.id);
     let is_shutting_down = app.shutting_down_vm_ids.contains(&vm.id);
+    let is_popped_out = app.is_vm_popped_out(&vm.id);
+    let bezel_visible = !is_advanced || app.active_vm_tab == VmDetailTab::Hardware;
+    let bezel_has_primary = bezel_visible && ((!is_running && !is_paused) || is_popped_out);
+    let header_cta_variant = if bezel_has_primary {
+        ButtonVariant::Secondary
+    } else {
+        ButtonVariant::Primary
+    };
     let pill_label = build_compat_pill_label(vm, resolution, t);
 
     let (dot_color, status_line) = if is_shutting_down {
@@ -320,7 +328,7 @@ fn render_vm_header(
                         "simple-primary-resume",
                         t.t("dashboard.resume_vm").to_string(),
                         Some("icons/play-fill.svg"),
-                        ButtonVariant::Primary,
+                        header_cta_variant,
                         theme,
                         on_app(cx, move |this, cx| {
                             this.pause_or_resume_vm(vm_id.clone(), cx)
@@ -333,7 +341,7 @@ fn render_vm_header(
                         "simple-primary-display",
                         t.t("dashboard.open_display").to_string(),
                         Some("icons/monitor.svg"),
-                        ButtonVariant::Primary,
+                        header_cta_variant,
                         theme,
                         on_app(cx, move |this, cx| {
                             this.open_vm_display(vm_id.clone(), cx);
@@ -346,7 +354,7 @@ fn render_vm_header(
                         "simple-primary-start",
                         t.t("dashboard.start_vm").to_string(),
                         Some("icons/play-fill.svg"),
-                        ButtonVariant::Primary,
+                        header_cta_variant,
                         theme,
                         on_app(cx, move |this, cx| this.start_vm(vm_id.clone(), cx)),
                     )
@@ -409,7 +417,7 @@ fn render_vm_header(
                             "adv-hdr-display",
                             t.t("dashboard.open_display").to_string(),
                             Some("icons/monitor.svg"),
-                            ButtonVariant::Primary,
+                            header_cta_variant,
                             theme,
                             on_app(cx, move |this, cx| {
                                 this.open_vm_display(vm_id_display.clone(), cx);
@@ -423,7 +431,7 @@ fn render_vm_header(
                         "adv-hdr-start",
                         t.t("dashboard.start_vm").to_string(),
                         Some("icons/play-fill.svg"),
-                        ButtonVariant::Primary,
+                        header_cta_variant,
                         theme,
                         on_app(cx, move |this, cx| this.start_vm(vm_id.clone(), cx)),
                     ))
@@ -1309,33 +1317,6 @@ fn render_compat_popover(
                     },
                 ),
         )
-        // Footer close button (pinned, never clipped)
-        .child(
-            div()
-                .flex_shrink_0()
-                .pt(px(6.0))
-                .border_t_1()
-                .border_color(theme.border_subtle)
-                .flex()
-                .justify_end()
-                .child(
-                    div()
-                        .id("compat-popover-close-btn")
-                        .px(px(10.0))
-                        .py(px(4.0))
-                        .rounded(Tokens::RADIUS_SM)
-                        .bg(theme.surface)
-                        .border_1()
-                        .border_color(theme.border)
-                        .text_size(px(11.5))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(theme.text_primary)
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover_bg))
-                        .child(t.t("dashboard.close").to_string())
-                        .on_click(cx.listener(|this, _, _, cx| this.close_popovers(cx))),
-                ),
-        )
 }
 
 /// Quick specs popover for Simple Mode (`Editar specs`) so users can tune vCPU/RAM/ISO
@@ -1751,8 +1732,6 @@ fn render_launch_plan_cmd_card(
             div()
                 .rounded(px(7.0))
                 .bg(theme.terminal_bg)
-                .border_1()
-                .border_color(theme.border_subtle)
                 .px(px(10.0))
                 .py(px(8.0))
                 .flex()

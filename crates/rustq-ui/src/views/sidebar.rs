@@ -94,27 +94,13 @@ fn engine_status_indicator(app: &RustQApp, theme: &ThemePalette) -> AnyElement {
         EngineScanState::Completed(QemuDetectionReport::Found(inst)) => {
             let version = inst.version.trim_start_matches("QEMU ").trim().to_string();
             div()
-                .flex()
-                .items_center()
-                .gap(px(5.0))
                 .max_w(px(72.0))
                 .min_w_0()
                 .flex_shrink_0()
-                .child(
-                    div()
-                        .size(px(6.0))
-                        .rounded(Tokens::RADIUS_PILL)
-                        .bg(theme.success)
-                        .flex_shrink_0(),
-                )
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .text_color(theme.text_muted)
-                        .min_w_0()
-                        .truncate()
-                        .child(version),
-                )
+                .text_size(px(11.0))
+                .text_color(theme.text_muted)
+                .truncate()
+                .child(version)
                 .into_any_element()
         }
         EngineScanState::Completed(QemuDetectionReport::Missing { .. }) => div()
@@ -298,16 +284,26 @@ pub fn render_sidebar(
                         && app.selected_vm_id.as_deref() == Some(vm.id.as_str());
                     let is_running = app.running_vm_ids.contains(&vm.id);
                     let is_paused = app.paused_vm_ids.contains(&vm.id);
+                    let has_error =
+                        !is_running && !is_paused && app.vm_diagnoses.contains_key(&vm.id);
 
                     let (dot_color, status_text) = if is_paused {
-                        (theme.warning, t.t("dashboard.status_paused").to_string())
-                    } else if is_running {
-                        (theme.success, t.t("dashboard.status_running").to_string())
-                    } else {
                         (
-                            theme.text_muted.opacity(0.6),
+                            Some(theme.warning),
+                            t.t("dashboard.status_paused").to_string(),
+                        )
+                    } else if is_running {
+                        (
+                            Some(theme.success),
+                            t.t("dashboard.status_running").to_string(),
+                        )
+                    } else if has_error {
+                        (
+                            Some(theme.danger),
                             t.t("dashboard.status_stopped").to_string(),
                         )
+                    } else {
+                        (None, t.t("dashboard.status_stopped").to_string())
                     };
 
                     let row_bg = if is_selected {
@@ -368,13 +364,15 @@ pub fn render_sidebar(
                                         .flex()
                                         .items_center()
                                         .gap(px(6.0))
-                                        .child(
-                                            div()
-                                                .size(px(6.0))
-                                                .rounded(Tokens::RADIUS_PILL)
-                                                .bg(dot_color)
-                                                .flex_shrink_0(),
-                                        )
+                                        .when_some(dot_color, |row, color| {
+                                            row.child(
+                                                div()
+                                                    .size(px(6.0))
+                                                    .rounded(Tokens::RADIUS_PILL)
+                                                    .bg(color)
+                                                    .flex_shrink_0(),
+                                            )
+                                        })
                                         .child(
                                             div()
                                                 .text_size(px(11.5))

@@ -902,42 +902,37 @@ pub fn render_diagnosis_and_recovery_card(
                         .child(t.t("compat.diag_unknown_summary").to_string()),
                 );
             } else {
-                inner = inner.child(div().flex().flex_col().gap(px(6.0)).children(
-                    report.causes.iter().take(3).map(|cause| {
-                        let localized = localize_diagnosed_cause(cause, t);
-                        let line = if advanced_mode {
-                            format!("[{}] {localized}", cause.rule_id)
-                        } else {
-                            localized
-                        };
-                        div()
-                            .p(px(8.0))
-                            .rounded(Tokens::RADIUS_SM)
-                            .bg(theme.control_bg)
-                            .border_1()
-                            .border_color(theme.border_subtle)
-                            .flex()
-                            .flex_col()
-                            .gap(px(3.0))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(theme.text_primary)
-                                    .child(line),
-                            )
-                    }),
-                ));
+                inner = inner.child(
+                    div()
+                        .pt(px(8.0))
+                        .border_t_1()
+                        .border_color(theme.border_subtle)
+                        .flex()
+                        .flex_col()
+                        .gap(px(5.0))
+                        .children(report.causes.iter().take(3).map(|cause| {
+                            let localized = localize_diagnosed_cause(cause, t);
+                            let line = if advanced_mode {
+                                format!("[{}] {localized}", cause.rule_id)
+                            } else {
+                                localized
+                            };
+                            div()
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(theme.text_primary)
+                                .child(line)
+                        })),
+                );
             }
 
             if advanced_mode && let Some(last_line) = &report.last_error_line {
                 inner = inner.child(
                     div()
-                        .p(px(8.0))
+                        .px(px(8.0))
+                        .py(px(6.0))
                         .rounded(Tokens::RADIUS_SM)
                         .bg(theme.terminal_bg)
-                        .border_1()
-                        .border_color(theme.border_subtle)
                         .text_size(px(10.5))
                         .text_color(theme.text_secondary)
                         .child(last_line.clone()),
@@ -971,7 +966,7 @@ pub fn render_diagnosis_and_recovery_card(
                     SharedString::from(format!("{id_prefix}-start-recovery")),
                     t.t("compat.recovery_start_btn").to_string(),
                     Some("icons/refresh.svg"),
-                    ButtonVariant::Primary,
+                    ButtonVariant::SoftAccent,
                     theme,
                     on_app(cx, move |this, cx| {
                         this.start_guided_recovery(&vm_id_start_rec, cx);
@@ -982,33 +977,21 @@ pub fn render_diagnosis_and_recovery_card(
 
         // 2. Guided Recovery section
         if let Some(trial) = active_trial.filter(|tr| tr.vm_id == vm_id) {
-            let (banner_bg, banner_border, banner_prefix) = match trial.state {
-                RecoveryTrialState::Starting => (
-                    theme.control_bg,
-                    theme.border_strong,
-                    t.t("compat.recovery_trial_starting"),
-                ),
-                RecoveryTrialState::Running => (
-                    theme.accent_subtle,
-                    theme.accent,
-                    t.t("compat.recovery_trial_banner"),
-                ),
-                RecoveryTrialState::Failed => (
-                    theme.danger_subtle,
-                    theme.danger,
-                    t.t("compat.recovery_trial_failed"),
-                ),
+            let (trial_fg, banner_prefix) = match trial.state {
+                RecoveryTrialState::Starting => {
+                    (theme.text_primary, t.t("compat.recovery_trial_starting"))
+                }
+                RecoveryTrialState::Running => (theme.accent, t.t("compat.recovery_trial_banner")),
+                RecoveryTrialState::Failed => (theme.danger, t.t("compat.recovery_trial_failed")),
             };
             let show_commit = trial.can_commit();
             let show_next = trial.state != RecoveryTrialState::Starting;
 
             inner = inner.child(
                 div()
-                    .p(px(10.0))
-                    .rounded(Tokens::RADIUS_SM)
-                    .bg(banner_bg)
-                    .border_1()
-                    .border_color(banner_border)
+                    .pt(px(10.0))
+                    .border_t_1()
+                    .border_color(theme.border_subtle)
                     .flex()
                     .flex_col()
                     .gap(px(8.0))
@@ -1016,7 +999,7 @@ pub fn render_diagnosis_and_recovery_card(
                         div()
                             .text_xs()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(theme.text_primary)
+                            .text_color(trial_fg)
                             .child(format!("{banner_prefix} — {}", trial.candidate_label)),
                     )
                     .child(
@@ -1029,7 +1012,7 @@ pub fn render_diagnosis_and_recovery_card(
                                     SharedString::from(format!("{id_prefix}-rec-commit")),
                                     t.t("compat.recovery_commit_btn").to_string(),
                                     Some("icons/check-circle.svg"),
-                                    ButtonVariant::Primary,
+                                    ButtonVariant::SoftAccent,
                                     theme,
                                     on_app(cx, move |this, cx| {
                                         this.commit_active_recovery(&vm_id_commit, cx);
@@ -1044,7 +1027,7 @@ pub fn render_diagnosis_and_recovery_card(
                                     if show_commit {
                                         ButtonVariant::Secondary
                                     } else {
-                                        ButtonVariant::Primary
+                                        ButtonVariant::SoftAccent
                                     },
                                     theme,
                                     on_app(cx, move |this, cx| {
@@ -1069,11 +1052,9 @@ pub fn render_diagnosis_and_recovery_card(
             let vm_id_revert_idle = vm_id.to_string();
             inner = inner.child(
                 div()
-                    .p(px(10.0))
-                    .rounded(Tokens::RADIUS_SM)
-                    .bg(theme.control_bg)
-                    .border_1()
-                    .border_color(theme.border)
+                    .pt(px(10.0))
+                    .border_t_1()
+                    .border_color(theme.border_subtle)
                     .flex()
                     .flex_col()
                     .gap(px(8.0))
@@ -1104,7 +1085,7 @@ pub fn render_diagnosis_and_recovery_card(
                                         SharedString::from(format!("{id_prefix}-rec-try")),
                                         t.t("compat.recovery_try_btn").to_string(),
                                         Some("icons/play.svg"),
-                                        ButtonVariant::Primary,
+                                        ButtonVariant::SoftAccent,
                                         theme,
                                         on_app(cx, move |this, cx| {
                                             this.try_next_recovery_candidate(&vm_id_try_rec, cx);

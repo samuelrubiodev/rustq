@@ -11,7 +11,7 @@ use crate::components::{
     on_app, section_kicker, seg_inline, seg_inline_option, settings_list, settings_row,
     settings_row_vertical, tactile_switch, tag,
 };
-use crate::theme::{ThemePalette, Tokens};
+use crate::theme::ThemePalette;
 
 fn build_qemu_preview(app: &RustQApp, vm: &VmSpec) -> String {
     app.preview_command(vm)
@@ -335,7 +335,7 @@ pub fn render_advanced_tab(
                                 .child(if is_windows {
                                     tag(
                                         t.t("ui.adv_hyperv_recommended").to_string(),
-                                        TagTone::Accent,
+                                        TagTone::Neutral,
                                         theme,
                                     )
                                 } else {
@@ -370,45 +370,38 @@ pub fn render_advanced_tab(
                         .flex_col()
                         .gap(px(10.0))
                         .when(!extra_args.is_empty(), |col| {
-                            col.child(
-                                div()
-                                    .p(px(8.0))
-                                    .rounded(Tokens::RADIUS_SM)
-                                    .bg(theme.control_bg)
-                                    .border_1()
-                                    .border_color(theme.border_subtle)
-                                    .flex()
-                                    .flex_wrap()
-                                    .gap(px(6.0))
-                                    .children(extra_args.iter().enumerate().map(|(idx, arg)| {
-                                        let arg_text = arg.clone();
-                                        div()
-                                            .id(SharedString::from(format!("adv-extra-arg-{idx}")))
-                                            .px(px(8.0))
-                                            .py(px(3.0))
-                                            .rounded(px(5.0))
-                                            .bg(theme.surface)
-                                            .border_1()
-                                            .border_color(theme.border)
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(5.0))
-                                            .text_size(px(11.0))
-                                            .text_color(theme.text_primary)
-                                            .when(!is_running, |el| el.cursor_pointer())
-                                            .child(arg_text)
-                                            .when(!is_running, |el| {
-                                                el.child(icon(
-                                                    "icons/x.svg",
-                                                    px(10.0),
-                                                    theme.text_muted,
-                                                ))
-                                                .on_click(cx.listener(move |this, _, _, cx| {
+                            col.child(div().flex().flex_wrap().gap(px(6.0)).children(
+                                extra_args.iter().enumerate().map(|(idx, arg)| {
+                                    let arg_text = arg.clone();
+                                    div()
+                                        .id(SharedString::from(format!("adv-extra-arg-{idx}")))
+                                        .px(px(8.0))
+                                        .py(px(3.0))
+                                        .rounded(px(5.0))
+                                        .bg(theme.surface)
+                                        .border_1()
+                                        .border_color(theme.border)
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(5.0))
+                                        .text_size(px(11.0))
+                                        .text_color(theme.text_primary)
+                                        .when(!is_running, |el| el.cursor_pointer())
+                                        .child(arg_text)
+                                        .when(!is_running, |el| {
+                                            el.child(icon(
+                                                "icons/x.svg",
+                                                px(10.0),
+                                                theme.text_muted,
+                                            ))
+                                            .on_click(
+                                                cx.listener(move |this, _, _, cx| {
                                                     this.remove_vm_extra_qemu_arg(idx, cx);
-                                                }))
-                                            })
-                                    })),
-                            )
+                                                }),
+                                            )
+                                        })
+                                }),
+                            ))
                         })
                         .when(!is_running, |col| {
                             col.child(div().flex().flex_wrap().gap(px(6.0)).children(
@@ -443,13 +436,25 @@ pub fn render_advanced_tab(
                                         } else {
                                             theme.text_secondary
                                         })
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(5.0))
                                         .cursor_pointer()
                                         .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
-                                        .child(format!(
-                                            "{} {}",
-                                            if active { "✓" } else { "+" },
-                                            t.t(key)
+                                        .child(icon(
+                                            if active {
+                                                "icons/check.svg"
+                                            } else {
+                                                "icons/plus.svg"
+                                            },
+                                            px(11.0),
+                                            if active {
+                                                theme.accent
+                                            } else {
+                                                theme.text_secondary
+                                            },
                                         ))
+                                        .child(t.t(key).to_string())
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.toggle_quick_qemu_flag(owned_tokens.clone(), cx);
                                         }))

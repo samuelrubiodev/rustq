@@ -47,23 +47,6 @@ pub fn tone_colors(tone: Tone, theme: &ThemePalette) -> (Hsla, Hsla) {
     }
 }
 
-pub fn badge(label: impl Into<SharedString>, tone: Tone, theme: &ThemePalette) -> impl IntoElement {
-    let (fg, bg) = tone_colors(tone, theme);
-    div()
-        .flex()
-        .items_center()
-        .gap(px(6.0))
-        .px(px(8.0))
-        .py(px(2.0))
-        .rounded(Tokens::RADIUS_SM)
-        .bg(bg)
-        .text_color(fg)
-        .text_xs()
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .child(div().size(px(6.0)).rounded(Tokens::RADIUS_PILL).bg(fg))
-        .child(label.into())
-}
-
 struct CompatPillStyle {
     bg: Hsla,
     hover_bg: Hsla,
@@ -296,7 +279,7 @@ pub fn icon_button(
         .on_click(move |_, window, cx| on_click(window, cx))
 }
 
-/// Visual OS thumbnail artwork (`56×36` in sidebar) faithfully matching `proto-design`.
+/// Compact OS thumbnail with a clean solid surface and centered OS icon.
 pub fn os_thumbnail(
     profile: GuestOsProfile,
     vm_name: &str,
@@ -321,127 +304,31 @@ pub fn os_thumbnail(
         || lower.contains("fedora")
         || lower.contains("linux");
 
-    let base = div()
+    let (bg, icon_path, icon_color) = if is_windows {
+        (rgb(0x0E1B36), "icons/os-windows.svg", rgb(0x60A5FA))
+    } else if is_ubuntu {
+        (rgb(0x2D142C), "icons/os-ubuntu.svg", rgb(0xF97316))
+    } else if is_linux {
+        (rgb(0x111827), "icons/os-linux.svg", rgb(0x38BDF8))
+    } else if is_bsd {
+        (rgb(0x1F1019), "icons/os-bsd.svg", rgb(0xF87171))
+    } else {
+        (rgb(0x171820), "icons/monitor.svg", rgb(0x9CA3AF))
+    };
+
+    div()
         .w(width)
         .h(height)
         .rounded(radius)
         .overflow_hidden()
-        .relative()
         .flex_shrink_0()
+        .bg(bg)
         .border_1()
-        .border_color(rgba(0xFFFFFF24))
-        .shadow(vec![BoxShadow {
-            inset: false,
-            color: rgba(0x00000047).into(),
-            offset: point(px(0.0), px(2.0)),
-            blur_radius: px(6.0),
-            spread_radius: px(0.0),
-        }]);
-
-    if is_windows {
-        // Windows 11 Bloom layered sapphire/cyan petals on deep midnight navy
-        base.bg(rgb(0x071330))
-            .child(
-                div()
-                    .absolute()
-                    .left(relative(0.20))
-                    .top(relative(0.14))
-                    .w(relative(0.58))
-                    .h(relative(0.72))
-                    .rounded(Tokens::RADIUS_PILL)
-                    .bg(rgba(0x1D4ED8DD)),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left(relative(0.30))
-                    .top(relative(0.20))
-                    .w(relative(0.46))
-                    .h(relative(0.58))
-                    .rounded(Tokens::RADIUS_PILL)
-                    .bg(rgba(0x38BDF8CC)),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left(relative(0.42))
-                    .top(relative(0.28))
-                    .w(relative(0.26))
-                    .h(relative(0.34))
-                    .rounded(Tokens::RADIUS_PILL)
-                    .bg(rgba(0xBFDBFE66)),
-            )
-    } else if is_ubuntu {
-        // Ubuntu aubergine-to-orange glow with left dock bar and circle-of-friends emblem
-        base.bg(rgb(0x4C164A))
-            .child(
-                div()
-                    .absolute()
-                    .right(px(-6.0))
-                    .bottom(px(-6.0))
-                    .w(relative(0.75))
-                    .h(relative(0.85))
-                    .rounded(Tokens::RADIUS_PILL)
-                    .bg(rgba(0xE95420C8)),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .top_0()
-                    .bottom_0()
-                    .w(px(4.0))
-                    .bg(rgba(0x100A1088)),
-            )
-            .child(
-                div()
-                    .size_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(icon(
-                        "icons/os-ubuntu.svg",
-                        px(18.0),
-                        rgba(0xFFFFFFD9).into(),
-                    )),
-            )
-    } else if is_linux {
-        // Arch / Linux dark terminal workstation thumbnail
-        base.bg(rgb(0x0B1324))
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(
-                div()
-                    .w(relative(0.74))
-                    .h(relative(0.68))
-                    .rounded(px(3.0))
-                    .bg(rgb(0x0D1117))
-                    .border_1()
-                    .border_color(rgba(0x94A3B838))
-                    .flex()
-                    .flex_col()
-                    .overflow_hidden()
-                    .child(div().h(px(4.0)).w_full().bg(rgb(0x161B22)))
-                    .child(div().flex_1().px(px(4.0)).flex().items_center().child(icon(
-                        "icons/os-linux.svg",
-                        px(12.0),
-                        rgb(0x38BDF8).into(),
-                    ))),
-            )
-    } else if is_bsd {
-        base.bg(rgb(0x1F1019))
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(icon("icons/os-bsd.svg", px(16.0), rgb(0xF87171).into()))
-    } else {
-        base.bg(rgb(0x171820))
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(icon("icons/monitor.svg", px(15.0), rgb(0x9CA3AF).into()))
-    }
+        .border_color(rgba(0xFFFFFF1A))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(icon(icon_path, px(16.0), icon_color.into()))
 }
 
 /// 42px tactile toggle card (`VirtIO / UEFI / TPM 2.0 / SecureBoot / Red`) with pill switch.
@@ -743,14 +630,6 @@ pub fn tactile_slider(
                     }
                 })),
         )
-}
-
-pub fn card(theme: &ThemePalette) -> Div {
-    div()
-        .bg(theme.sidebar_bg)
-        .border_1()
-        .border_color(theme.border)
-        .rounded(Tokens::RADIUS_PANEL)
 }
 
 pub fn progress_bar(fraction: Option<f32>, theme: &ThemePalette) -> impl IntoElement {
@@ -1277,7 +1156,7 @@ pub fn on_app<T: 'static>(
     }
 }
 
-/// Compact editable numeric stepper (`−` | typed TextInput | `+`) for exact custom quantities.
+/// Compact editable numeric stepper (minus | typed TextInput | plus) for exact custom quantities.
 pub fn numeric_stepper(
     id_prefix: &'static str,
     input: gpui::Entity<crate::text_input::TextInput>,
@@ -1287,7 +1166,6 @@ pub fn numeric_stepper(
     on_inc: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let hover_bg = theme.surface_hover;
-    let hover_fg = theme.text_primary;
     div()
         .flex()
         .items_center()
@@ -1303,12 +1181,9 @@ pub fn numeric_stepper(
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_xs()
-                .font_weight(gpui::FontWeight::BOLD)
-                .text_color(theme.text_muted)
                 .cursor_pointer()
-                .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
-                .child("−")
+                .hover(move |s| s.bg(hover_bg))
+                .child(icon("icons/minus.svg", px(12.0), theme.text_secondary))
                 .on_click(move |_, window, cx| on_dec(window, cx)),
         )
         .child(div().w(input_width).child(input))
@@ -1323,12 +1198,9 @@ pub fn numeric_stepper(
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_xs()
-                .font_weight(gpui::FontWeight::BOLD)
-                .text_color(theme.text_muted)
                 .cursor_pointer()
-                .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
-                .child("+")
+                .hover(move |s| s.bg(hover_bg))
+                .child(icon("icons/plus.svg", px(12.0), theme.text_secondary))
                 .on_click(move |_, window, cx| on_inc(window, cx)),
         )
 }

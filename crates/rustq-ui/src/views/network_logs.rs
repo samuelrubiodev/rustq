@@ -361,7 +361,7 @@ pub fn render_network_tab(
                                                     .gap(px(10.0))
                                                     .flex_1()
                                                     .min_w_0()
-                                                    .child(tag(proto, TagTone::Accent, theme))
+                                                    .child(tag(proto, TagTone::Neutral, theme))
                                                     .child(
                                                         div()
                                                             .text_xs()

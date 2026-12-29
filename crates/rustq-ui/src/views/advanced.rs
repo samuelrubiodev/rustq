@@ -122,9 +122,6 @@ pub fn render_advanced_tab(
 
     div()
         .w_full()
-        .when(app.advanced_stage_collapsed, |el| {
-            el.max_w(Tokens::CONTENT_MAX_W)
-        })
         .p(Tokens::GAP_XS)
         .pb(Tokens::PAGE_PAD_Y)
         .flex()

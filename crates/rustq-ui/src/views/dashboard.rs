@@ -1850,9 +1850,6 @@ fn render_hardware_tab(
         .id("adv-hardware-right-scroll")
         .flex_1()
         .w_full()
-        .when(app.advanced_stage_collapsed, |el| {
-            el.max_w(Tokens::CONTENT_MAX_W)
-        })
         .min_w_0()
         .min_h_0()
         .pb(Tokens::PAGE_PAD_Y)
@@ -2076,9 +2073,6 @@ fn render_overview_tab(
         .id("adv-overview-scroll")
         .flex_1()
         .w_full()
-        .when(app.advanced_stage_collapsed, |el| {
-            el.max_w(Tokens::CONTENT_MAX_W)
-        })
         .min_w_0()
         .min_h_0()
         .pb(Tokens::PAGE_PAD_Y)
@@ -2443,14 +2437,23 @@ fn render_advanced_stage(
                 .flex()
                 .flex_col()
                 .gap(Tokens::GAP_MD)
-                // Segmented tab bar + display pane visibility toggle
+                // Display pane visibility toggle + segmented tab bar
                 .child(
                     div()
                         .flex_shrink_0()
                         .flex()
                         .items_center()
-                        .justify_between()
                         .gap(Tokens::GAP_SM)
+                        .child(div().flex_shrink_0().child(icon_button(
+                            "adv-toggle-display-pane",
+                            pane_toggle_icon,
+                            pane_toggle_tooltip,
+                            None,
+                            theme,
+                            on_app(cx, |this, cx| {
+                                this.toggle_advanced_stage_collapsed(cx);
+                            }),
+                        )))
                         .child(
                             div()
                                 .id("adv-tab-bar-scroll")
@@ -2471,17 +2474,7 @@ fn render_advanced_stage(
                                         )
                                     }),
                                 )),
-                        )
-                        .child(div().flex_shrink_0().child(icon_button(
-                            "adv-toggle-display-pane",
-                            pane_toggle_icon,
-                            pane_toggle_tooltip,
-                            None,
-                            theme,
-                            on_app(cx, |this, cx| {
-                                this.toggle_advanced_stage_collapsed(cx);
-                            }),
-                        ))),
+                        ),
                 )
                 // Active tab body
                 .child(match app.active_vm_tab {

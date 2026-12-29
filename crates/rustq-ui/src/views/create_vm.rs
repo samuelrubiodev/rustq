@@ -216,19 +216,19 @@ pub fn render_create_vm(
                 theme,
             )))
         })
-        .when_some(app.create_vm_notice.as_ref(), |el, notice| {
-            let icon_path = match notice.tone {
-                Tone::Success => "icons/check-circle.svg",
-                Tone::Warning | Tone::Danger => "icons/alert-triangle.svg",
-                _ => "icons/info.svg",
-            };
-            el.child(div().flex_shrink_0().child(banner(
-                notice.message.clone(),
-                notice.tone,
-                icon_path,
-                theme,
-            )))
-        })
+        .when_some(
+            app.create_vm_notice
+                .as_ref()
+                .filter(|n| matches!(n.tone, Tone::Danger | Tone::Warning)),
+            |el, notice| {
+                el.child(div().flex_shrink_0().child(banner(
+                    notice.message.clone(),
+                    notice.tone,
+                    "icons/alert-triangle.svg",
+                    theme,
+                )))
+            },
+        )
         // 62% / 38% Flexbox Split
         .child(
             div()

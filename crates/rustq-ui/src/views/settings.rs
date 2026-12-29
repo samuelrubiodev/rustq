@@ -84,27 +84,34 @@ pub fn render_settings(
                         ),
                 ),
         )
-        .when_some(app.settings_notice.as_ref(), |this, notice| {
-            let icon_path = match notice.tone {
-                Tone::Success => "icons/check-circle.svg",
-                Tone::Danger | Tone::Warning => "icons/alert-triangle.svg",
-                _ => "icons/shield-check.svg",
-            };
-            this.child(banner(
-                notice.message.clone(),
-                notice.tone,
-                icon_path,
-                theme,
-            ))
-        })
-        .when(unsaved && app.settings_notice.is_none(), |this| {
-            this.child(banner(
-                t.t("settings.dirty_notice").to_string(),
-                Tone::Warning,
-                "icons/alert-triangle.svg",
-                theme,
-            ))
-        })
+        .when_some(
+            app.settings_notice
+                .as_ref()
+                .filter(|n| matches!(n.tone, Tone::Danger | Tone::Warning)),
+            |this, notice| {
+                this.child(banner(
+                    notice.message.clone(),
+                    notice.tone,
+                    "icons/alert-triangle.svg",
+                    theme,
+                ))
+            },
+        )
+        .when(
+            unsaved
+                && !app
+                    .settings_notice
+                    .as_ref()
+                    .is_some_and(|n| matches!(n.tone, Tone::Danger | Tone::Warning)),
+            |this| {
+                this.child(banner(
+                    t.t("settings.dirty_notice").to_string(),
+                    Tone::Warning,
+                    "icons/alert-triangle.svg",
+                    theme,
+                ))
+            },
+        )
         .child(
             div()
                 .flex()

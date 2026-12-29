@@ -99,10 +99,12 @@ impl RustQApp {
                 {
                     editing.network = spec.network.clone();
                 }
-                self.dashboard_notice = Some(FeedbackNotice {
-                    message: self.translator.t(success_key).to_string(),
-                    tone: Tone::Success,
-                });
+                self.dashboard_notice = None;
+                self.push_toast(
+                    self.translator.t(success_key).to_string(),
+                    Tone::Success,
+                    cx,
+                );
             }
             Err(err) => {
                 self.dashboard_notice = Some(FeedbackNotice {
@@ -198,11 +200,12 @@ impl RustQApp {
     pub fn copy_selected_vm_logs(&mut self, cx: &mut Context<Self>) {
         let joined = self.vm_logs_cache.join("\n");
         cx.write_to_clipboard(ClipboardItem::new_string(joined));
-        self.dashboard_notice = Some(FeedbackNotice {
-            message: self.translator.t("dashboard.logs_copied").to_string(),
-            tone: Tone::Success,
-        });
-        cx.notify();
+        self.dashboard_notice = None;
+        self.push_toast(
+            self.translator.t("dashboard.logs_copied").to_string(),
+            Tone::Success,
+            cx,
+        );
     }
 
     pub fn export_selected_vm_logs(&mut self, cx: &mut Context<Self>) {
@@ -219,14 +222,16 @@ impl RustQApp {
 
         match fs::write(&log_file, content) {
             Ok(()) => {
-                self.dashboard_notice = Some(FeedbackNotice {
-                    message: format!(
+                self.dashboard_notice = None;
+                self.push_toast(
+                    format!(
                         "{} {}",
                         self.translator.t("dashboard.logs_exported"),
                         log_file.display()
                     ),
-                    tone: Tone::Success,
-                });
+                    Tone::Success,
+                    cx,
+                );
             }
             Err(err) => {
                 self.dashboard_notice = Some(FeedbackNotice {
@@ -243,11 +248,12 @@ impl RustQApp {
             self.services.vm_runner.clear_vm_logs(&vm.id);
         }
         self.vm_logs_cache.clear();
-        self.dashboard_notice = Some(FeedbackNotice {
-            message: self.translator.t("dashboard.logs_cleared").to_string(),
-            tone: Tone::Info,
-        });
-        cx.notify();
+        self.dashboard_notice = None;
+        self.push_toast(
+            self.translator.t("dashboard.logs_cleared").to_string(),
+            Tone::Info,
+            cx,
+        );
     }
 
     fn persist_selected_vm_tuning(
@@ -294,10 +300,12 @@ impl RustQApp {
                 {
                     editing.qemu_tuning = spec.qemu_tuning.clone();
                 }
-                self.dashboard_notice = Some(FeedbackNotice {
-                    message: self.translator.t(success_key).to_string(),
-                    tone: Tone::Success,
-                });
+                self.dashboard_notice = None;
+                self.push_toast(
+                    self.translator.t(success_key).to_string(),
+                    Tone::Success,
+                    cx,
+                );
             }
             Err(err) => {
                 self.dashboard_notice = Some(FeedbackNotice {

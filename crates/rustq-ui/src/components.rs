@@ -924,26 +924,79 @@ pub fn banner(
     tone: Tone,
     icon_path: &'static str,
     theme: &ThemePalette,
-) -> impl IntoElement {
+) -> Div {
     let (fg, bg) = tone_colors(tone, theme);
     div()
         .flex()
         .items_center()
-        .gap(px(10.0))
+        .gap(px(8.0))
         .px(px(12.0))
-        .py(px(9.0))
+        .py(px(8.0))
         .rounded(Tokens::RADIUS_CONTROL)
         .bg(bg)
         .border_1()
-        .border_color(fg.opacity(0.32))
-        .child(icon(icon_path, px(15.0), fg))
+        .border_color(fg.opacity(0.22))
+        .child(icon(icon_path, px(14.0), fg))
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .text_xs()
+                .text_size(px(12.0))
                 .text_color(theme.text_primary)
                 .child(message.into()),
+        )
+}
+
+/// Compact floating notification toast anchored to the bottom-right corner with zero layout shift.
+pub fn toast_overlay(
+    message: impl Into<SharedString>,
+    tone: Tone,
+    theme: &ThemePalette,
+    on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let (tone_fg, _) = tone_colors(tone, theme);
+    let hover_bg = theme.surface_hover;
+    let muted = theme.text_muted;
+    div()
+        .absolute()
+        .bottom(px(16.0))
+        .right(px(16.0))
+        .max_w(px(340.0))
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .px(px(12.0))
+        .py(px(8.0))
+        .rounded(Tokens::RADIUS_MD)
+        .bg(theme.surface_elevated)
+        .border_1()
+        .border_color(theme.border_subtle)
+        .shadow(theme.shadow_elevated())
+        .child(
+            div()
+                .size(px(6.0))
+                .rounded(Tokens::RADIUS_PILL)
+                .bg(tone_fg)
+                .flex_shrink_0(),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(12.0))
+                .text_color(theme.text_primary)
+                .child(message.into()),
+        )
+        .child(
+            div()
+                .id("toast-dismiss")
+                .flex_shrink_0()
+                .cursor_pointer()
+                .rounded(Tokens::RADIUS_SM)
+                .p(px(2.0))
+                .hover(move |style| style.bg(hover_bg))
+                .child(icon("icons/x.svg", px(12.0), muted))
+                .on_click(move |_, window, cx| on_dismiss(window, cx)),
         )
 }
 

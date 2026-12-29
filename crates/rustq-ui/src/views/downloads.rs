@@ -306,19 +306,19 @@ pub fn render_downloads(
                 theme,
             ))
         })
-        .when_some(app.manifest_notice.as_ref(), |this, notice| {
-            let notice_icon = match notice.tone {
-                Tone::Success => "icons/check-circle.svg",
-                Tone::Warning | Tone::Danger => "icons/alert-triangle.svg",
-                _ => "icons/info.svg",
-            };
-            this.child(banner(
-                notice.message.clone(),
-                notice.tone,
-                notice_icon,
-                theme,
-            ))
-        })
+        .when_some(
+            app.manifest_notice
+                .as_ref()
+                .filter(|n| matches!(n.tone, Tone::Danger | Tone::Warning)),
+            |this, notice| {
+                this.child(banner(
+                    notice.message.clone(),
+                    notice.tone,
+                    "icons/alert-triangle.svg",
+                    theme,
+                ))
+            },
+        )
         .when_some(
             match &app.runtime_state {
                 RuntimeActionState::Succeeded(path) => Some((

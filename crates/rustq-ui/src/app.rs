@@ -23,7 +23,7 @@ use rustq_core::{
 };
 use tracing::{error, info};
 
-use crate::components::Tone;
+use crate::components::{Tone, toast_overlay};
 use crate::display_view::{DisplayCaptureChanged, DisplayViewEvent, VmDisplayView};
 use crate::i18n::Translator;
 use crate::popout_display::{PopoutDisplayConfig, PopoutDisplayWindow};
@@ -276,6 +276,8 @@ pub struct RustQApp {
     top_menu_hide_task: Option<Task<()>>,
     pub(crate) top_menu_anim_epoch: u64,
     pub(crate) active_display_menu: Option<DisplayMenuCategory>,
+    pub active_toast: Option<FeedbackNotice>,
+    toast_dismiss_task: Option<Task<()>>,
 }
 
 impl RustQApp {
@@ -649,6 +651,8 @@ impl RustQApp {
             top_menu_hide_task: None,
             top_menu_anim_epoch: 0,
             active_display_menu: None,
+            active_toast: None,
+            toast_dismiss_task: None,
         };
 
         app.trigger_qemu_scan(cx);
@@ -735,6 +739,35 @@ impl RustQApp {
             return Some(vm);
         }
         self.machines.first()
+    }
+
+    /// Shows a transient floating toast notification in the bottom-right corner for ~3.2 s.
+    pub fn push_toast(&mut self, message: impl Into<String>, tone: Tone, cx: &mut Context<Self>) {
+        self.active_toast = Some(FeedbackNotice {
+            message: message.into(),
+            tone,
+        });
+        self.toast_dismiss_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(3200))
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                app.toast_dismiss_task = None;
+                if app.active_toast.is_some() {
+                    app.active_toast = None;
+                    cx.notify();
+                }
+            });
+        }));
+        cx.notify();
+    }
+
+    /// Manually dismisses the active floating toast notification, if any.
+    pub fn dismiss_toast(&mut self, cx: &mut Context<Self>) {
+        self.toast_dismiss_task = None;
+        if self.active_toast.take().is_some() {
+            cx.notify();
+        }
     }
 
     /// Updates hover state for the embedded floating action dock with a 300 ms hide grace period.
@@ -1214,16 +1247,12 @@ impl RustQApp {
         cx: &mut Context<Self>,
     ) {
         cx.write_to_clipboard(ClipboardItem::new_string(text));
-        let fb = Some(FeedbackNotice {
-            message: notice,
-            tone: Tone::Info,
-        });
         if for_create_vm {
-            self.create_vm_notice = fb;
+            self.create_vm_notice = None;
         } else {
-            self.dashboard_notice = fb;
+            self.dashboard_notice = None;
         }
-        cx.notify();
+        self.push_toast(notice, Tone::Info, cx);
     }
 
     pub fn open_vm_folder(&mut self, vm_disk_path: PathBuf, cx: &mut Context<Self>) {
@@ -1536,10 +1565,12 @@ impl RustQApp {
                     self.capabilities.default_architecture(),
                 );
                 self.sync_create_vm_inputs(cx);
-                self.settings_notice = Some(FeedbackNotice {
-                    message: self.translator.t("settings.saved_notice").to_string(),
-                    tone: Tone::Success,
-                });
+                self.settings_notice = None;
+                self.push_toast(
+                    self.translator.t("settings.saved_notice").to_string(),
+                    Tone::Success,
+                    cx,
+                );
                 info!("saved settings.toml");
                 if qemu_changed {
                     self.trigger_qemu_scan(cx);
@@ -1563,11 +1594,12 @@ impl RustQApp {
         self.draft_settings = AppSettings::with_default_machines_dir(default_machines);
         self.translator = Translator::new(self.draft_settings.language);
         self.sync_settings_inputs(cx);
-        self.settings_notice = Some(FeedbackNotice {
-            message: self.translator.t("settings.reset_notice").to_string(),
-            tone: Tone::Info,
-        });
-        cx.notify();
+        self.settings_notice = None;
+        self.push_toast(
+            self.translator.t("settings.reset_notice").to_string(),
+            Tone::Info,
+            cx,
+        );
     }
 
     pub fn pick_manual_qemu_dir(&mut self, cx: &mut Context<Self>) {
@@ -1718,10 +1750,12 @@ impl RustQApp {
                     Ok(saved) => {
                         info!(id = %saved.id, "updated VM configuration");
                         app.editing_vm = Some(saved);
-                        app.dashboard_notice = Some(FeedbackNotice {
-                            message: app.translator.t("dashboard.vm_updated_notice").to_string(),
-                            tone: Tone::Success,
-                        });
+                        app.dashboard_notice = None;
+                        app.push_toast(
+                            app.translator.t("dashboard.vm_updated_notice").to_string(),
+                            Tone::Success,
+                            cx,
+                        );
                         app.refresh_machines(cx);
                     }
                     Err(err) => {
@@ -1939,14 +1973,14 @@ impl RustQApp {
                     return;
                 }
                 let Some(vnc_port) = self.services.vm_runner.vnc_port(&vm_id) else {
-                    self.dashboard_notice = Some(FeedbackNotice {
-                        message: self
-                            .translator
+                    self.dashboard_notice = None;
+                    self.push_toast(
+                        self.translator
                             .t("dashboard.external_display_notice")
                             .to_string(),
-                        tone: Tone::Info,
-                    });
-                    cx.notify();
+                        Tone::Info,
+                        cx,
+                    );
                     return;
                 };
 
@@ -2055,14 +2089,14 @@ impl RustQApp {
             }
             DisplayWindowMode::ExternalQemu => {
                 let Some(pid) = self.services.vm_runner.pid(&vm_id) else {
-                    self.dashboard_notice = Some(FeedbackNotice {
-                        message: self
-                            .translator
+                    self.dashboard_notice = None;
+                    self.push_toast(
+                        self.translator
                             .t("dashboard.external_display_notice")
                             .to_string(),
-                        tone: Tone::Info,
-                    });
-                    cx.notify();
+                        Tone::Info,
+                        cx,
+                    );
                     return;
                 };
                 let platform = self.services.platform.clone();
@@ -2077,11 +2111,8 @@ impl RustQApp {
                         .await;
                     if result.is_err() {
                         let _ = this.update(cx, |app, cx| {
-                            app.dashboard_notice = Some(FeedbackNotice {
-                                message: fallback_msg,
-                                tone: Tone::Info,
-                            });
-                            cx.notify();
+                            app.dashboard_notice = None;
+                            app.push_toast(fallback_msg, Tone::Info, cx);
                         });
                     }
                 })
@@ -2207,10 +2238,12 @@ impl RustQApp {
                             .update(cx, |input, cx| input.set_value("", cx));
                         app.vm_draft = VmDraft::from_settings(&app.saved_settings, app.capabilities.default_architecture());
                         app.sync_create_vm_inputs(cx);
-                        app.dashboard_notice = Some(FeedbackNotice {
-                            message: app.translator.t("dashboard.vm_created_notice").to_string(),
-                            tone: Tone::Success,
-                        });
+                        app.dashboard_notice = None;
+                        app.push_toast(
+                            app.translator.t("dashboard.vm_created_notice").to_string(),
+                            Tone::Success,
+                            cx,
+                        );
                         app.refresh_machines(cx);
                         app.route = NavRoute::Dashboard;
                     }
@@ -2319,10 +2352,7 @@ impl RustQApp {
                     Ok(info_proc) => {
                         info!(vm = %info_proc.vm_id, pid = info_proc.pid, "started QEMU VM");
                         app.vm_diagnoses.remove(&vm_id_for_launch);
-                        app.dashboard_notice = Some(FeedbackNotice {
-                            message: app.translator.t("dashboard.vm_started_notice").to_string(),
-                            tone: Tone::Success,
-                        });
+                        app.dashboard_notice = None;
                     }
                     Err(err) => {
                         app.dashboard_notice = Some(FeedbackNotice {
@@ -2359,10 +2389,7 @@ impl RustQApp {
                 app.sync_running_vms(cx);
                 match result {
                     Ok(()) => {
-                        app.dashboard_notice = Some(FeedbackNotice {
-                            message: app.translator.t("dashboard.vm_stopped_notice").to_string(),
-                            tone: Tone::Info,
-                        });
+                        app.dashboard_notice = None;
                     }
                     Err(err) => {
                         app.dashboard_notice = Some(FeedbackNotice {
@@ -2458,10 +2485,7 @@ impl RustQApp {
                 match result {
                     Ok(_) => {
                         app.vm_diagnoses.remove(&vm_id_for_launch);
-                        app.dashboard_notice = Some(FeedbackNotice {
-                            message: app.translator.t("dashboard.vm_started_notice").to_string(),
-                            tone: Tone::Success,
-                        });
+                        app.dashboard_notice = None;
                     }
                     Err(err) => {
                         app.dashboard_notice = Some(FeedbackNotice {
@@ -2510,10 +2534,12 @@ impl RustQApp {
                 app.sync_running_vms(cx);
                 match result {
                     Ok(()) => {
-                        app.dashboard_notice = Some(FeedbackNotice {
-                            message: app.translator.t("dashboard.vm_deleted_notice").to_string(),
-                            tone: Tone::Info,
-                        });
+                        app.dashboard_notice = None;
+                        app.push_toast(
+                            app.translator.t("dashboard.vm_deleted_notice").to_string(),
+                            Tone::Info,
+                            cx,
+                        );
                         app.refresh_machines(cx);
                     }
                     Err(err) => {
@@ -2680,11 +2706,12 @@ impl RustQApp {
 
     pub fn copy_downloads_command(&mut self, command: String, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(command));
-        self.manifest_notice = Some(FeedbackNotice {
-            message: self.translator.t("downloads.cmd_copied_notice").to_string(),
-            tone: Tone::Info,
-        });
-        cx.notify();
+        self.manifest_notice = None;
+        self.push_toast(
+            self.translator.t("downloads.cmd_copied_notice").to_string(),
+            Tone::Info,
+            cx,
+        );
     }
 
     /// Silently fetches the remote runtime manifest on startup so the UI reflects
@@ -2713,13 +2740,14 @@ impl RustQApp {
             return;
         }
         self.manifest_refresh_busy = true;
-        self.manifest_notice = Some(FeedbackNotice {
-            message: self
-                .translator
+        self.manifest_notice = None;
+        self.push_toast(
+            self.translator
                 .t("downloads.manifest_refreshing")
                 .to_string(),
-            tone: Tone::Info,
-        });
+            Tone::Info,
+            cx,
+        );
 
         let runtime_manager = self.services.runtime_manager.clone();
         cx.spawn(async move |this, cx| {
@@ -2746,10 +2774,8 @@ impl RustQApp {
                                 .to_string()
                         };
                         app.install_plan = Some(plan);
-                        app.manifest_notice = Some(FeedbackNotice {
-                            message: msg,
-                            tone: Tone::Success,
-                        });
+                        app.manifest_notice = None;
+                        app.push_toast(msg, Tone::Success, cx);
                     }
                     Err(err) => {
                         app.manifest_notice = Some(FeedbackNotice {
@@ -2910,7 +2936,9 @@ impl Render for RustQApp {
             input.update(cx, |inp, _| inp.set_theme(theme));
         }
 
+        let dismiss_entity = cx.entity().clone();
         div()
+            .relative()
             .flex()
             .flex_col()
             .size_full()
@@ -3024,5 +3052,16 @@ impl Render for RustQApp {
                         },
                     ),
             )
+            .when_some(self.active_toast.as_ref(), |el, toast| {
+                let entity = dismiss_entity.clone();
+                el.child(toast_overlay(
+                    toast.message.clone(),
+                    toast.tone,
+                    &theme,
+                    move |_, cx| {
+                        entity.update(cx, |this, cx| this.dismiss_toast(cx));
+                    },
+                ))
+            })
     }
 }

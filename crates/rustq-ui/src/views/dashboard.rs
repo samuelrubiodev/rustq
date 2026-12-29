@@ -2569,21 +2569,41 @@ pub fn render_dashboard(
                 )
             },
         )
-        // Optional transient feedback banner
-        .when_some(app.dashboard_notice.as_ref(), |el, notice| {
-            let icon_path = match notice.tone {
-                Tone::Success => "icons/check-circle.svg",
-                Tone::Warning => "icons/alert-triangle.svg",
-                Tone::Danger => "icons/alert-triangle.svg",
-                _ => "icons/info.svg",
-            };
-            el.child(banner(
-                notice.message.clone(),
-                notice.tone,
-                icon_path,
-                theme,
-            ))
-        })
+        // Optional inline feedback banner (reserved exclusively for errors and persistent warnings)
+        .when_some(
+            app.dashboard_notice
+                .as_ref()
+                .filter(|n| matches!(n.tone, Tone::Danger | Tone::Warning)),
+            |el, notice| {
+                let hover_bg = theme.surface_hover;
+                let muted = theme.text_muted;
+                let dismiss_entity = cx.entity().clone();
+                el.child(
+                    banner(
+                        notice.message.clone(),
+                        notice.tone,
+                        "icons/alert-triangle.svg",
+                        theme,
+                    )
+                    .child(
+                        div()
+                            .id("dashboard-notice-dismiss")
+                            .flex_shrink_0()
+                            .cursor_pointer()
+                            .rounded(Tokens::RADIUS_SM)
+                            .p(px(2.0))
+                            .hover(move |s| s.bg(hover_bg))
+                            .child(icon("icons/x.svg", px(12.0), muted))
+                            .on_click(move |_, _, cx| {
+                                dismiss_entity.update(cx, |this, cx| {
+                                    this.dashboard_notice = None;
+                                    cx.notify();
+                                });
+                            }),
+                    ),
+                )
+            },
+        )
         // Main stage body (Simple vs Advanced)
         .child(if is_advanced {
             render_advanced_stage(app, &vm, &resolution, theme, cx).into_any_element()

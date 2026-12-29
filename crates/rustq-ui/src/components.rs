@@ -64,7 +64,49 @@ pub fn badge(label: impl Into<SharedString>, tone: Tone, theme: &ThemePalette) -
         .child(label.into())
 }
 
-/// Clickable `rustq-compat` preflight readiness pill matching `proto-design`.
+struct CompatPillStyle {
+    bg: Hsla,
+    hover_bg: Hsla,
+    border: Hsla,
+    hover_border: Hsla,
+    text_fg: Hsla,
+    hover_text_fg: Hsla,
+    dot_color: Hsla,
+}
+
+fn compat_pill_style(readiness: LaunchReadiness, theme: &ThemePalette) -> CompatPillStyle {
+    match readiness {
+        LaunchReadiness::Ready | LaunchReadiness::ReadyWithAdaptations => CompatPillStyle {
+            bg: theme.surface,
+            hover_bg: theme.surface_hover,
+            border: theme.border_subtle,
+            hover_border: theme.border_strong,
+            text_fg: theme.text_secondary,
+            hover_text_fg: theme.text_primary,
+            dot_color: theme.success,
+        },
+        LaunchReadiness::ReadyWithWarnings => CompatPillStyle {
+            bg: theme.warning_subtle,
+            hover_bg: theme.warning_subtle,
+            border: theme.warning_border,
+            hover_border: theme.warning,
+            text_fg: theme.warning_text,
+            hover_text_fg: theme.warning_text,
+            dot_color: theme.warning,
+        },
+        LaunchReadiness::Blocked => CompatPillStyle {
+            bg: theme.danger_subtle,
+            hover_bg: theme.danger_subtle,
+            border: theme.danger.opacity(0.45),
+            hover_border: theme.danger,
+            text_fg: theme.danger,
+            hover_text_fg: theme.danger,
+            dot_color: theme.danger,
+        },
+    }
+}
+
+/// Clickable `rustq-compat` preflight readiness chip.
 pub fn compat_pill(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
@@ -72,126 +114,69 @@ pub fn compat_pill(
     theme: &ThemePalette,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    let (bg, border, hover_border, text_fg, dot_bg, dot_fg, icon_path) = match readiness {
-        LaunchReadiness::Ready | LaunchReadiness::ReadyWithAdaptations => (
-            theme.success_subtle,
-            theme.success_border,
-            theme.success,
-            theme.success_text,
-            theme.success,
-            theme.success_fg,
-            "icons/check.svg",
-        ),
-        LaunchReadiness::ReadyWithWarnings => (
-            theme.warning_subtle,
-            theme.warning_border,
-            theme.warning,
-            theme.warning_text,
-            theme.warning,
-            theme.warning_fg,
-            "icons/alert-mark.svg",
-        ),
-        LaunchReadiness::Blocked => (
-            theme.danger_subtle,
-            theme.danger,
-            theme.danger,
-            theme.danger,
-            theme.danger,
-            rgb(0xFFFFFF).into(),
-            "icons/x.svg",
-        ),
-    };
+    let style = compat_pill_style(readiness, theme);
 
     div()
         .id(id.into())
         .flex()
         .items_center()
+        .flex_shrink_0()
         .gap(px(6.0))
-        .pl(px(6.0))
-        .pr(px(10.0))
+        .px(px(8.0))
         .py(px(3.0))
         .rounded(Tokens::RADIUS_PILL)
-        .bg(bg)
+        .bg(style.bg)
         .border_1()
-        .border_color(border)
+        .border_color(style.border)
         .text_size(px(11.5))
         .font_weight(gpui::FontWeight::MEDIUM)
-        .text_color(text_fg)
+        .text_color(style.text_fg)
         .cursor_pointer()
-        .hover(move |s| s.border_color(hover_border))
+        .hover(move |s| {
+            s.bg(style.hover_bg)
+                .border_color(style.hover_border)
+                .text_color(style.hover_text_fg)
+        })
         .child(
             div()
-                .size(px(15.0))
+                .size(px(6.0))
                 .rounded(Tokens::RADIUS_PILL)
-                .bg(dot_bg)
-                .flex()
-                .items_center()
-                .justify_center()
-                .flex_shrink_0()
-                .child(icon(icon_path, px(9.0), dot_fg)),
+                .bg(style.dot_color)
+                .flex_shrink_0(),
         )
         .child(label.into())
+        .child(icon("icons/chevron-down.svg", px(10.0), theme.text_muted))
         .on_click(move |_, window, cx| on_click(window, cx))
 }
 
-/// Non-interactive compact compat pill for secondary views (e.g. Settings/Downloads/Create VM).
+/// Non-interactive compact compat chip for secondary views (e.g. Settings/Downloads/Create VM).
 pub fn compat_pill_static(
     label: impl Into<SharedString>,
     readiness: LaunchReadiness,
     theme: &ThemePalette,
 ) -> impl IntoElement {
-    let (bg, border, text_fg, dot_bg, dot_fg, icon_path) = match readiness {
-        LaunchReadiness::Ready | LaunchReadiness::ReadyWithAdaptations => (
-            theme.success_subtle,
-            theme.success_border,
-            theme.success_text,
-            theme.success,
-            theme.success_fg,
-            "icons/check.svg",
-        ),
-        LaunchReadiness::ReadyWithWarnings => (
-            theme.warning_subtle,
-            theme.warning_border,
-            theme.warning_text,
-            theme.warning,
-            theme.warning_fg,
-            "icons/alert-mark.svg",
-        ),
-        LaunchReadiness::Blocked => (
-            theme.danger_subtle,
-            theme.danger,
-            theme.danger,
-            theme.danger,
-            rgb(0xFFFFFF).into(),
-            "icons/x.svg",
-        ),
-    };
+    let style = compat_pill_style(readiness, theme);
 
     div()
         .flex()
         .items_center()
+        .flex_shrink_0()
         .gap(px(6.0))
-        .pl(px(6.0))
-        .pr(px(10.0))
+        .px(px(8.0))
         .py(px(3.0))
         .rounded(Tokens::RADIUS_PILL)
-        .bg(bg)
+        .bg(style.bg)
         .border_1()
-        .border_color(border)
+        .border_color(style.border)
         .text_size(px(11.5))
         .font_weight(gpui::FontWeight::MEDIUM)
-        .text_color(text_fg)
-        .flex_shrink_0()
+        .text_color(style.text_fg)
         .child(
             div()
-                .size(px(15.0))
+                .size(px(6.0))
                 .rounded(Tokens::RADIUS_PILL)
-                .bg(dot_bg)
-                .flex()
-                .items_center()
-                .justify_center()
-                .flex_shrink_0()
-                .child(icon(icon_path, px(9.0), dot_fg)),
+                .bg(style.dot_color)
+                .flex_shrink_0(),
         )
         .child(label.into())
 }

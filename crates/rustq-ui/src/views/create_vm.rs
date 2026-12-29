@@ -81,11 +81,7 @@ fn compat_pill_summary(
     let mut parts = Vec::new();
     match readiness {
         LaunchReadiness::Ready | LaunchReadiness::ReadyWithAdaptations => {
-            parts.push(format!(
-                "{} {}",
-                accel_flag.to_uppercase(),
-                t.t("ui.compat_pill_ready")
-            ));
+            parts.push(accel_flag.to_uppercase());
         }
         LaunchReadiness::ReadyWithWarnings => {
             parts.push(format!(

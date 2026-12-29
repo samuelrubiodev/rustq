@@ -35,7 +35,7 @@ fn build_compat_pill_label(
     let mut parts = Vec::new();
     match resolution.readiness {
         LaunchReadiness::Ready | LaunchReadiness::ReadyWithAdaptations => {
-            parts.push(format!("{accel} {}", t.t("ui.compat_pill_ready")));
+            parts.push(accel);
         }
         LaunchReadiness::ReadyWithWarnings => {
             parts.push(format!("{} · {accel}", vm.architecture.label()));

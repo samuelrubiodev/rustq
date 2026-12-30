@@ -886,6 +886,48 @@ pub fn page_header(
         )
 }
 
+/// Standard full-width page root container without a max-width cap.
+pub fn page_shell() -> Div {
+    div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(Tokens::GAP_LG)
+        .px(Tokens::PAGE_PAD_X)
+        .py(Tokens::PAGE_PAD_Y)
+}
+
+/// Standard page header row with `page_header` on the left and actions on the right.
+pub fn page_header_bar(
+    title: impl Into<SharedString>,
+    subtitle: impl Into<SharedString>,
+    actions: impl IntoElement,
+    theme: &ThemePalette,
+) -> Div {
+    div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(Tokens::GAP_LG)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(page_header(title, subtitle, theme)),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap(Tokens::GAP_SM)
+                .child(actions),
+        )
+}
+
 pub fn inspector_section_header(
     label: impl Into<SharedString>,
     theme: &ThemePalette,

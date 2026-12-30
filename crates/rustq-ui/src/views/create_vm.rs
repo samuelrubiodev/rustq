@@ -10,9 +10,9 @@ use crate::app::{RustQApp, slugify_preview};
 use crate::compat_ui;
 use crate::components::{
     ButtonVariant, TagTone, Tone, banner, compact_button, compat_pill_static, disclosure_row,
-    dropdown_option, dropdown_trigger, icon, inspector_row, on_app, page_header, seg_inline,
-    seg_inline_option, settings_list, settings_row, settings_row_vertical, tactile_slider,
-    tactile_switch, tag,
+    dropdown_option, dropdown_trigger, icon, inspector_row, on_app, page_header, page_shell,
+    seg_inline, seg_inline_option, settings_list, settings_row, settings_row_vertical,
+    tactile_slider, tactile_switch, tag,
 };
 use crate::theme::{ThemePalette, Tokens};
 
@@ -189,15 +189,10 @@ pub fn render_create_vm(
     let accent_hover = theme.accent_hover;
     let text_on_accent = theme.text_on_accent;
 
-    div()
-        .flex()
-        .flex_col()
+    page_shell()
         .flex_1()
-        .min_w_0()
         .min_h_0()
         .gap(Tokens::GAP_MD)
-        .px(Tokens::PAGE_PAD_X)
-        .py(Tokens::PAGE_PAD_Y)
         // Header
         .child(div().flex_shrink_0().child(page_header(
             t.t("create_vm.title").to_string(),

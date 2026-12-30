@@ -7,8 +7,8 @@ use rustq_core::{
 use crate::app::{RustQApp, SettingsTab};
 use crate::components::{
     ButtonVariant, Tone, banner, compact_button, dropdown_option, dropdown_trigger,
-    numeric_stepper, on_app, page_header, seg_inline, seg_inline_option, segmented_option,
-    settings_list, settings_row, tab_bar, tactile_switch,
+    numeric_stepper, on_app, page_header_bar, page_shell, seg_inline, seg_inline_option,
+    segmented_option, settings_list, settings_row, tab_bar, tactile_switch,
 };
 use crate::theme::{ThemePalette, Tokens};
 
@@ -35,79 +35,62 @@ pub fn render_settings(
     let e_save = entity.clone();
     let e_reset = entity.clone();
 
-    div()
-        .flex()
-        .flex_col()
-        .gap(Tokens::GAP_LG)
-        .px(Tokens::PAGE_PAD_X)
-        .py(Tokens::PAGE_PAD_Y)
-        .max_w(Tokens::CONTENT_MAX_W)
-        .w_full()
-        .child(
+    page_shell()
+        .child(page_header_bar(
+            t.t("settings.title").to_string(),
+            t.t("settings.subtitle").to_string(),
             div()
                 .flex()
                 .items_center()
-                .justify_between()
-                .gap(Tokens::GAP_LG)
-                .child(page_header(
-                    t.t("settings.title").to_string(),
-                    t.t("settings.subtitle").to_string(),
+                .gap(Tokens::GAP_SM)
+                .when(unsaved, |row| {
+                    row.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(Tokens::GAP_XS)
+                            .mr(Tokens::GAP_XS)
+                            .child(
+                                div()
+                                    .size(px(6.0))
+                                    .rounded(Tokens::RADIUS_PILL)
+                                    .bg(theme.accent)
+                                    .flex_shrink_0(),
+                            )
+                            .child(
+                                div()
+                                    .text_size(Tokens::TEXT_XS)
+                                    .text_color(theme.text_muted)
+                                    .child(t.t("ui.settings_unsaved").to_string()),
+                            ),
+                    )
+                })
+                .child(compact_button(
+                    "settings-reset",
+                    t.t("ui.settings_reset").to_string(),
+                    Some("icons/refresh-cw.svg"),
+                    ButtonVariant::Secondary,
                     theme,
+                    move |_, cx| {
+                        e_reset.update(cx, |this, cx| this.reset_draft_settings(cx));
+                    },
                 ))
                 .child(
                     div()
-                        .flex()
-                        .items_center()
-                        .gap(Tokens::GAP_SM)
-                        .flex_shrink_0()
-                        .when(unsaved, |row| {
-                            row.child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(Tokens::GAP_XS)
-                                    .mr(Tokens::GAP_XS)
-                                    .child(
-                                        div()
-                                            .size(px(6.0))
-                                            .rounded(Tokens::RADIUS_PILL)
-                                            .bg(theme.accent)
-                                            .flex_shrink_0(),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(Tokens::TEXT_XS)
-                                            .text_color(theme.text_muted)
-                                            .child(t.t("ui.settings_unsaved").to_string()),
-                                    ),
-                            )
-                        })
+                        .when(!unsaved, |d| d.opacity(0.55))
                         .child(compact_button(
-                            "settings-reset",
-                            t.t("ui.settings_reset").to_string(),
-                            Some("icons/refresh-cw.svg"),
-                            ButtonVariant::Secondary,
+                            "settings-save",
+                            t.t("ui.settings_save").to_string(),
+                            Some("icons/check-circle.svg"),
+                            ButtonVariant::Primary,
                             theme,
                             move |_, cx| {
-                                e_reset.update(cx, |this, cx| this.reset_draft_settings(cx));
+                                e_save.update(cx, |this, cx| this.save_settings(cx));
                             },
-                        ))
-                        .child(
-                            div()
-                                .when(!unsaved, |d| d.opacity(0.55))
-                                .child(compact_button(
-                                    "settings-save",
-                                    t.t("ui.settings_save").to_string(),
-                                    Some("icons/check-circle.svg"),
-                                    ButtonVariant::Primary,
-                                    theme,
-                                    move |_, cx| {
-                                        e_save.update(cx, |this, cx| this.save_settings(cx));
-                                    },
-                                )),
-                        ),
+                        )),
                 ),
-        )
+            theme,
+        ))
         .when_some(
             app.settings_notice
                 .as_ref()
@@ -122,45 +105,54 @@ pub fn render_settings(
             },
         )
         .child(
-            div().flex_shrink_0().flex().items_center().child(
-                tab_bar(theme)
-                    .child(segmented_option(
-                        "settings-tab-general",
-                        t.t("ui.settings_tab_general").to_string(),
-                        active_tab == SettingsTab::General,
-                        theme,
-                        on_app(cx, |this, cx| {
-                            this.set_settings_tab(SettingsTab::General, cx);
-                        }),
-                    ))
-                    .child(segmented_option(
-                        "settings-tab-engine",
-                        t.t("ui.settings_tab_engine").to_string(),
-                        active_tab == SettingsTab::EnginePaths,
-                        theme,
-                        on_app(cx, |this, cx| {
-                            this.set_settings_tab(SettingsTab::EnginePaths, cx);
-                        }),
-                    ))
-                    .child(segmented_option(
-                        "settings-tab-compat",
-                        t.t("ui.settings_tab_compat").to_string(),
-                        active_tab == SettingsTab::Compatibility,
-                        theme,
-                        on_app(cx, |this, cx| {
-                            this.set_settings_tab(SettingsTab::Compatibility, cx);
-                        }),
-                    ))
-                    .child(segmented_option(
-                        "settings-tab-defaults",
-                        t.t("ui.settings_tab_defaults").to_string(),
-                        active_tab == SettingsTab::Defaults,
-                        theme,
-                        on_app(cx, |this, cx| {
-                            this.set_settings_tab(SettingsTab::Defaults, cx);
-                        }),
-                    )),
-            ),
+            div()
+                .id("settings-tab-bar-scroll")
+                .w_full()
+                .min_w_0()
+                .flex_shrink_0()
+                .overflow_x_scroll()
+                .flex()
+                .items_center()
+                .child(
+                    tab_bar(theme)
+                        .flex_shrink_0()
+                        .child(segmented_option(
+                            "settings-tab-general",
+                            t.t("ui.settings_tab_general").to_string(),
+                            active_tab == SettingsTab::General,
+                            theme,
+                            on_app(cx, |this, cx| {
+                                this.set_settings_tab(SettingsTab::General, cx);
+                            }),
+                        ))
+                        .child(segmented_option(
+                            "settings-tab-engine",
+                            t.t("ui.settings_tab_engine").to_string(),
+                            active_tab == SettingsTab::EnginePaths,
+                            theme,
+                            on_app(cx, |this, cx| {
+                                this.set_settings_tab(SettingsTab::EnginePaths, cx);
+                            }),
+                        ))
+                        .child(segmented_option(
+                            "settings-tab-compat",
+                            t.t("ui.settings_tab_compat").to_string(),
+                            active_tab == SettingsTab::Compatibility,
+                            theme,
+                            on_app(cx, |this, cx| {
+                                this.set_settings_tab(SettingsTab::Compatibility, cx);
+                            }),
+                        ))
+                        .child(segmented_option(
+                            "settings-tab-defaults",
+                            t.t("ui.settings_tab_defaults").to_string(),
+                            active_tab == SettingsTab::Defaults,
+                            theme,
+                            on_app(cx, |this, cx| {
+                                this.set_settings_tab(SettingsTab::Defaults, cx);
+                            }),
+                        )),
+                ),
         )
         .child(match active_tab {
             SettingsTab::General => render_general_tab(app, theme, cx).into_any_element(),
@@ -288,6 +280,8 @@ fn render_general_tab(
         ))
         .child(
             div()
+                .w_full()
+                .min_w_0()
                 .flex()
                 .flex_col()
                 .child(settings_row(
@@ -654,6 +648,8 @@ fn render_defaults_tab(
         ))
         .child(
             div()
+                .w_full()
+                .min_w_0()
                 .flex()
                 .flex_col()
                 .child(settings_row(

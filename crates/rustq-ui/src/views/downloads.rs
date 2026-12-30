@@ -4,7 +4,8 @@ use rustq_core::{QemuDetectionReport, RuntimeInstallLocation, RuntimeInstallStag
 use crate::app::{EngineScanState, RuntimeActionState, RustQApp};
 use crate::components::{
     ButtonVariant, TagTone, Tone, banner, compact_button, disclosure_row, icon, inline_drawer,
-    page_header, progress_bar, seg_inline, seg_inline_option, settings_list, settings_row, tag,
+    page_header_bar, page_shell, progress_bar, seg_inline, seg_inline_option, settings_list,
+    settings_row, tag,
 };
 use crate::theme::{ThemePalette, Tokens};
 
@@ -256,37 +257,22 @@ pub fn render_downloads(
     let has_manual_path = app.draft_settings.manual_qemu_path.is_some();
     let native_options = native_install_options_for_host();
 
-    div()
-        .flex()
-        .flex_col()
-        .gap(Tokens::GAP_LG)
-        .px(Tokens::PAGE_PAD_X)
-        .py(Tokens::PAGE_PAD_Y)
-        .max_w(Tokens::CONTENT_MAX_W)
-        .w_full()
-        .min_w_0()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(Tokens::GAP_LG)
-                .child(div().flex_1().min_w_0().child(page_header(
-                    t.t("ui.engine_title").to_string(),
-                    t.t("downloads.subtitle").to_string(),
-                    theme,
-                )))
-                .child(div().flex_shrink_0().child(compact_button(
-                    "dl-rescan",
-                    t.t("ui.engine_rescan").to_string(),
-                    Some("icons/refresh-cw.svg"),
-                    ButtonVariant::Secondary,
-                    theme,
-                    move |_, cx| {
-                        e_rescan.update(cx, |this, cx| this.trigger_qemu_scan(cx));
-                    },
-                ))),
-        )
+    page_shell()
+        .child(page_header_bar(
+            t.t("ui.engine_title").to_string(),
+            t.t("downloads.subtitle").to_string(),
+            compact_button(
+                "dl-rescan",
+                t.t("ui.engine_rescan").to_string(),
+                Some("icons/refresh-cw.svg"),
+                ButtonVariant::Secondary,
+                theme,
+                move |_, cx| {
+                    e_rescan.update(cx, |this, cx| this.trigger_qemu_scan(cx));
+                },
+            ),
+            theme,
+        ))
         .when_some(app.capabilities.hypervisor_note.as_ref(), |this, note| {
             this.child(banner(
                 note.clone(),

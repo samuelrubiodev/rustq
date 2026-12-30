@@ -28,7 +28,6 @@ impl Tokens {
     // Page geometry
     pub const PAGE_PAD_X: Pixels = px(24.0);
     pub const PAGE_PAD_Y: Pixels = px(20.0);
-    pub const CONTENT_MAX_W: Pixels = px(880.0);
 
     // Border radii
     pub const RADIUS_SM: Pixels = px(6.0);

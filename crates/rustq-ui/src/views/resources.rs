@@ -506,42 +506,26 @@ fn render_catalog_row(
     let arch_label = entry.architecture.label().to_string();
     let size_label = entry.expected_size_bytes.map(format_bytes_human);
 
-    let downloaded_entry = app
+    let downloaded_count = app
         .iso_images
         .iter()
-        .find(|img| img.exists && img.catalog_id.as_deref() == Some(entry.id.as_str()));
+        .filter(|img| img.exists && img.catalog_id.as_deref() == Some(entry.id.as_str()))
+        .count();
+    let downloaded_tag = (downloaded_count > 0).then(|| {
+        let base = t.t("resources.badge_downloaded");
+        if downloaded_count > 1 {
+            format!("{base} ({downloaded_count})")
+        } else {
+            base.to_string()
+        }
+    });
     let active_dl = app
-        .iso_active_download
-        .as_ref()
-        .filter(|dl| dl.catalog_id == entry.id);
-    let another_dl_active = app
-        .iso_active_download
-        .as_ref()
-        .is_some_and(|dl| dl.catalog_id != entry.id);
+        .iso_active_downloads
+        .iter()
+        .find(|dl| dl.catalog_id == entry.id);
 
-    let right_control = if let Some(existing) = downloaded_entry {
-        let existing_path = existing.path.clone();
-        div()
-            .flex()
-            .items_center()
-            .gap(Tokens::GAP_SM)
-            .child(tag(
-                t.t("resources.badge_downloaded").to_string(),
-                TagTone::Success,
-                theme,
-            ))
-            .child(compact_button(
-                SharedString::from(format!("cat-create-vm-{}", entry.id)),
-                t.t("resources.action_create_vm").to_string(),
-                Some("icons/plus.svg"),
-                ButtonVariant::Secondary,
-                theme,
-                on_app(cx, move |this, cx| {
-                    this.start_create_vm_with_iso(existing_path.clone(), cx);
-                }),
-            ))
-            .into_any_element()
-    } else if let Some(dl) = active_dl {
+    let right_control = if let Some(dl) = active_dl {
+        let download_id = dl.download_id;
         let cancelling = dl.cancel.load(Ordering::SeqCst);
         let (stage_text, frac) = format_iso_download_stage(&dl.stage, cancelling, t);
         div()
@@ -569,17 +553,20 @@ fn render_catalog_row(
                 Some("icons/x.svg"),
                 ButtonVariant::Ghost,
                 theme,
-                on_app(cx, |this, cx| this.cancel_iso_download(cx)),
+                on_app(cx, move |this, cx| {
+                    this.cancel_iso_download(download_id, cx);
+                }),
             ))
             .into_any_element()
     } else if entry.direct_download {
-        let can_download = entry.download_url.is_some() && !another_dl_active;
+        let resolving = entry.download_url.is_none() && app.iso_catalog_loading;
+        let can_download = !resolving;
         let dl_id = entry.id.clone();
         div()
             .when(!can_download, |el| el.opacity(0.5))
             .child(compact_button(
                 SharedString::from(format!("cat-download-{}", entry.id)),
-                if entry.download_url.is_none() && app.iso_catalog_loading {
+                if resolving {
                     t.t("resources.action_resolving").to_string()
                 } else {
                     t.t("resources.action_download").to_string()
@@ -664,6 +651,9 @@ fn render_catalog_row(
                                 )
                                 .child(tag(version_label, TagTone::Neutral, theme))
                                 .child(tag(arch_label, TagTone::Neutral, theme))
+                                .when_some(downloaded_tag, |row, label| {
+                                    row.child(tag(label, TagTone::Success, theme))
+                                })
                                 .when_some(size_label, |row, sz| {
                                     row.child(
                                         div()

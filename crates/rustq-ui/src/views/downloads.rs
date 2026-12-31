@@ -498,72 +498,74 @@ pub fn render_downloads(
                     false,
                     theme,
                 ))
-                .child(disclosure_row(
-                    "dl-alt-install",
-                    t.t("ui.engine_alt_install_title").to_string(),
-                    t.t("ui.engine_alt_install_sub").to_string(),
-                    app.engine_alt_install_open,
-                    false,
-                    theme,
-                    move |_, cx| {
-                        e_toggle_alt.update(cx, |this, cx| this.toggle_engine_alt_install(cx));
-                    },
-                    inline_drawer(theme).gap(Tokens::GAP_SM).children(
-                        native_options.into_iter().map(|opt| {
-                            let e_copy = entity.clone();
-                            let cmd_owned = opt.command.to_string();
-                            div()
-                                .w_full()
-                                .min_w_0()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .gap(Tokens::GAP_MD)
-                                .px(px(12.0))
-                                .py(px(8.0))
-                                .rounded(Tokens::RADIUS_SM)
-                                .bg(theme.terminal_bg)
-                                .border_1()
-                                .border_color(theme.border_subtle)
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .flex()
-                                        .flex_col()
-                                        .gap(Tokens::GAP_2XS)
-                                        .child(
-                                            div()
-                                                .text_size(Tokens::TEXT_XS)
-                                                .font_weight(gpui::FontWeight::MEDIUM)
-                                                .text_color(theme.terminal_muted)
-                                                .child(opt.label),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(Tokens::TEXT_XS)
-                                                .text_color(theme.terminal_fg)
-                                                .min_w_0()
-                                                .truncate()
-                                                .child(opt.command),
-                                        ),
-                                )
-                                .child(div().flex_shrink_0().child(compact_button(
-                                    opt.id,
-                                    t.t("ui.adv_copy").to_string(),
-                                    None,
-                                    ButtonVariant::Secondary,
-                                    theme,
-                                    move |_, cx| {
-                                        let cmd = cmd_owned.clone();
-                                        e_copy.update(cx, |this, cx| {
-                                            this.copy_downloads_command(cmd, cx);
-                                        });
-                                    },
-                                )))
-                        }),
-                    ),
-                ))
+                .when(found_inst.is_none(), |el| {
+                    el.child(disclosure_row(
+                        "dl-alt-install",
+                        t.t("ui.engine_alt_install_title").to_string(),
+                        t.t("ui.engine_alt_install_sub").to_string(),
+                        app.engine_alt_install_open,
+                        false,
+                        theme,
+                        move |_, cx| {
+                            e_toggle_alt.update(cx, |this, cx| this.toggle_engine_alt_install(cx));
+                        },
+                        inline_drawer(theme).gap(Tokens::GAP_SM).children(
+                            native_options.into_iter().map(|opt| {
+                                let e_copy = entity.clone();
+                                let cmd_owned = opt.command.to_string();
+                                div()
+                                    .w_full()
+                                    .min_w_0()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(Tokens::GAP_MD)
+                                    .px(px(12.0))
+                                    .py(px(8.0))
+                                    .rounded(Tokens::RADIUS_SM)
+                                    .bg(theme.terminal_bg)
+                                    .border_1()
+                                    .border_color(theme.border_subtle)
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(Tokens::GAP_2XS)
+                                            .child(
+                                                div()
+                                                    .text_size(Tokens::TEXT_XS)
+                                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                                    .text_color(theme.terminal_muted)
+                                                    .child(opt.label),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(Tokens::TEXT_XS)
+                                                    .text_color(theme.terminal_fg)
+                                                    .min_w_0()
+                                                    .truncate()
+                                                    .child(opt.command),
+                                            ),
+                                    )
+                                    .child(div().flex_shrink_0().child(compact_button(
+                                        opt.id,
+                                        t.t("ui.adv_copy").to_string(),
+                                        None,
+                                        ButtonVariant::Secondary,
+                                        theme,
+                                        move |_, cx| {
+                                            let cmd = cmd_owned.clone();
+                                            e_copy.update(cx, |this, cx| {
+                                                this.copy_downloads_command(cmd, cx);
+                                            });
+                                        },
+                                    )))
+                            }),
+                        ),
+                    ))
+                })
                 .child(disclosure_row(
                     "dl-tech-details",
                     t.t("ui.engine_tech_details_title").to_string(),

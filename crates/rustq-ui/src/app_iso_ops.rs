@@ -232,12 +232,19 @@ impl RustQApp {
 
     /// Starts downloading an official catalog ISO image in the background with live progress polling.
     pub fn start_iso_download(&mut self, catalog_id: String, cx: &mut Context<Self>) {
-        if self.iso_active_download.is_some() {
+        if self
+            .iso_active_downloads
+            .iter()
+            .any(|dl| dl.catalog_id == catalog_id)
+        {
             return;
         }
+        let download_id = self.next_iso_download_id;
+        self.next_iso_download_id = self.next_iso_download_id.wrapping_add(1).max(1);
         let cancel = Arc::new(AtomicBool::new(false));
         let initial_stage = IsoDownloadStage::Starting;
-        self.iso_active_download = Some(IsoActiveDownload {
+        self.iso_active_downloads.push(IsoActiveDownload {
+            download_id,
             catalog_id: catalog_id.clone(),
             stage: initial_stage.clone(),
             cancel: cancel.clone(),
@@ -250,7 +257,7 @@ impl RustQApp {
         let cancel_worker = cancel.clone();
 
         self.spawn_iso_download_progress_poller(
-            catalog_id.clone(),
+            download_id,
             progress_slot.clone(),
             finished_flag.clone(),
             cx,
@@ -281,7 +288,8 @@ impl RustQApp {
 
             let _ = this.update(cx, |app, cx| {
                 let was_cancelled = cancel.load(Ordering::SeqCst);
-                app.iso_active_download = None;
+                app.iso_active_downloads
+                    .retain(|dl| dl.download_id != download_id);
                 match result {
                     Ok(entry) => {
                         app.refresh_iso_images(cx);
@@ -318,9 +326,13 @@ impl RustQApp {
         cx.notify();
     }
 
-    /// Signals cancellation for the currently active ISO catalog download, if any.
-    pub fn cancel_iso_download(&mut self, cx: &mut Context<Self>) {
-        if let Some(active) = self.iso_active_download.as_ref() {
+    /// Signals cancellation for the specified active ISO catalog download.
+    pub fn cancel_iso_download(&mut self, download_id: u64, cx: &mut Context<Self>) {
+        if let Some(active) = self
+            .iso_active_downloads
+            .iter()
+            .find(|dl| dl.download_id == download_id)
+        {
             active.cancel.store(true, Ordering::SeqCst);
             cx.notify();
         }
@@ -328,7 +340,7 @@ impl RustQApp {
 
     fn spawn_iso_download_progress_poller(
         &self,
-        catalog_id: String,
+        download_id: u64,
         progress_slot: Arc<Mutex<IsoDownloadStage>>,
         finished_flag: Arc<Mutex<bool>>,
         cx: &mut Context<Self>,
@@ -345,8 +357,10 @@ impl RustQApp {
                 let latest = progress_slot.lock().ok().map(|g| g.clone());
                 if let Some(stage) = latest {
                     let res = this.update(cx, |app, cx| {
-                        if let Some(active) = app.iso_active_download.as_mut()
-                            && active.catalog_id == catalog_id
+                        if let Some(active) = app
+                            .iso_active_downloads
+                            .iter_mut()
+                            .find(|dl| dl.download_id == download_id)
                         {
                             active.stage = stage;
                             cx.notify();

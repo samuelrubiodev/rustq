@@ -91,30 +91,49 @@ fn spawn_local_http_server(
     chunk_size: usize,
     chunk_delay: Duration,
 ) -> (String, thread::JoinHandle<()>) {
+    spawn_local_http_server_requests(body, chunk_size, chunk_delay, 1)
+}
+
+fn spawn_local_http_server_requests(
+    body: Vec<u8>,
+    chunk_size: usize,
+    chunk_delay: Duration,
+    requests: usize,
+) -> (String, thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind local test server");
     let addr = listener.local_addr().expect("local addr");
     let url = format!("http://{addr}/test-image.iso");
 
     let handle = thread::spawn(move || {
-        if let Ok((mut stream, _)) = listener.accept() {
-            let mut req_buf = [0u8; 1024];
-            let _ = stream.read(&mut req_buf);
-            let header = format!(
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n\r\n",
-                body.len()
-            );
-            if stream.write_all(header.as_bytes()).is_err() {
-                return;
-            }
-            for chunk in body.chunks(chunk_size.max(1)) {
-                if stream.write_all(chunk).is_err() {
+        let mut workers = Vec::new();
+        for _ in 0..requests {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            let body = body.clone();
+            workers.push(thread::spawn(move || {
+                let mut req_buf = [0u8; 1024];
+                let _ = stream.read(&mut req_buf);
+                let header = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                if stream.write_all(header.as_bytes()).is_err() {
                     return;
                 }
-                let _ = stream.flush();
-                if !chunk_delay.is_zero() {
-                    thread::sleep(chunk_delay);
+                for chunk in body.chunks(chunk_size.max(1)) {
+                    if stream.write_all(chunk).is_err() {
+                        return;
+                    }
+                    let _ = stream.flush();
+                    if !chunk_delay.is_zero() {
+                        thread::sleep(chunk_delay);
+                    }
                 }
-            }
+            }));
+        }
+        for worker in workers {
+            let _ = worker.join();
         }
     });
 
@@ -547,6 +566,83 @@ fn verified_catalog_download_succeeds_and_records_metadata() {
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].origin, IsoImageOrigin::ManagedDownload);
     assert_eq!(listed[0].catalog_id.as_deref(), Some("test-distro"));
+}
+
+#[test]
+fn repeated_catalog_download_keeps_both_independent_copies_and_index_entries() {
+    let payload = vec![b'K'; 64 * 1024];
+    let expected_sha = sha256_bytes(&payload);
+    let (url, server) =
+        spawn_local_http_server_requests(payload.clone(), 16 * 1024, Duration::ZERO, 2);
+
+    let temp = tempdir().expect("tempdir");
+    let platform = TestPlatform::new(temp.path());
+    let settings = AppSettings::default();
+    let isos_dir = platform.isos_dir_for(&settings);
+
+    let catalog = vec![IsoCatalogEntry {
+        id: "repeat-distro".into(),
+        name: "Repeat Distro".into(),
+        version: Some("1.0".into()),
+        os_family: "Linux".into(),
+        architecture: Architecture::X86_64,
+        summary: "Repeated download fixture".into(),
+        download_url: Some(url),
+        sha256: Some(expected_sha.clone()),
+        expected_size_bytes: Some(payload.len() as u64),
+        official_page_url: "https://example.invalid/repeat".into(),
+        direct_download: true,
+        resolved_live: true,
+    }];
+
+    let manager = DefaultIsoImageManager::with_catalog(platform.clone(), catalog);
+    let first = manager
+        .download_catalog_image(
+            &settings,
+            "repeat-distro",
+            Arc::new(AtomicBool::new(false)),
+            &|_| {},
+        )
+        .expect("first download should succeed");
+    let second = manager
+        .download_catalog_image(
+            &settings,
+            "repeat-distro",
+            Arc::new(AtomicBool::new(false)),
+            &|_| {},
+        )
+        .expect("second download should succeed");
+
+    server.join().expect("server join");
+
+    assert_ne!(first.id, second.id);
+    assert_ne!(first.path, second.path);
+    assert_eq!(first.name, "test-image.iso");
+    assert_eq!(second.name, "test-image-2.iso");
+    assert_eq!(fs::read(&first.path).expect("read first"), payload);
+    assert_eq!(fs::read(&second.path).expect("read second"), payload);
+    assert!(!isos_dir.join("test-image.iso.part").exists());
+    assert!(!isos_dir.join("test-image-2.iso.part").exists());
+
+    let listed = manager.list_images(&settings).expect("list");
+    assert_eq!(listed.len(), 2);
+    for expected_entry in [&first, &second] {
+        let found = listed
+            .iter()
+            .find(|item| item.id == expected_entry.id)
+            .expect("entry must be listed");
+        assert_eq!(found.name, expected_entry.name);
+        assert_eq!(found.path, expected_entry.path);
+        assert_eq!(found.origin, IsoImageOrigin::ManagedDownload);
+        assert_eq!(found.catalog_id.as_deref(), Some("repeat-distro"));
+        assert_eq!(found.sha256.as_deref(), Some(expected_sha.as_str()));
+        assert!(found.exists);
+    }
+
+    let index_raw = fs::read_to_string(platform.directories().config_dir.join(ISO_INDEX_FILENAME))
+        .expect("read index");
+    assert!(index_raw.contains("test-image.iso"));
+    assert!(index_raw.contains("test-image-2.iso"));
 }
 
 #[test]

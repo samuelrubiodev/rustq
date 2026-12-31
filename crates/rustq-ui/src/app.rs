@@ -111,6 +111,7 @@ pub enum IsoViewMode {
 
 #[derive(Debug, Clone)]
 pub struct IsoActiveDownload {
+    pub download_id: u64,
     pub catalog_id: String,
     pub stage: IsoDownloadStage,
     pub cancel: Arc<AtomicBool>,
@@ -312,7 +313,8 @@ pub struct RustQApp {
     pub iso_images: Vec<IsoImageEntry>,
     pub iso_catalog: Vec<IsoCatalogEntry>,
     pub iso_catalog_loading: bool,
-    pub iso_active_download: Option<IsoActiveDownload>,
+    pub iso_active_downloads: Vec<IsoActiveDownload>,
+    pub next_iso_download_id: u64,
     pub resources_tab: ResourcesTab,
     pub iso_view_mode: IsoViewMode,
     pub create_iso_picker_open: bool,
@@ -708,7 +710,8 @@ impl RustQApp {
             iso_images: Vec::new(),
             iso_catalog,
             iso_catalog_loading: false,
-            iso_active_download: None,
+            iso_active_downloads: Vec::new(),
+            next_iso_download_id: 1,
             resources_tab: ResourcesTab::IsoImages,
             iso_view_mode: IsoViewMode::Local,
             create_iso_picker_open: false,

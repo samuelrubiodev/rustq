@@ -102,6 +102,40 @@ fn is_strictly_inside_dir(candidate: &Path, managed_dir: &Path) -> bool {
     canon_file != canon_dir && canon_file.starts_with(&canon_dir)
 }
 
+fn part_path_for(destination: &Path) -> PathBuf {
+    let name = display_name_for_path(destination);
+    let parent = destination.parent().unwrap_or_else(|| Path::new(""));
+    parent.join(format!("{name}.part"))
+}
+
+fn unique_destination_path(dir: &Path, filename: &str) -> PathBuf {
+    let base_candidate = dir.join(filename);
+    if !base_candidate.exists() && !part_path_for(&base_candidate).exists() {
+        return base_candidate;
+    }
+
+    let path = Path::new(filename);
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(filename);
+    let ext = path.extension().and_then(|e| e.to_str());
+
+    for index in 2u32.. {
+        let candidate_name = match ext {
+            Some(ext) if !ext.is_empty() => format!("{stem}-{index}.{ext}"),
+            _ => format!("{stem}-{index}"),
+        };
+        let candidate = dir.join(candidate_name);
+        if !candidate.exists() && !part_path_for(&candidate).exists() {
+            return candidate;
+        }
+    }
+
+    base_candidate
+}
+
 fn safe_filename_from_url(url: &str, catalog_id: &str) -> String {
     let without_query = url.split(['?', '#']).next().unwrap_or(url);
     let candidate = without_query.rsplit('/').next().unwrap_or_default().trim();
@@ -131,6 +165,7 @@ pub struct DefaultIsoImageManager {
     catalog_source: CatalogSource,
     index_lock: Mutex<()>,
     catalog_lock: Mutex<()>,
+    download_reserve_lock: Mutex<()>,
 }
 
 impl DefaultIsoImageManager {
@@ -144,6 +179,7 @@ impl DefaultIsoImageManager {
             },
             index_lock: Mutex::new(()),
             catalog_lock: Mutex::new(()),
+            download_reserve_lock: Mutex::new(()),
         })
     }
 
@@ -156,6 +192,7 @@ impl DefaultIsoImageManager {
             catalog_source: CatalogSource::StaticForTest(catalog_entries),
             index_lock: Mutex::new(()),
             catalog_lock: Mutex::new(()),
+            download_reserve_lock: Mutex::new(()),
         }
     }
 
@@ -168,6 +205,33 @@ impl DefaultIsoImageManager {
             },
             index_lock: Mutex::new(()),
             catalog_lock: Mutex::new(()),
+            download_reserve_lock: Mutex::new(()),
+        }
+    }
+
+    fn reserve_download_paths(&self, dir: &Path, filename: &str) -> CoreResult<(PathBuf, PathBuf)> {
+        let _guard = self
+            .download_reserve_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+        loop {
+            let destination = unique_destination_path(dir, filename);
+            let part_path = part_path_for(&destination);
+            match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&part_path)
+            {
+                Ok(_) => return Ok((destination, part_path)),
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(err) => {
+                    return Err(CoreError::Runtime(format!(
+                        "failed to reserve temporary file '{}': {err}",
+                        part_path.display()
+                    )));
+                }
+            }
         }
     }
 
@@ -709,8 +773,8 @@ impl IsoImageManager for DefaultIsoImageManager {
         })?;
 
         let filename = safe_filename_from_url(download_url, &entry.id);
-        let destination = isos_dir.join(&filename);
-        let part_path = isos_dir.join(format!("{filename}.part"));
+        let (destination, part_path) = self.reserve_download_paths(&isos_dir, &filename)?;
+        let final_name = display_name_for_path(&destination);
 
         info!(
             catalog_id = %entry.id,
@@ -755,7 +819,7 @@ impl IsoImageManager for DefaultIsoImageManager {
                 };
                 let image = IsoImageEntry {
                     id: stable_image_id(&destination),
-                    name: filename,
+                    name: final_name,
                     path: destination.clone(),
                     size_bytes,
                     origin: IsoImageOrigin::ManagedDownload,
@@ -779,5 +843,33 @@ impl IsoImageManager for DefaultIsoImageManager {
                 Err(err)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unique_destination_path_preserves_extension_and_avoids_existing_or_part_files() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+
+        let first = unique_destination_path(root, "archlinux-x86_64.iso");
+        assert_eq!(first, root.join("archlinux-x86_64.iso"));
+
+        fs::write(&first, b"copy-1").expect("write copy-1");
+        let second = unique_destination_path(root, "archlinux-x86_64.iso");
+        assert_eq!(second, root.join("archlinux-x86_64-2.iso"));
+
+        fs::write(part_path_for(&second), b"in-flight").expect("write part-2");
+        let third = unique_destination_path(root, "archlinux-x86_64.iso");
+        assert_eq!(third, root.join("archlinux-x86_64-3.iso"));
+
+        let no_ext_first = unique_destination_path(root, "diskimage");
+        assert_eq!(no_ext_first, root.join("diskimage"));
+        fs::write(&no_ext_first, b"raw").expect("write diskimage");
+        let no_ext_second = unique_destination_path(root, "diskimage");
+        assert_eq!(no_ext_second, root.join("diskimage-2"));
     }
 }

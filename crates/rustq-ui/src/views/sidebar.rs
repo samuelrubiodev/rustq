@@ -90,16 +90,30 @@ fn sidebar_nav_link(
 }
 
 fn resources_status_indicator(app: &RustQApp, theme: &ThemePalette) -> Option<AnyElement> {
-    if let Some(active) = app.iso_active_download.as_ref() {
-        return Some(
-            div()
-                .flex_shrink_0()
-                .text_size(Tokens::TEXT_XS)
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(theme.accent)
-                .child(format_iso_download_badge(&active.stage))
-                .into_any_element(),
-        );
+    match app.iso_active_downloads.as_slice() {
+        [single] => {
+            return Some(
+                div()
+                    .flex_shrink_0()
+                    .text_size(Tokens::TEXT_XS)
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(theme.accent)
+                    .child(format_iso_download_badge(&single.stage))
+                    .into_any_element(),
+            );
+        }
+        many if !many.is_empty() => {
+            return Some(
+                div()
+                    .flex_shrink_0()
+                    .text_size(Tokens::TEXT_XS)
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(theme.accent)
+                    .child(many.len().to_string())
+                    .into_any_element(),
+            );
+        }
+        _ => {}
     }
     let count = app.available_iso_count();
     if count > 0 {

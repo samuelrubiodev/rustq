@@ -72,26 +72,23 @@ fn format_iso_download_stage(
     }
 }
 
-fn origin_badge(entry: &IsoImageEntry, t: &crate::i18n::Translator) -> (String, TagTone) {
+fn origin_badge(entry: &IsoImageEntry, t: &crate::i18n::Translator) -> Option<(String, TagTone)> {
     if !entry.exists {
-        return (
+        return Some((
             t.t("resources.origin_missing").to_string(),
             TagTone::Warning,
-        );
+        ));
     }
     match entry.origin {
-        IsoImageOrigin::ManagedDownload => (
-            t.t("resources.origin_downloaded").to_string(),
-            TagTone::Success,
-        ),
-        IsoImageOrigin::ManagedFolder => (
+        IsoImageOrigin::ManagedDownload => None,
+        IsoImageOrigin::ManagedFolder => Some((
             t.t("resources.origin_managed").to_string(),
             TagTone::Neutral,
-        ),
-        IsoImageOrigin::LocalReference => (
+        )),
+        IsoImageOrigin::LocalReference => Some((
             t.t("resources.origin_local_ref").to_string(),
             TagTone::Accent,
-        ),
+        )),
     }
 }
 
@@ -329,7 +326,7 @@ fn render_local_image_row(
         .cached_iso_facts(&entry.path)
         .map(|facts| &facts.detected_os);
     let icon_path = iso_os_icon_path(&entry.name, entry.catalog_id.as_deref(), None, detected);
-    let (badge_label, badge_tone) = origin_badge(entry, t);
+    let origin_tag = origin_badge(entry, t);
     let size_text = if entry.exists {
         format_bytes_human(entry.size_bytes)
     } else {
@@ -386,7 +383,9 @@ fn render_local_image_row(
                                         .text_color(theme.text_primary)
                                         .child(entry.name.clone()),
                                 )
-                                .child(tag(badge_label, badge_tone, theme)),
+                                .when_some(origin_tag, |row, (label, tone)| {
+                                    row.child(tag(label, tone, theme))
+                                }),
                         )
                         .child(
                             div()

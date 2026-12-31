@@ -506,19 +506,6 @@ fn render_catalog_row(
     let arch_label = entry.architecture.label().to_string();
     let size_label = entry.expected_size_bytes.map(format_bytes_human);
 
-    let downloaded_count = app
-        .iso_images
-        .iter()
-        .filter(|img| img.exists && img.catalog_id.as_deref() == Some(entry.id.as_str()))
-        .count();
-    let downloaded_tag = (downloaded_count > 0).then(|| {
-        let base = t.t("resources.badge_downloaded");
-        if downloaded_count > 1 {
-            format!("{base} ({downloaded_count})")
-        } else {
-            base.to_string()
-        }
-    });
     let active_dl = app
         .iso_active_downloads
         .iter()
@@ -651,9 +638,6 @@ fn render_catalog_row(
                                 )
                                 .child(tag(version_label, TagTone::Neutral, theme))
                                 .child(tag(arch_label, TagTone::Neutral, theme))
-                                .when_some(downloaded_tag, |row, label| {
-                                    row.child(tag(label, TagTone::Success, theme))
-                                })
                                 .when_some(size_label, |row, sz| {
                                     row.child(
                                         div()

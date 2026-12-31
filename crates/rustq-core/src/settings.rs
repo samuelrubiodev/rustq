@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::domain::{
-    AcceleratorKind, AppLanguage, DiskFormat, DisplayWindowMode, Resolution,
+    AcceleratorKind, AppLanguage, DiskFormat, DisplayWindowMode, IsoStorageLocation, Resolution,
     RuntimeInstallLocation, ThemeMode,
 };
 use crate::error::{CoreError, CoreResult};
@@ -52,6 +52,12 @@ pub struct AppSettings {
     /// Where RustQ downloads and stores the managed portable QEMU runtime.
     #[serde(default)]
     pub runtime_install_location: RuntimeInstallLocation,
+    /// Where RustQ stores and auto-scans managed ISO images.
+    #[serde(default)]
+    pub iso_storage_location: IsoStorageLocation,
+    /// Optional custom directory used when `iso_storage_location` is `Custom`.
+    #[serde(default)]
+    pub custom_iso_dir: Option<PathBuf>,
     /// Where running VM consoles are presented (`embedded` inside RustQ or `external_qemu`).
     #[serde(default)]
     pub display_window_mode: DisplayWindowMode,
@@ -82,6 +88,8 @@ impl Default for AppSettings {
             advanced_mode: false,
             strict_compat_policy: false,
             runtime_install_location: RuntimeInstallLocation::Persistent,
+            iso_storage_location: IsoStorageLocation::Persistent,
+            custom_iso_dir: None,
             display_window_mode: DisplayWindowMode::Embedded,
             last_selected_vm_id: None,
             last_vm_tab: None,
@@ -108,6 +116,22 @@ impl AppSettings {
         if self.vm_storage_dir.as_os_str().is_empty() {
             return Err(CoreError::Validation(
                 "VM storage directory cannot be empty".into(),
+            ));
+        }
+
+        if let Some(ref custom_iso_dir) = self.custom_iso_dir
+            && (custom_iso_dir.as_os_str().is_empty()
+                || custom_iso_dir.to_string_lossy().trim().is_empty())
+        {
+            return Err(CoreError::Validation(
+                "Custom ISO directory must be omitted or non-empty".into(),
+            ));
+        }
+
+        if self.iso_storage_location == IsoStorageLocation::Custom && self.custom_iso_dir.is_none()
+        {
+            return Err(CoreError::Validation(
+                "Custom ISO directory is required when ISO storage location is custom".into(),
             ));
         }
 
@@ -182,5 +206,54 @@ default_disk_size_gib = 40
         let decoded: AppSettings = toml::from_str(&encoded).expect("deserialize settings");
         assert_eq!(decoded.last_selected_vm_id.as_deref(), Some("ubuntu-dev"));
         assert_eq!(decoded.last_vm_tab.as_deref(), Some("snapshots"));
+    }
+
+    #[test]
+    fn legacy_settings_toml_defaults_iso_storage_fields() {
+        let legacy = r#"
+language = "en"
+theme = "light"
+default_cpu_cores = 2
+default_memory_mib = 2048
+default_disk_size_gib = 20
+"#;
+        let parsed: AppSettings = toml::from_str(legacy).expect("legacy settings should parse");
+        assert_eq!(
+            parsed.iso_storage_location,
+            super::IsoStorageLocation::Persistent
+        );
+        assert_eq!(parsed.custom_iso_dir, None);
+        assert!(parsed.validate().is_ok());
+    }
+
+    #[test]
+    fn custom_iso_storage_validation_requires_non_empty_directory() {
+        let missing = AppSettings {
+            iso_storage_location: super::IsoStorageLocation::Custom,
+            custom_iso_dir: None,
+            ..AppSettings::default()
+        };
+        assert!(missing.validate().is_err());
+
+        let empty = AppSettings {
+            iso_storage_location: super::IsoStorageLocation::Custom,
+            custom_iso_dir: Some(std::path::PathBuf::new()),
+            ..AppSettings::default()
+        };
+        assert!(empty.validate().is_err());
+
+        let whitespace = AppSettings {
+            iso_storage_location: super::IsoStorageLocation::Persistent,
+            custom_iso_dir: Some(std::path::PathBuf::from("   ")),
+            ..AppSettings::default()
+        };
+        assert!(whitespace.validate().is_err());
+
+        let valid = AppSettings {
+            iso_storage_location: super::IsoStorageLocation::Custom,
+            custom_iso_dir: Some(std::path::PathBuf::from("/mnt/isos")),
+            ..AppSettings::default()
+        };
+        assert!(valid.validate().is_ok());
     }
 }

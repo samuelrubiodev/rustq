@@ -17,9 +17,9 @@ use rustq_compat::{
 use rustq_core::{
     AcceleratorKind, AppServices, AppSettings, Architecture, BootOrder, CreateVmRequest,
     DiskFormat, DiskInfo, DisplayWindowMode, FirmwareMode, GuestOsProfile, HostCapabilities,
-    NetworkConfig, PortProtocol, QemuDetectionReport, QemuInstallation, Resolution,
-    RuntimeInstallLocation, RuntimeInstallPlan, RuntimeInstallStage, SecurityConfig, ThemeMode,
-    VmPreset, VmRunState, VmSnapshot, VmSpec,
+    IsoStorageLocation, NetworkConfig, PortProtocol, QemuDetectionReport, QemuInstallation,
+    Resolution, RuntimeInstallLocation, RuntimeInstallPlan, RuntimeInstallStage, SecurityConfig,
+    ThemeMode, VmPreset, VmRunState, VmSnapshot, VmSpec,
 };
 use tracing::{error, info};
 
@@ -1725,6 +1725,37 @@ impl RustQApp {
             {
                 let _ = this.update(cx, |app, cx| {
                     app.update_draft(|s| s.vm_storage_dir = dir, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn pick_iso_storage_dir(&mut self, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(
+                self.translator
+                    .t("settings.iso_storage_label")
+                    .to_string()
+                    .into(),
+            ),
+        });
+
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = receiver.await
+                && let Some(dir) = paths.into_iter().next()
+            {
+                let _ = this.update(cx, |app, cx| {
+                    app.update_draft(
+                        |s| {
+                            s.iso_storage_location = IsoStorageLocation::Custom;
+                            s.custom_iso_dir = Some(dir);
+                        },
+                        cx,
+                    );
                 });
             }
         })

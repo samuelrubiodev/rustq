@@ -8,7 +8,8 @@ pub mod settings;
 pub use domain::{
     AcceleratorKind, AppDirectories, AppLanguage, Architecture, AssistMediaPolicy, BootOrder,
     CpuModelPreset, CreateVmRequest, DiskFormat, DiskInfo, DisplayWindowMode, ExtraDiskSpec,
-    FirmwareMode, GUEST_RESOLUTION_PRESETS, GuestOsProfile, HostCapabilities, NetworkConfig,
+    FirmwareMode, GUEST_RESOLUTION_PRESETS, GuestOsProfile, HostCapabilities, IsoCatalogEntry,
+    IsoDownloadStage, IsoImageEntry, IsoImageOrigin, IsoStorageLocation, NetworkConfig,
     NetworkMode, NicModel, OvmfFirmwarePaths, PortForwardRule, PortProtocol, QemuDetectionReport,
     QemuInstallation, QemuSource, QemuTuningConfig, Resolution, RuntimeInstallLocation,
     RuntimeInstallPlan, RuntimeInstallStage, SecurityConfig, StorageMode, ThemeMode, TpmModel,
@@ -17,8 +18,8 @@ pub use domain::{
 };
 pub use error::{CoreError, CoreResult};
 pub use ports::{
-    AppServices, DiskManager, MachineCatalog, PlatformProvider, QemuDetector, RuntimeManager,
-    SettingsRepository, VmProcessManager,
+    AppServices, DiskManager, IsoImageManager, MachineCatalog, PlatformProvider, QemuDetector,
+    RuntimeManager, SettingsRepository, VmProcessManager,
 };
 pub use settings::AppSettings;
 

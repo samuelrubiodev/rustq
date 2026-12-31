@@ -18,7 +18,9 @@ use rustq_qemu::{
     DefaultIsoInspector, DefaultQemuDetector, LocalVmProcessManager, ProcessQemuFactsProber,
     QemuDiskManager,
 };
-use rustq_runtime::{DefaultRuntimeManager, REMOTE_COMPAT_KB_FILENAME, sync_remote_compat_kb};
+use rustq_runtime::{
+    DefaultIsoImageManager, DefaultRuntimeManager, REMOTE_COMPAT_KB_FILENAME, sync_remote_compat_kb,
+};
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
@@ -157,6 +159,7 @@ fn compose_services() -> Result<(AppServices, CompatServices)> {
     ));
     let qemu_detector = Arc::new(DefaultQemuDetector::new(platform.clone()));
     let runtime_manager = Arc::new(DefaultRuntimeManager::new(platform.clone())?);
+    let iso_manager = Arc::new(DefaultIsoImageManager::new(platform.clone())?);
     let machine_catalog = Arc::new(TomlMachineCatalog::new());
     let disk_manager = Arc::new(QemuDiskManager::new());
     let vm_runner = Arc::new(LocalVmProcessManager::new(platform.clone()));
@@ -197,6 +200,7 @@ fn compose_services() -> Result<(AppServices, CompatServices)> {
         settings_repo,
         qemu_detector,
         runtime_manager,
+        iso_manager,
         machine_catalog,
         disk_manager,
         vm_runner,

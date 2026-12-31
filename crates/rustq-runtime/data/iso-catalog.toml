@@ -1,0 +1,88 @@
+schema_version = 1
+
+[[entries]]
+id = "ubuntu-24-04-lts-desktop-x86_64"
+name = "Ubuntu Desktop LTS"
+version = "24.04.2 LTS"
+os_family = "Linux"
+architecture = "x86_64"
+summary = "Popular desktop Linux distribution with broad hardware and VM driver support."
+download_url = "https://releases.ubuntu.com/24.04.2/ubuntu-24.04.2-desktop-amd64.iso"
+official_page_url = "https://ubuntu.com/download/desktop"
+direct_download = true
+
+[[entries]]
+id = "debian-stable-netinst-x86_64"
+name = "Debian Netinst"
+version = "13.8.0"
+os_family = "Linux"
+architecture = "x86_64"
+summary = "Minimal Debian network installer ideal for lightweight servers and custom desktops."
+download_url = "https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/debian-13.8.0-amd64-netinst.iso"
+official_page_url = "https://www.debian.org/download"
+direct_download = true
+
+[[entries]]
+id = "fedora-workstation-x86_64"
+name = "Fedora Workstation"
+version = "45"
+os_family = "Linux"
+architecture = "x86_64"
+summary = "Up-to-date Linux workstation image with modern kernel and SPICE/VirtIO support."
+download_url = "https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Workstation/x86_64/iso/Fedora-Workstation-Live-45-1.4.x86_64.iso"
+official_page_url = "https://fedoraproject.org/workstation/download"
+direct_download = true
+
+[[entries]]
+id = "linux-mint-cinnamon-x86_64"
+name = "Linux Mint Cinnamon"
+version = "22.3"
+os_family = "Linux"
+architecture = "x86_64"
+summary = "Beginner-friendly Ubuntu-based desktop environment with familiar layout."
+download_url = "https://mirrors.edge.kernel.org/linuxmint/stable/22.3/linuxmint-22.3-cinnamon-64bit.iso"
+official_page_url = "https://linuxmint.com/download.php"
+direct_download = true
+
+[[entries]]
+id = "arch-linux-x86_64"
+name = "Arch Linux"
+version = "Rolling"
+os_family = "Linux"
+architecture = "x86_64"
+summary = "Lightweight rolling-release installation image pointing to the latest monthly snapshot."
+download_url = "https://geo.mirror.pkgbuild.com/iso/latest/archlinux-x86_64.iso"
+official_page_url = "https://archlinux.org/download/"
+direct_download = true
+
+[[entries]]
+id = "alpine-virt-x86_64"
+name = "Alpine Linux Virtual"
+version = "Latest"
+os_family = "Linux"
+architecture = "x86_64"
+summary = "Compact virtual-kernel image designed for fast boot and low memory VMs."
+download_url = "https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64/alpine-virt-x86_64.iso"
+official_page_url = "https://alpinelinux.org/downloads/"
+direct_download = true
+
+[[entries]]
+id = "freebsd-disc1-x86_64"
+name = "FreeBSD"
+version = "15.2-RELEASE"
+os_family = "BSD"
+architecture = "x86_64"
+summary = "Complete FreeBSD installation disc image for amd64 virtual machines."
+download_url = "https://download.freebsd.org/releases/amd64/amd64/ISO-IMAGES/15.2/FreeBSD-15.2-RELEASE-amd64-disc1.iso"
+official_page_url = "https://www.freebsd.org/where/"
+direct_download = true
+
+[[entries]]
+id = "windows-11-official-x86_64"
+name = "Windows 11"
+version = "Official"
+os_family = "Windows"
+architecture = "x86_64"
+summary = "Download directly from Microsoft's official portal and register the local ISO in RustQ."
+official_page_url = "https://www.microsoft.com/software-download/windows11"
+direct_download = false

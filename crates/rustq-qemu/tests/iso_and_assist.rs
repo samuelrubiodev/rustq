@@ -556,6 +556,7 @@ fn emit_and_preview_attach_win11_assist_for_x86_64_and_aarch64_without_second_cd
         data_dir: dir.join("data"),
         settings_file: dir.join("config/settings.toml"),
         machines_dir: dir.join("machines"),
+        isos_dir: dir.join("isos"),
         runtime_dir: dir.join("runtime"),
     };
     let platform = Arc::new(TestPlatform { dirs });

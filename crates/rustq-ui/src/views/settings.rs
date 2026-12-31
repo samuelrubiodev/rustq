@@ -1,7 +1,7 @@
 use gpui::{Context, IntoElement, SharedString, div, prelude::*, px};
 use rustq_core::{
     AcceleratorKind, AppLanguage, DiskFormat, DisplayWindowMode, GUEST_RESOLUTION_PRESETS,
-    ThemeMode, WINDOW_RESOLUTION_PRESETS,
+    IsoStorageLocation, ThemeMode, WINDOW_RESOLUTION_PRESETS,
 };
 
 use crate::app::{RustQApp, SettingsTab};
@@ -397,12 +397,19 @@ fn render_engine_paths_tab(
     let e_pick_qemu = entity.clone();
     let e_clear_qemu = entity.clone();
     let e_pick_storage = entity.clone();
+    let e_pick_iso_storage = entity.clone();
 
     let manual_path = draft
         .manual_qemu_path
         .as_ref()
         .map(|p| p.display().to_string());
     let storage_path = draft.vm_storage_dir.display().to_string();
+    let iso_storage_path = app
+        .services
+        .platform
+        .isos_dir_for(draft)
+        .display()
+        .to_string();
     let settings_file_path = app
         .services
         .platform
@@ -476,6 +483,62 @@ fn render_engine_paths_tab(
                     e_pick_storage.update(cx, |this, cx| this.pick_vm_storage_dir(cx));
                 },
             ),
+            false,
+            theme,
+        ))
+        .child(settings_row(
+            t.t("settings.iso_storage_label").to_string(),
+            iso_storage_path,
+            div()
+                .flex()
+                .items_center()
+                .gap(Tokens::GAP_SM)
+                .child(
+                    seg_inline(theme).children(IsoStorageLocation::ALL.into_iter().map(|loc| {
+                        let ent = entity.clone();
+                        let (id, label) = match loc {
+                            IsoStorageLocation::Persistent => (
+                                "iso-storage-persistent",
+                                t.t("settings.iso_storage_persistent").to_string(),
+                            ),
+                            IsoStorageLocation::Portable => (
+                                "iso-storage-portable",
+                                t.t("settings.iso_storage_portable").to_string(),
+                            ),
+                            IsoStorageLocation::Custom => (
+                                "iso-storage-custom",
+                                t.t("settings.iso_storage_custom").to_string(),
+                            ),
+                        };
+                        seg_inline_option(
+                            SharedString::from(id),
+                            label,
+                            draft.iso_storage_location == loc,
+                            theme,
+                            move |_, cx| {
+                                ent.update(cx, |this, cx| {
+                                    this.update_draft(|s| s.iso_storage_location = loc, cx);
+                                });
+                            },
+                        )
+                    })),
+                )
+                .when(
+                    draft.iso_storage_location == IsoStorageLocation::Custom,
+                    |el| {
+                        el.child(compact_button(
+                            "settings-pick-iso-storage",
+                            t.t("ui.settings_select_dir").to_string(),
+                            Some("icons/folder.svg"),
+                            ButtonVariant::Secondary,
+                            theme,
+                            move |_, cx| {
+                                e_pick_iso_storage
+                                    .update(cx, |this, cx| this.pick_iso_storage_dir(cx));
+                            },
+                        ))
+                    },
+                ),
             false,
             theme,
         ))

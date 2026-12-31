@@ -1,5 +1,5 @@
 use std::fs::{self, File};
-use std::io::{self, Read, Write};
+use std::io;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
@@ -13,6 +13,9 @@ use rustq_core::{
 use tracing::{info, warn};
 use zip::ZipArchive;
 
+use crate::downloader::{
+    DownloadOutcome, DownloadProgress, DownloadRequest, download_to_part_file,
+};
 use crate::manifest::{
     ManifestArtifact, REMOTE_MANIFEST_URL, RuntimeManifest, current_platform_id,
 };
@@ -394,48 +397,29 @@ impl RuntimeManager for DefaultRuntimeManager {
             "downloading portable QEMU archive"
         );
 
-        let client = reqwest::blocking::Client::builder()
-            .user_agent("RustQ-Runtime-Manager/0.3")
-            .build()
-            .map_err(|err| CoreError::Runtime(format!("failed to build HTTP client: {err}")))?;
-
-        let mut response = client
-            .get(&artifact.download_url)
-            .send()
-            .and_then(|resp| resp.error_for_status())
-            .map_err(|err| CoreError::Runtime(format!("download failed: {err}")))?;
-
-        let total_bytes = response.content_length();
-        let mut out = File::create(&temp_archive).map_err(|err| {
-            CoreError::Runtime(format!(
-                "failed to create temporary archive '{}': {err}",
-                temp_archive.display()
-            ))
-        })?;
-
-        let mut downloaded_bytes: u64 = 0;
-        let mut buffer = [0u8; 64 * 1024];
-        loop {
-            let read_len = response
-                .read(&mut buffer)
-                .map_err(|err| CoreError::Runtime(format!("network read error: {err}")))?;
-            if read_len == 0 {
-                break;
-            }
-            out.write_all(&buffer[..read_len])
-                .map_err(|err| CoreError::Runtime(format!("disk write error: {err}")))?;
-            downloaded_bytes += read_len as u64;
-            on_progress(RuntimeInstallStage::Downloading {
+        let request = DownloadRequest {
+            url: &artifact.download_url,
+            part_path: &temp_archive,
+            expected_sha256: Some(&artifact.sha256),
+            user_agent: "RustQ-Runtime-Manager/0.3",
+            cancel: None,
+        };
+        let progress_adapter = |stage: DownloadProgress| match stage {
+            DownloadProgress::Starting => {}
+            DownloadProgress::Downloading {
                 downloaded_bytes,
                 total_bytes,
-            });
-        }
-        drop(out);
-
-        on_progress(RuntimeInstallStage::VerifyingIntegrity);
-        if let Err(err) = verify_sha256_file(&temp_archive, &artifact.sha256) {
-            let _ = fs::remove_file(&temp_archive);
-            return Err(err);
+            } => on_progress(RuntimeInstallStage::Downloading {
+                downloaded_bytes,
+                total_bytes,
+            }),
+            DownloadProgress::Verifying => on_progress(RuntimeInstallStage::VerifyingIntegrity),
+        };
+        match download_to_part_file(&request, &progress_adapter)? {
+            DownloadOutcome::Completed { .. } => {}
+            DownloadOutcome::Cancelled => {
+                return Err(CoreError::Runtime("runtime download cancelled".into()));
+            }
         }
 
         on_progress(RuntimeInstallStage::Extracting);

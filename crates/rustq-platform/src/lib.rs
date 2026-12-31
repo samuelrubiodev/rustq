@@ -17,8 +17,8 @@ pub use catalog::TomlMachineCatalog;
 pub use linux_desktop::ensure_linux_desktop_integration;
 pub use os::focus_window_by_pid;
 pub use paths::{
-    PORTABLE_FLAG_FILE, ensure_directories, resolve_directories, resolve_persistent_runtime_dir,
-    resolve_portable_runtime_dir,
+    PORTABLE_FLAG_FILE, ensure_directories, resolve_directories, resolve_persistent_isos_dir,
+    resolve_persistent_runtime_dir, resolve_portable_isos_dir, resolve_portable_runtime_dir,
 };
 pub use storage::TomlSettingsRepository;
 
@@ -28,6 +28,8 @@ pub struct HostPlatform {
     directories: AppDirectories,
     persistent_runtime_dir: PathBuf,
     portable_runtime_dir: PathBuf,
+    persistent_isos_dir: PathBuf,
+    portable_isos_dir: PathBuf,
     cached_capabilities: OnceLock<HostCapabilities>,
     cached_host_facts: OnceLock<HostFacts>,
 }
@@ -46,12 +48,16 @@ impl HostPlatform {
         let directories = resolve_directories(&exe_dir, None, None)?;
         let persistent_runtime_dir = resolve_persistent_runtime_dir(&exe_dir, None);
         let portable_runtime_dir = resolve_portable_runtime_dir(&exe_dir);
+        let persistent_isos_dir = resolve_persistent_isos_dir(&exe_dir, None);
+        let portable_isos_dir = resolve_portable_isos_dir(&exe_dir);
         ensure_directories(&directories)?;
 
         Ok(Self {
             directories,
             persistent_runtime_dir,
             portable_runtime_dir,
+            persistent_isos_dir,
+            portable_isos_dir,
             cached_capabilities: OnceLock::new(),
             cached_host_facts: OnceLock::new(),
         })
@@ -61,10 +67,14 @@ impl HostPlatform {
     pub fn with_directories(directories: AppDirectories) -> Self {
         let persistent_runtime_dir = directories.runtime_dir.clone();
         let portable_runtime_dir = directories.runtime_dir.clone();
+        let persistent_isos_dir = directories.isos_dir.clone();
+        let portable_isos_dir = directories.isos_dir.clone();
         Self {
             directories,
             persistent_runtime_dir,
             portable_runtime_dir,
+            persistent_isos_dir,
+            portable_isos_dir,
             cached_capabilities: OnceLock::new(),
             cached_host_facts: OnceLock::new(),
         }
@@ -76,10 +86,33 @@ impl HostPlatform {
         persistent_runtime_dir: PathBuf,
         portable_runtime_dir: PathBuf,
     ) -> Self {
+        let persistent_isos_dir = directories.isos_dir.clone();
+        let portable_isos_dir = directories.isos_dir.clone();
         Self {
             directories,
             persistent_runtime_dir,
             portable_runtime_dir,
+            persistent_isos_dir,
+            portable_isos_dir,
+            cached_capabilities: OnceLock::new(),
+            cached_host_facts: OnceLock::new(),
+        }
+    }
+
+    /// Creates a `HostPlatform` with explicit persistent and portable ISO storage paths (useful for tests).
+    pub fn with_isos_dirs(
+        directories: AppDirectories,
+        persistent_isos_dir: PathBuf,
+        portable_isos_dir: PathBuf,
+    ) -> Self {
+        let persistent_runtime_dir = directories.runtime_dir.clone();
+        let portable_runtime_dir = directories.runtime_dir.clone();
+        Self {
+            directories,
+            persistent_runtime_dir,
+            portable_runtime_dir,
+            persistent_isos_dir,
+            portable_isos_dir,
             cached_capabilities: OnceLock::new(),
             cached_host_facts: OnceLock::new(),
         }
@@ -97,6 +130,14 @@ impl PlatformProvider for HostPlatform {
 
     fn portable_runtime_dir(&self) -> PathBuf {
         self.portable_runtime_dir.clone()
+    }
+
+    fn persistent_isos_dir(&self) -> PathBuf {
+        self.persistent_isos_dir.clone()
+    }
+
+    fn portable_isos_dir(&self) -> PathBuf {
+        self.portable_isos_dir.clone()
     }
 
     fn capabilities(&self) -> HostCapabilities {
@@ -173,6 +214,7 @@ mod tests {
         assert_eq!(dirs.mode, StorageMode::Portable);
         assert_eq!(dirs.settings_file, temp.path().join("data/settings.toml"));
         assert_eq!(dirs.machines_dir, temp.path().join("data/machines"));
+        assert_eq!(dirs.isos_dir, temp.path().join("data/isos"));
         assert_eq!(dirs.runtime_dir, temp.path().join("data/runtime/qemu"));
     }
 
@@ -187,6 +229,7 @@ mod tests {
         assert_eq!(dirs.mode, StorageMode::Standard);
         assert_eq!(dirs.settings_file, cfg.join("RustQ/settings.toml"));
         assert_eq!(dirs.machines_dir, dat.join("RustQ/machines"));
+        assert_eq!(dirs.isos_dir, dat.join("RustQ/isos"));
     }
 
     #[test]
@@ -287,5 +330,43 @@ mod tests {
         fs::write(temp.path().join(PORTABLE_FLAG_FILE), "").expect("create portable.flag");
         let portable_with_flag = resolve_portable_runtime_dir(temp.path());
         assert_eq!(portable_with_flag, temp.path().join("data/runtime/qemu"));
+    }
+
+    #[test]
+    fn resolves_iso_storage_dirs_for_all_modes() {
+        use rustq_core::{AppSettings, IsoStorageLocation};
+
+        let temp = tempdir().expect("tempdir");
+        let dat = temp.path().join("local_appdata");
+
+        let persistent = resolve_persistent_isos_dir(temp.path(), Some(dat.clone()));
+        let portable_without_flag = resolve_portable_isos_dir(temp.path());
+        assert_eq!(persistent, dat.join("RustQ/isos"));
+        assert_eq!(portable_without_flag, temp.path().join("isos"));
+
+        fs::write(temp.path().join(PORTABLE_FLAG_FILE), "").expect("create portable.flag");
+        let portable_with_flag = resolve_portable_isos_dir(temp.path());
+        assert_eq!(portable_with_flag, temp.path().join("data/isos"));
+
+        let dirs = resolve_directories(temp.path(), None, Some(dat)).expect("resolve");
+        let platform =
+            HostPlatform::with_isos_dirs(dirs, persistent.clone(), portable_with_flag.clone());
+
+        let mut settings = AppSettings {
+            iso_storage_location: IsoStorageLocation::Persistent,
+            ..AppSettings::default()
+        };
+        assert_eq!(platform.isos_dir_for(&settings), persistent);
+
+        settings.iso_storage_location = IsoStorageLocation::Portable;
+        assert_eq!(platform.isos_dir_for(&settings), portable_with_flag);
+
+        let custom = temp.path().join("my-isos");
+        settings.iso_storage_location = IsoStorageLocation::Custom;
+        settings.custom_iso_dir = Some(custom.clone());
+        assert_eq!(platform.isos_dir_for(&settings), custom);
+
+        settings.custom_iso_dir = None;
+        assert_eq!(platform.isos_dir_for(&settings), persistent);
     }
 }

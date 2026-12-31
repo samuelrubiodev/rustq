@@ -364,6 +364,87 @@ pub fn open_in_file_manager(path: &Path) -> CoreResult<()> {
     }
 }
 
+/// Validates that an external URL uses `https://`, specifies a non-empty host,
+/// and contains no control or whitespace characters.
+pub(crate) fn validate_https_url(url: &str) -> CoreResult<&str> {
+    if url.is_empty() {
+        return Err(CoreError::Platform("external URL must not be empty".into()));
+    }
+    if url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(CoreError::Platform(
+            "external URL must not contain control or whitespace characters".into(),
+        ));
+    }
+    let Some(rest) = url.strip_prefix("https://") else {
+        return Err(CoreError::Platform(
+            "only https:// URLs can be opened externally".into(),
+        ));
+    };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if host.is_empty() {
+        return Err(CoreError::Platform(
+            "external URL must include a host".into(),
+        ));
+    }
+    Ok(url)
+}
+
+/// Opens a validated `https://` URL in the host OS default web browser.
+pub fn open_external_url(url: &str) -> CoreResult<()> {
+    let validated = validate_https_url(url)?;
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        // Invoke rundll32 directly without a shell so URL characters such as `&` are passed safely.
+        std::process::Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", validated])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|err| CoreError::Platform(format!("failed to open external URL: {err}")))?;
+        Ok(())
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(validated)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|err| CoreError::Platform(format!("failed to open external URL: {err}")))?;
+        Ok(())
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(validated)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|err| {
+                CoreError::Platform(format!("failed to open external URL (xdg-open): {err}"))
+            })?;
+        Ok(())
+    }
+
+    #[cfg(not(any(target_os = "windows", unix)))]
+    {
+        let _ = validated;
+        Err(CoreError::Platform(
+            "opening external URLs is not supported on this platform".into(),
+        ))
+    }
+}
+
 /// Encodes a PowerShell script as UTF-16LE Base64 for `-EncodedCommand`.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 fn encode_powershell_utf16le_base64(script: &str) -> String {
@@ -567,7 +648,8 @@ pub fn focus_window_by_pid(pid: u32) -> CoreResult<()> {
 mod tests {
     use super::{
         build_windows_focus_script, encode_powershell_utf16le_base64, focus_window_by_pid,
-        open_in_file_manager, parse_reg_query_sz, resolve_folder_target,
+        open_external_url, open_in_file_manager, parse_reg_query_sz, resolve_folder_target,
+        validate_https_url,
     };
 
     #[test]
@@ -619,5 +701,36 @@ mod tests {
         assert!(script.contains("SetWindowPos($h, [IntPtr](-1)"));
         assert!(script.contains("SetWindowPos($h, [IntPtr](-2)"));
         assert!(script.contains("SetForegroundWindow($h)"));
+    }
+
+    #[test]
+    fn validate_https_url_accepts_valid_https_urls() {
+        let url = "https://www.microsoft.com/software-download/windows11?lang=en&tab=iso";
+        assert_eq!(validate_https_url(url).expect("valid https url"), url);
+    }
+
+    #[test]
+    fn open_external_url_rejects_non_https_and_invalid_urls() {
+        for invalid in [
+            "",
+            "http://example.com/image.iso",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "https://",
+            "https:///path-only",
+            "https://example.com/\nnewline",
+            "https://example.com/\0nul",
+            "https://example.com/has space",
+            " https://example.com/",
+        ] {
+            assert!(
+                validate_https_url(invalid).is_err(),
+                "expected validate_https_url to reject {invalid:?}"
+            );
+            assert!(
+                open_external_url(invalid).is_err(),
+                "expected open_external_url to reject {invalid:?}"
+            );
+        }
     }
 }

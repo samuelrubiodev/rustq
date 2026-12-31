@@ -25,6 +25,9 @@ use crate::views::display_menu::{
     DisplayMenuCallbacks, DisplayMenuLabels, DisplayMenuState, render_top_menu_overlay,
     render_top_menu_strip,
 };
+use crate::views::iso_picker::{
+    IsoPickerTarget, render_iso_picker_drawer, render_iso_picker_floating,
+};
 use crate::views::{NavRoute, advanced, network_logs, storage_snapshots};
 
 fn accel_display(accel: AcceleratorKind, t: &crate::i18n::Translator) -> String {
@@ -300,7 +303,7 @@ fn render_vm_header(
                     t.t("ui.simple_tooltip_iso").to_string(),
                     iso_count,
                     theme,
-                    on_app(cx, |this, cx| this.pick_edit_iso_file(cx)),
+                    on_app(cx, |this, cx| this.toggle_edit_iso_picker(cx)),
                 ))
                 .child(icon_button(
                     "simple-hdr-net",
@@ -2113,36 +2116,55 @@ fn render_overview_tab(
                     t,
                     cx,
                 ))
-                .child(settings_row(
-                    t.t("dashboard.field_iso_media").to_string(),
-                    iso_display,
+                .child(
                     div()
+                        .w_full()
                         .flex()
-                        .items_center()
-                        .gap(Tokens::GAP_SM)
-                        .child(button(
-                            "ov-pick-iso",
-                            t.t("dashboard.select_iso").to_string(),
-                            Some("icons/disc.svg"),
-                            ButtonVariant::Secondary,
-                            theme,
-                            on_app(cx, |this, cx| this.pick_edit_iso_file(cx)),
-                        ))
-                        .when(effective.iso_path.is_some(), |el| {
-                            el.child(button(
-                                "ov-eject-iso",
-                                t.t("dashboard.eject_iso").to_string(),
-                                None,
-                                ButtonVariant::Ghost,
-                                theme,
-                                on_app(cx, |this, cx| {
-                                    this.apply_tactile_hardware_edit(|d| d.iso_path = None, cx);
+                        .flex_col()
+                        .child(settings_row(
+                            t.t("dashboard.field_iso_media").to_string(),
+                            iso_display,
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(Tokens::GAP_SM)
+                                .child(button(
+                                    "ov-pick-iso",
+                                    t.t("dashboard.select_iso").to_string(),
+                                    Some("icons/disc.svg"),
+                                    ButtonVariant::Secondary,
+                                    theme,
+                                    on_app(cx, |this, cx| this.toggle_edit_iso_picker(cx)),
+                                ))
+                                .when(effective.iso_path.is_some(), |el| {
+                                    el.child(button(
+                                        "ov-eject-iso",
+                                        t.t("dashboard.eject_iso").to_string(),
+                                        None,
+                                        ButtonVariant::Ghost,
+                                        theme,
+                                        on_app(cx, |this, cx| {
+                                            this.apply_tactile_hardware_edit(
+                                                |d| d.iso_path = None,
+                                                cx,
+                                            );
+                                        }),
+                                    ))
                                 }),
+                            false,
+                            theme,
+                        ))
+                        .when(app.edit_iso_picker_open, |el| {
+                            el.child(render_iso_picker_drawer(
+                                "ov-iso-picker",
+                                app,
+                                effective.iso_path.as_deref(),
+                                IsoPickerTarget::EditVm,
+                                theme,
+                                cx,
                             ))
                         }),
-                    false,
-                    theme,
-                ))
+                )
                 .child(settings_row(
                     t.t("dashboard.field_boot_order").to_string(),
                     String::new(),
@@ -2733,6 +2755,24 @@ pub fn render_dashboard(
         // Floating Quick Specs Popover (Simple Mode)
         .when(app.quick_specs_popover_open && !is_advanced, |el| {
             el.child(render_quick_specs_popover(app, &vm, theme, cx))
+        })
+        // Floating in-place ISO Picker Popover (Simple Mode header action)
+        .when(app.edit_iso_picker_open && !is_advanced, |el| {
+            let effective_iso = app
+                .editing_vm
+                .as_ref()
+                .filter(|e| e.id == vm.id)
+                .unwrap_or(&vm)
+                .iso_path
+                .as_deref();
+            el.child(render_iso_picker_floating(
+                "simple-iso-picker",
+                app,
+                effective_iso,
+                IsoPickerTarget::EditVm,
+                theme,
+                cx,
+            ))
         })
         .into_any_element()
 }

@@ -2,6 +2,7 @@
 
 pub mod app;
 mod app_compat_ops;
+mod app_iso_ops;
 mod app_presets_and_network;
 mod app_vm_ops;
 pub mod assets;

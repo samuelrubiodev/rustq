@@ -179,6 +179,10 @@ impl PlatformProvider for HostPlatform {
         os::open_in_file_manager(path)
     }
 
+    fn open_external_url(&self, url: &str) -> CoreResult<()> {
+        os::open_external_url(url)
+    }
+
     fn focus_window_by_pid(&self, pid: u32) -> CoreResult<()> {
         os::focus_window_by_pid(pid)
     }

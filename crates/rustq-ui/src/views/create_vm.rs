@@ -15,6 +15,7 @@ use crate::components::{
     tactile_slider, tactile_switch, tag,
 };
 use crate::theme::{ThemePalette, Tokens};
+use crate::views::iso_picker::{IsoPickerTarget, render_iso_picker_drawer};
 
 fn build_draft_spec(app: &RustQApp, display_name: &str, slug: &str) -> VmSpec {
     let draft = &app.vm_draft;
@@ -315,42 +316,63 @@ pub fn render_create_vm(
                                     theme,
                                 ))
                                 // Row 2: ISO image
-                                .child(settings_row(
-                                    t.t("ui.create_iso_title").to_string(),
-                                    iso_filename
-                                        .clone()
-                                        .unwrap_or_else(|| t.t("ui.create_iso_none").to_string()),
+                                .child(
                                     div()
+                                        .w_full()
                                         .flex()
-                                        .items_center()
-                                        .gap(Tokens::GAP_SM)
-                                        .when(iso_filename.is_some(), |row| {
-                                            row.child(compact_button(
-                                                "create-clear-iso",
-                                                t.t("ui.storage_iso_eject").to_string(),
-                                                None,
-                                                ButtonVariant::Ghost,
-                                                theme,
-                                                on_app(cx, |this, cx| {
-                                                    this.update_vm_draft(|d| d.iso_path = None, cx);
-                                                }),
-                                            ))
-                                        })
-                                        .child(compact_button(
-                                            "create-pick-iso",
-                                            if iso_filename.is_some() {
-                                                t.t("ui.storage_iso_change").to_string()
-                                            } else {
-                                                t.t("ui.storage_iso_select").to_string()
-                                            },
-                                            Some("icons/disc.svg"),
-                                            ButtonVariant::Secondary,
+                                        .flex_col()
+                                        .child(settings_row(
+                                            t.t("ui.create_iso_title").to_string(),
+                                            iso_filename.clone().unwrap_or_else(|| {
+                                                t.t("ui.create_iso_none").to_string()
+                                            }),
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(Tokens::GAP_SM)
+                                                .when(iso_filename.is_some(), |row| {
+                                                    row.child(compact_button(
+                                                        "create-clear-iso",
+                                                        t.t("ui.storage_iso_eject").to_string(),
+                                                        None,
+                                                        ButtonVariant::Ghost,
+                                                        theme,
+                                                        on_app(cx, |this, cx| {
+                                                            this.update_vm_draft(
+                                                                |d| d.iso_path = None,
+                                                                cx,
+                                                            );
+                                                        }),
+                                                    ))
+                                                })
+                                                .child(compact_button(
+                                                    "create-pick-iso",
+                                                    if iso_filename.is_some() {
+                                                        t.t("ui.storage_iso_change").to_string()
+                                                    } else {
+                                                        t.t("ui.storage_iso_select").to_string()
+                                                    },
+                                                    Some("icons/disc.svg"),
+                                                    ButtonVariant::Secondary,
+                                                    theme,
+                                                    on_app(cx, |this, cx| {
+                                                        this.toggle_create_iso_picker(cx);
+                                                    }),
+                                                )),
+                                            false,
                                             theme,
-                                            on_app(cx, |this, cx| this.pick_iso_file(cx)),
-                                        )),
-                                    false,
-                                    theme,
-                                ))
+                                        ))
+                                        .when(app.create_iso_picker_open, |el| {
+                                            el.child(render_iso_picker_drawer(
+                                                "create-iso-picker",
+                                                app,
+                                                draft.iso_path.as_deref(),
+                                                IsoPickerTarget::CreateVm,
+                                                theme,
+                                                cx,
+                                            ))
+                                        }),
+                                )
                                 // Row 3: CPU cores tactile slider
                                 .child(settings_row_vertical(
                                     t.t("ui.create_cpu_title").to_string(),

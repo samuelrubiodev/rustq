@@ -5,6 +5,7 @@ use crate::app::{EngineScanState, RustQApp};
 use crate::components::{icon, os_thumbnail};
 use crate::theme::{ThemePalette, Tokens};
 use crate::views::NavRoute;
+use crate::views::resources::format_iso_download_badge;
 
 #[allow(clippy::too_many_arguments)]
 fn sidebar_nav_link(
@@ -86,6 +87,32 @@ fn sidebar_nav_link(
         .on_click(cx.listener(move |this, _, _, cx| {
             this.navigate(route, cx);
         }))
+}
+
+fn resources_status_indicator(app: &RustQApp, theme: &ThemePalette) -> Option<AnyElement> {
+    if let Some(active) = app.iso_active_download.as_ref() {
+        return Some(
+            div()
+                .flex_shrink_0()
+                .text_size(Tokens::TEXT_XS)
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(theme.accent)
+                .child(format_iso_download_badge(&active.stage))
+                .into_any_element(),
+        );
+    }
+    let count = app.available_iso_count();
+    if count > 0 {
+        return Some(
+            div()
+                .flex_shrink_0()
+                .text_size(Tokens::TEXT_XS)
+                .text_color(theme.text_muted)
+                .child(count.to_string())
+                .into_any_element(),
+        );
+    }
+    None
 }
 
 fn engine_status_indicator(app: &RustQApp, theme: &ThemePalette) -> AnyElement {
@@ -419,6 +446,16 @@ pub fn render_sidebar(
                     None,
                     theme,
                     NavRoute::CreateVm,
+                    cx,
+                ))
+                .child(sidebar_nav_link(
+                    "sb-nav-resources",
+                    "icons/disc.svg",
+                    t.t("nav.resources").to_string(),
+                    app.route == NavRoute::Resources,
+                    resources_status_indicator(app, theme),
+                    theme,
+                    NavRoute::Resources,
                     cx,
                 ))
                 .child(sidebar_nav_link(

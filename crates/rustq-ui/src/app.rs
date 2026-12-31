@@ -1,5 +1,6 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -17,9 +18,10 @@ use rustq_compat::{
 use rustq_core::{
     AcceleratorKind, AppServices, AppSettings, Architecture, BootOrder, CreateVmRequest,
     DiskFormat, DiskInfo, DisplayWindowMode, FirmwareMode, GuestOsProfile, HostCapabilities,
-    IsoStorageLocation, NetworkConfig, PortProtocol, QemuDetectionReport, QemuInstallation,
-    Resolution, RuntimeInstallLocation, RuntimeInstallPlan, RuntimeInstallStage, SecurityConfig,
-    ThemeMode, VmPreset, VmRunState, VmSnapshot, VmSpec,
+    IsoCatalogEntry, IsoDownloadStage, IsoImageEntry, IsoStorageLocation, NetworkConfig,
+    PortProtocol, QemuDetectionReport, QemuInstallation, Resolution, RuntimeInstallLocation,
+    RuntimeInstallPlan, RuntimeInstallStage, SecurityConfig, ThemeMode, VmPreset, VmRunState,
+    VmSnapshot, VmSpec,
 };
 use tracing::{error, info};
 
@@ -92,6 +94,26 @@ pub enum SettingsTab {
     EnginePaths,
     Compatibility,
     Defaults,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ResourcesTab {
+    #[default]
+    IsoImages,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum IsoViewMode {
+    #[default]
+    Local,
+    Catalog,
+}
+
+#[derive(Debug, Clone)]
+pub struct IsoActiveDownload {
+    pub catalog_id: String,
+    pub stage: IsoDownloadStage,
+    pub cancel: Arc<AtomicBool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -287,6 +309,15 @@ pub struct RustQApp {
     pub settings_accel_dropdown_open: bool,
     pub create_res_dropdown_open: bool,
     pub create_accel_dropdown_open: bool,
+    pub iso_images: Vec<IsoImageEntry>,
+    pub iso_catalog: Vec<IsoCatalogEntry>,
+    pub iso_catalog_loading: bool,
+    pub iso_active_download: Option<IsoActiveDownload>,
+    pub resources_tab: ResourcesTab,
+    pub iso_view_mode: IsoViewMode,
+    pub create_iso_picker_open: bool,
+    pub edit_iso_picker_open: bool,
+    pub confirm_delete_iso_id: Option<String>,
     pub show_create_cmd_preview: bool,
     pub display_view: Entity<VmDisplayView>,
     pub popout_windows: HashMap<String, WindowHandle<PopoutDisplayWindow>>,
@@ -311,6 +342,7 @@ impl RustQApp {
             .as_ref()
             .map(|syncer| syncer.status())
             .unwrap_or_default();
+        let iso_catalog = services.iso_manager.catalog_entries().unwrap_or_default();
         let capabilities = services.platform.capabilities();
         let saved_settings = services.settings_repo.load().unwrap_or_else(|err| {
             error!("failed to load settings.toml, falling back to defaults: {err}");
@@ -673,6 +705,15 @@ impl RustQApp {
             settings_accel_dropdown_open: false,
             create_res_dropdown_open: false,
             create_accel_dropdown_open: false,
+            iso_images: Vec::new(),
+            iso_catalog,
+            iso_catalog_loading: false,
+            iso_active_download: None,
+            resources_tab: ResourcesTab::IsoImages,
+            iso_view_mode: IsoViewMode::Local,
+            create_iso_picker_open: false,
+            edit_iso_picker_open: false,
+            confirm_delete_iso_id: None,
             show_create_cmd_preview: false,
             display_view,
             popout_windows: HashMap::new(),
@@ -694,6 +735,7 @@ impl RustQApp {
         }
         app.trigger_qemu_scan(cx);
         app.refresh_machines(cx);
+        app.refresh_iso_images(cx);
         app.start_process_monitor(cx);
         app.trigger_kb_sync(true, cx);
         app.refresh_runtime_manifest_silent(cx);
@@ -959,6 +1001,7 @@ impl RustQApp {
             self.show_vm_command = false;
             self.compat_popover_open = false;
             self.quick_specs_popover_open = false;
+            self.edit_iso_picker_open = false;
             self.storage_expand_open = false;
             self.storage_add_disk_open = false;
             self.snapshots_new_open = false;
@@ -994,6 +1037,7 @@ impl RustQApp {
         self.active_vm_tab = tab;
         self.persist_session_selection();
         self.confirm_delete_vm_id = None;
+        self.edit_iso_picker_open = false;
         self.storage_expand_open = false;
         self.storage_add_disk_open = false;
         self.snapshots_new_open = false;
@@ -1069,6 +1113,7 @@ impl RustQApp {
         self.compat_popover_open = !self.compat_popover_open;
         if self.compat_popover_open {
             self.quick_specs_popover_open = false;
+            self.edit_iso_picker_open = false;
         }
         cx.notify();
     }
@@ -1077,6 +1122,7 @@ impl RustQApp {
         self.quick_specs_popover_open = !self.quick_specs_popover_open;
         if self.quick_specs_popover_open {
             self.compat_popover_open = false;
+            self.edit_iso_picker_open = false;
             self.ensure_editing_selected_vm();
             self.sync_edit_vm_inputs(cx);
         }
@@ -1094,7 +1140,9 @@ impl RustQApp {
             || self.settings_res_dropdown_open
             || self.settings_accel_dropdown_open
             || self.create_res_dropdown_open
-            || self.create_accel_dropdown_open;
+            || self.create_accel_dropdown_open
+            || self.create_iso_picker_open
+            || self.edit_iso_picker_open;
         if any_open {
             self.compat_popover_open = false;
             self.quick_specs_popover_open = false;
@@ -1109,6 +1157,8 @@ impl RustQApp {
             self.settings_accel_dropdown_open = false;
             self.create_res_dropdown_open = false;
             self.create_accel_dropdown_open = false;
+            self.create_iso_picker_open = false;
+            self.edit_iso_picker_open = false;
             cx.notify();
         }
     }
@@ -1358,7 +1408,10 @@ impl RustQApp {
         self.route = route;
         self.compat_popover_open = false;
         self.quick_specs_popover_open = false;
+        self.create_iso_picker_open = false;
+        self.edit_iso_picker_open = false;
         self.confirm_delete_vm_id = None;
+        self.confirm_delete_iso_id = None;
         if route != NavRoute::Dashboard {
             self.editing_vm = None;
             self.reset_float_dock();
@@ -1366,6 +1419,12 @@ impl RustQApp {
             self.sync_display_preview(cx);
         } else {
             self.sync_running_vms(cx);
+        }
+        if route == NavRoute::Resources {
+            self.refresh_iso_images(cx);
+            if self.iso_view_mode == IsoViewMode::Catalog {
+                self.maybe_auto_refresh_iso_catalog(cx);
+            }
         }
         cx.notify();
     }
@@ -1634,6 +1693,9 @@ impl RustQApp {
                     || self.saved_settings.auto_detect_qemu != self.draft_settings.auto_detect_qemu;
                 let storage_changed =
                     self.saved_settings.vm_storage_dir != self.draft_settings.vm_storage_dir;
+                let iso_storage_changed = self.saved_settings.iso_storage_location
+                    != self.draft_settings.iso_storage_location
+                    || self.saved_settings.custom_iso_dir != self.draft_settings.custom_iso_dir;
                 let compat_policy_changed = self.saved_settings.strict_compat_policy
                     != self.draft_settings.strict_compat_policy
                     || self.saved_settings.advanced_mode != self.draft_settings.advanced_mode;
@@ -1656,6 +1718,9 @@ impl RustQApp {
                 }
                 if storage_changed {
                     self.refresh_machines(cx);
+                }
+                if iso_storage_changed {
+                    self.refresh_iso_images(cx);
                 }
             }
             Err(err) => {
@@ -1775,8 +1840,10 @@ impl RustQApp {
                 && let Some(iso) = paths.into_iter().next()
             {
                 let _ = this.update(cx, |app, cx| {
+                    app.create_iso_picker_open = false;
                     app.update_vm_draft(|d| d.iso_path = Some(iso.clone()), cx);
-                    app.ensure_iso_inspected(iso, true, cx);
+                    app.ensure_iso_inspected(iso.clone(), true, cx);
+                    app.register_local_iso_path(iso, false, cx);
                 });
             }
         })
@@ -1814,8 +1881,8 @@ impl RustQApp {
                 && let Some(iso) = paths.into_iter().next()
             {
                 let _ = this.update(cx, |app, cx| {
-                    app.update_editing_vm(|spec| spec.iso_path = Some(iso.clone()), cx);
-                    app.ensure_iso_inspected(iso, false, cx);
+                    app.apply_selected_iso_for_edit(iso.clone(), cx);
+                    app.register_local_iso_path(iso, false, cx);
                 });
             }
         })
@@ -3138,6 +3205,10 @@ impl Render for RustQApp {
                                 .min_h_0()
                                 .overflow_y_scroll()
                                 .child(match self.route {
+                                    NavRoute::Resources => {
+                                        views::resources::render_resources(self, &theme, cx)
+                                            .into_any_element()
+                                    }
                                     NavRoute::Downloads => {
                                         views::downloads::render_downloads(self, &theme, cx)
                                             .into_any_element()

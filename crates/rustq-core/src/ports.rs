@@ -60,6 +60,12 @@ pub trait PlatformProvider: Send + Sync {
             "opening file manager is not supported on this platform".into(),
         ))
     }
+    /// Opens a validated HTTPS URL in the host OS default web browser.
+    fn open_external_url(&self, _url: &str) -> CoreResult<()> {
+        Err(crate::CoreError::Platform(
+            "opening external URLs is not supported on this platform".into(),
+        ))
+    }
     /// Brings the main native OS window belonging to `pid` to the foreground.
     fn focus_window_by_pid(&self, _pid: u32) -> CoreResult<()> {
         Err(crate::CoreError::Platform(

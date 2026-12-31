@@ -193,7 +193,11 @@ pub trait IsoImageManager: Send + Sync {
     fn list_images(&self, settings: &AppSettings) -> CoreResult<Vec<IsoImageEntry>>;
     fn register_local_image(&self, path: &Path) -> CoreResult<IsoImageEntry>;
     fn remove_image(&self, settings: &AppSettings, id: &str, delete_file: bool) -> CoreResult<()>;
+    /// Returns cached resolved catalog entries if available, or seed definitions without network I/O.
     fn catalog_entries(&self) -> CoreResult<Vec<IsoCatalogEntry>>;
+    /// Syncs remote catalog metadata if available, resolves latest official stable releases and
+    /// SHA-256 digests, and persists the result in the local catalog cache.
+    fn refresh_catalog(&self) -> CoreResult<Vec<IsoCatalogEntry>>;
     fn download_catalog_image(
         &self,
         settings: &AppSettings,

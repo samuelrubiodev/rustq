@@ -15,7 +15,11 @@ use crate::compat_kb::safe_replace_file;
 use crate::downloader::{
     DownloadOutcome, DownloadProgress, DownloadRequest, download_file_verified,
 };
-use crate::iso_catalog::IsoCatalog;
+use crate::iso_catalog::{
+    ISO_CATALOG_CACHE_FILENAME, ISO_CATALOG_SCHEMA_VERSION, IsoCatalog, IsoCatalogCache,
+    IsoCatalogSeedEntry, REMOTE_ISO_CATALOG_URL,
+};
+use crate::iso_resolver::{fetch_remote_catalog_toml, resolve_seed_entry_live};
 use crate::verify::sha256_bytes;
 
 pub const ISO_INDEX_FILENAME: &str = "iso-index.toml";
@@ -113,20 +117,33 @@ fn safe_filename_from_url(url: &str, catalog_id: &str) -> String {
     }
 }
 
-/// Default filesystem-backed ISO storage, reference index, and catalog download manager.
+enum CatalogSource {
+    Dynamic {
+        seed: IsoCatalog,
+        remote_url: Option<String>,
+    },
+    StaticForTest(Vec<IsoCatalogEntry>),
+}
+
+/// Default filesystem-backed ISO storage, reference index, and dynamic catalog download manager.
 pub struct DefaultIsoImageManager {
     platform: Arc<dyn PlatformProvider>,
-    catalog_entries: Vec<IsoCatalogEntry>,
+    catalog_source: CatalogSource,
     index_lock: Mutex<()>,
+    catalog_lock: Mutex<()>,
 }
 
 impl DefaultIsoImageManager {
     pub fn new(platform: Arc<dyn PlatformProvider>) -> CoreResult<Self> {
-        let catalog = IsoCatalog::bundled()?;
+        let seed = IsoCatalog::bundled()?;
         Ok(Self {
             platform,
-            catalog_entries: catalog.entries,
+            catalog_source: CatalogSource::Dynamic {
+                seed,
+                remote_url: Some(REMOTE_ISO_CATALOG_URL.to_string()),
+            },
             index_lock: Mutex::new(()),
+            catalog_lock: Mutex::new(()),
         })
     }
 
@@ -136,8 +153,21 @@ impl DefaultIsoImageManager {
     ) -> Self {
         Self {
             platform,
-            catalog_entries,
+            catalog_source: CatalogSource::StaticForTest(catalog_entries),
             index_lock: Mutex::new(()),
+            catalog_lock: Mutex::new(()),
+        }
+    }
+
+    pub fn with_seed_catalog(platform: Arc<dyn PlatformProvider>, seed: IsoCatalog) -> Self {
+        Self {
+            platform,
+            catalog_source: CatalogSource::Dynamic {
+                seed,
+                remote_url: None,
+            },
+            index_lock: Mutex::new(()),
+            catalog_lock: Mutex::new(()),
         }
     }
 
@@ -146,6 +176,13 @@ impl DefaultIsoImageManager {
             .directories()
             .config_dir
             .join(ISO_INDEX_FILENAME)
+    }
+
+    fn catalog_cache_path(&self) -> PathBuf {
+        self.platform
+            .directories()
+            .config_dir
+            .join(ISO_CATALOG_CACHE_FILENAME)
     }
 
     fn load_index(&self) -> IsoIndexFile {
@@ -188,6 +225,165 @@ impl DefaultIsoImageManager {
                 path.display()
             ))
         })
+    }
+
+    fn load_catalog_cache(&self) -> IsoCatalogCache {
+        let path = self.catalog_cache_path();
+        let raw = match fs::read_to_string(&path) {
+            Ok(content) => content,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return IsoCatalogCache::default();
+            }
+            Err(err) => {
+                warn!(path = %path.display(), error = %err, "failed to read ISO catalog cache");
+                return IsoCatalogCache::default();
+            }
+        };
+
+        match toml::from_str::<IsoCatalogCache>(&raw) {
+            Ok(cache) if cache.schema_version == ISO_CATALOG_SCHEMA_VERSION => cache,
+            Ok(_) => IsoCatalogCache::default(),
+            Err(err) => {
+                warn!(path = %path.display(), error = %err, "ignoring invalid ISO catalog cache");
+                IsoCatalogCache::default()
+            }
+        }
+    }
+
+    fn save_catalog_cache(&self, entries: &[IsoCatalogEntry]) -> CoreResult<()> {
+        let path = self.catalog_cache_path();
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|err| {
+                CoreError::Runtime(format!(
+                    "failed to create config directory '{}' for ISO catalog cache: {err}",
+                    parent.display()
+                ))
+            })?;
+        }
+        let cache = IsoCatalogCache {
+            schema_version: ISO_CATALOG_SCHEMA_VERSION,
+            entries: entries.to_vec(),
+        };
+        let encoded = toml::to_string_pretty(&cache).map_err(|err| {
+            CoreError::Runtime(format!("failed to serialize ISO catalog cache: {err}"))
+        })?;
+        safe_replace_file(&path, encoded.as_bytes()).map_err(|err| {
+            CoreError::Runtime(format!(
+                "failed to save ISO catalog cache '{}': {err}",
+                path.display()
+            ))
+        })
+    }
+
+    fn merge_seed_with_cache(seed: &IsoCatalog, cache: &IsoCatalogCache) -> Vec<IsoCatalogEntry> {
+        let cached_by_id: HashMap<&str, &IsoCatalogEntry> = cache
+            .entries
+            .iter()
+            .map(|entry| (entry.id.as_str(), entry))
+            .collect();
+
+        seed.entries
+            .iter()
+            .map(|seed_entry| {
+                if seed_entry.direct_download
+                    && let Some(cached) = cached_by_id.get(seed_entry.id.as_str())
+                    && cached.download_url.is_some()
+                {
+                    let mut merged = (*cached).clone();
+                    merged.name = seed_entry.name.clone();
+                    merged.os_family = seed_entry.os_family.clone();
+                    merged.architecture = seed_entry.architecture;
+                    merged.summary = seed_entry.summary.clone();
+                    merged.official_page_url = seed_entry.official_page_url.clone();
+                    merged.direct_download = true;
+                    return merged;
+                }
+                seed_entry.to_unresolved_entry()
+            })
+            .collect()
+    }
+
+    fn apply_live_resolution(
+        seed_entry: &IsoCatalogSeedEntry,
+        previous: Option<&IsoCatalogEntry>,
+    ) -> CoreResult<IsoCatalogEntry> {
+        if !seed_entry.direct_download {
+            return Ok(seed_entry.to_unresolved_entry());
+        }
+
+        match resolve_seed_entry_live(seed_entry) {
+            Ok(resolved) => Ok(IsoCatalogEntry {
+                id: seed_entry.id.clone(),
+                name: seed_entry.name.clone(),
+                version: resolved.version,
+                os_family: seed_entry.os_family.clone(),
+                architecture: seed_entry.architecture,
+                summary: seed_entry.summary.clone(),
+                download_url: Some(resolved.download_url),
+                sha256: resolved.sha256,
+                expected_size_bytes: resolved.expected_size_bytes,
+                official_page_url: seed_entry.official_page_url.clone(),
+                direct_download: true,
+                resolved_live: true,
+            }),
+            Err(err) => {
+                if let Some(prev) = previous
+                    && prev.download_url.is_some()
+                {
+                    warn!(
+                        catalog_id = %seed_entry.id,
+                        error = %err,
+                        "live ISO resolution failed; keeping cached release"
+                    );
+                    let mut retained = prev.clone();
+                    retained.resolved_live = false;
+                    Ok(retained)
+                } else {
+                    Err(err)
+                }
+            }
+        }
+    }
+
+    fn resolve_entry_for_download(&self, catalog_id: &str) -> CoreResult<IsoCatalogEntry> {
+        match &self.catalog_source {
+            CatalogSource::StaticForTest(entries) => entries
+                .iter()
+                .find(|item| item.id == catalog_id)
+                .cloned()
+                .ok_or_else(|| {
+                    CoreError::Runtime(format!("ISO catalog entry '{catalog_id}' not found"))
+                }),
+            CatalogSource::Dynamic { seed, .. } => {
+                let seed_entry = seed.find(catalog_id).cloned().ok_or_else(|| {
+                    CoreError::Runtime(format!("ISO catalog entry '{catalog_id}' not found"))
+                })?;
+                if !seed_entry.direct_download {
+                    return Ok(seed_entry.to_unresolved_entry());
+                }
+
+                let _guard = self
+                    .catalog_lock
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let cache = self.load_catalog_cache();
+                if let Some(cached) = cache
+                    .entries
+                    .iter()
+                    .find(|item| item.id == catalog_id && item.download_url.is_some())
+                {
+                    return Ok(cached.clone());
+                }
+
+                let resolved = Self::apply_live_resolution(&seed_entry, None)?;
+                let mut merged = Self::merge_seed_with_cache(seed, &cache);
+                if let Some(slot) = merged.iter_mut().find(|item| item.id == catalog_id) {
+                    *slot = resolved.clone();
+                }
+                let _ = self.save_catalog_cache(&merged);
+                Ok(resolved)
+            }
+        }
     }
 
     fn scan_managed_dir(managed_dir: &Path) -> Vec<PathBuf> {
@@ -410,7 +606,76 @@ impl IsoImageManager for DefaultIsoImageManager {
     }
 
     fn catalog_entries(&self) -> CoreResult<Vec<IsoCatalogEntry>> {
-        Ok(self.catalog_entries.clone())
+        match &self.catalog_source {
+            CatalogSource::StaticForTest(entries) => Ok(entries.clone()),
+            CatalogSource::Dynamic { seed, .. } => {
+                let _guard = self
+                    .catalog_lock
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let cache = self.load_catalog_cache();
+                Ok(Self::merge_seed_with_cache(seed, &cache))
+            }
+        }
+    }
+
+    fn refresh_catalog(&self) -> CoreResult<Vec<IsoCatalogEntry>> {
+        match &self.catalog_source {
+            CatalogSource::StaticForTest(entries) => Ok(entries.clone()),
+            CatalogSource::Dynamic { seed, remote_url } => {
+                let active_seed = match remote_url
+                    .as_deref()
+                    .map(fetch_remote_catalog_toml)
+                    .transpose()
+                {
+                    Ok(Some(raw)) => match IsoCatalog::from_toml(&raw) {
+                        Ok(remote_seed) => {
+                            info!("loaded updated remote ISO catalog seed");
+                            remote_seed
+                        }
+                        Err(err) => {
+                            warn!(error = %err, "ignoring invalid remote ISO catalog seed");
+                            seed.clone()
+                        }
+                    },
+                    Ok(None) => seed.clone(),
+                    Err(err) => {
+                        warn!(error = %err, "remote ISO catalog sync unavailable; using bundled seed");
+                        seed.clone()
+                    }
+                };
+
+                let _guard = self
+                    .catalog_lock
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let previous_cache = self.load_catalog_cache();
+                let previous_by_id: HashMap<&str, &IsoCatalogEntry> = previous_cache
+                    .entries
+                    .iter()
+                    .map(|entry| (entry.id.as_str(), entry))
+                    .collect();
+
+                let mut refreshed = Vec::with_capacity(active_seed.entries.len());
+                for seed_entry in &active_seed.entries {
+                    let previous = previous_by_id.get(seed_entry.id.as_str()).copied();
+                    match Self::apply_live_resolution(seed_entry, previous) {
+                        Ok(resolved) => refreshed.push(resolved),
+                        Err(err) => {
+                            warn!(
+                                catalog_id = %seed_entry.id,
+                                error = %err,
+                                "could not resolve ISO catalog entry; keeping unresolved entry"
+                            );
+                            refreshed.push(seed_entry.to_unresolved_entry());
+                        }
+                    }
+                }
+
+                self.save_catalog_cache(&refreshed)?;
+                Ok(refreshed)
+            }
+        }
     }
 
     fn download_catalog_image(
@@ -420,14 +685,7 @@ impl IsoImageManager for DefaultIsoImageManager {
         cancel: Arc<AtomicBool>,
         on_progress: &(dyn Fn(IsoDownloadStage) + Send + Sync),
     ) -> CoreResult<IsoImageEntry> {
-        let entry = self
-            .catalog_entries
-            .iter()
-            .find(|item| item.id == catalog_id)
-            .cloned()
-            .ok_or_else(|| {
-                CoreError::Runtime(format!("ISO catalog entry '{catalog_id}' not found"))
-            })?;
+        let entry = self.resolve_entry_for_download(catalog_id)?;
 
         let Some(download_url) = entry.download_url.as_deref() else {
             return Err(CoreError::Runtime(format!(

@@ -5,6 +5,7 @@ pub mod downloader;
 pub mod installer;
 pub mod iso_catalog;
 pub mod iso_manager;
+pub mod iso_resolver;
 pub mod manifest;
 pub mod verify;
 
@@ -18,8 +19,18 @@ pub use downloader::{
     download_to_part_file,
 };
 pub use installer::{DefaultRuntimeManager, extract_zip_safely};
-pub use iso_catalog::{DEFAULT_ISO_CATALOG_TOML, IsoCatalog};
+pub use iso_catalog::{
+    DEFAULT_ISO_CATALOG_TOML, ISO_CATALOG_CACHE_FILENAME, ISO_CATALOG_SCHEMA_VERSION, IsoCatalog,
+    IsoCatalogCache, IsoCatalogSeedEntry, REMOTE_ISO_CATALOG_URL,
+};
 pub use iso_manager::{DefaultIsoImageManager, ISO_INDEX_FILENAME};
+pub use iso_resolver::{
+    ResolvedIsoRelease, parse_alpine_latest_yaml, parse_arch_latest_sha256sums,
+    parse_checksum_line, parse_debian_current_sha256sums, parse_fedora_releases_json,
+    parse_freebsd_checksum, parse_freebsd_release_listing, parse_linux_mint_sha256sum,
+    parse_linux_mint_version_listing, parse_ubuntu_meta_release_lts, parse_ubuntu_sha256sums,
+    resolve_seed_entry_live,
+};
 pub use manifest::{
     DEFAULT_MANIFEST_TOML, ManifestArtifact, REMOTE_MANIFEST_URL, RuntimeManifest,
     current_platform_id,

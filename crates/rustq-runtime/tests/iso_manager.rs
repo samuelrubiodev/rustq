@@ -13,7 +13,13 @@ use rustq_core::{
     IsoDownloadStage, IsoImageManager, IsoImageOrigin, IsoStorageLocation, PlatformProvider,
     StorageMode,
 };
-use rustq_runtime::{DefaultIsoImageManager, ISO_INDEX_FILENAME, IsoCatalog, sha256_bytes};
+use rustq_runtime::{
+    DefaultIsoImageManager, ISO_CATALOG_CACHE_FILENAME, ISO_INDEX_FILENAME, IsoCatalog,
+    IsoCatalogCache, parse_alpine_latest_yaml, parse_arch_latest_sha256sums,
+    parse_debian_current_sha256sums, parse_fedora_releases_json, parse_freebsd_checksum,
+    parse_freebsd_release_listing, parse_linux_mint_sha256sum, parse_linux_mint_version_listing,
+    parse_ubuntu_meta_release_lts, parse_ubuntu_sha256sums, sha256_bytes,
+};
 use tempfile::tempdir;
 
 struct TestPlatform {
@@ -116,7 +122,7 @@ fn spawn_local_http_server(
 }
 
 #[test]
-fn bundled_iso_catalog_is_valid_and_covers_linux_bsd_and_windows() {
+fn bundled_seed_catalog_has_no_frozen_versions_and_validates_resolvers() {
     let catalog = IsoCatalog::bundled().expect("bundled catalog should parse and validate");
     assert!(catalog.entries.len() >= 8);
 
@@ -125,19 +131,20 @@ fn bundled_iso_catalog_is_valid_and_covers_linux_bsd_and_windows() {
     for entry in &catalog.entries {
         assert!(ids.insert(entry.id.as_str()));
         assert!(entry.official_page_url.starts_with("https://"));
+        assert!(entry.version.is_none());
+        assert!(entry.download_url.is_none());
+        assert!(entry.sha256.is_none());
         if entry.direct_download {
             direct_count += 1;
-            let url = entry
-                .download_url
+            assert!(entry.resolver.as_deref().is_some_and(|r| !r.is_empty()));
+            let source_url = entry
+                .source_url
                 .as_deref()
-                .expect("direct entry must include URL");
-            assert!(url.starts_with("https://"));
+                .expect("direct seed entry must include source_url");
+            assert!(source_url.starts_with("https://"));
         } else {
-            assert!(entry.download_url.is_none());
-        }
-        if let Some(sha) = entry.sha256.as_deref() {
-            assert_eq!(sha.len(), 64);
-            assert!(sha.bytes().all(|b| b.is_ascii_hexdigit()));
+            assert!(entry.resolver.is_none());
+            assert!(entry.source_url.is_none());
         }
     }
     assert!(direct_count >= 7);
@@ -146,8 +153,235 @@ fn bundled_iso_catalog_is_valid_and_covers_linux_bsd_and_windows() {
         .find("windows-11-official-x86_64")
         .expect("windows informational entry should exist");
     assert!(!windows.direct_download);
-    assert!(windows.download_url.is_none());
     assert!(windows.official_page_url.contains("microsoft.com"));
+
+    let frozen = r#"
+schema_version = 1
+
+[[entries]]
+id = "frozen-distro"
+name = "Frozen"
+version = "1.2.3"
+os_family = "Linux"
+architecture = "x86_64"
+summary = "Must be rejected"
+official_page_url = "https://example.invalid/"
+direct_download = true
+resolver = "debian_current_sha256sums"
+source_url = "https://example.invalid/SHA256SUMS"
+"#;
+    assert!(IsoCatalog::from_toml(frozen).is_err());
+}
+
+#[test]
+fn offline_parsers_resolve_latest_versions_urls_and_sha256() {
+    // 1. Ubuntu LTS meta-release + SHA256SUMS
+    let ubuntu_meta = "\
+Dist: jammy\r\n\
+Version: 22.04.5 LTS\r\n\
+Supported: 1\r\n\
+\r\n\
+Dist: noble\r\n\
+Version: 24.04.2 LTS\r\n\
+Supported: 1\r\n\
+\r\n\
+Dist: future\r\n\
+Version: 26.04 LTS\r\n\
+Supported: 0\r\n";
+    let (codename, meta_ver) =
+        parse_ubuntu_meta_release_lts(ubuntu_meta).expect("ubuntu meta parse");
+    assert_eq!(codename, "noble");
+    assert_eq!(meta_ver, "24.04.2");
+
+    let ubuntu_sha = "1".repeat(64);
+    let ubuntu_sums = format!(
+        "{} *ubuntu-24.04.2-live-server-amd64.iso\n{ubuntu_sha} *ubuntu-24.04.2-desktop-amd64.iso\n",
+        "2".repeat(64)
+    );
+    let ubuntu_rel = parse_ubuntu_sha256sums(
+        &ubuntu_sums,
+        "https://releases.ubuntu.com/noble/",
+        Some("desktop-amd64.iso"),
+    )
+    .expect("ubuntu sums parse");
+    assert_eq!(ubuntu_rel.version.as_deref(), Some("24.04.2"));
+    assert_eq!(
+        ubuntu_rel.download_url,
+        "https://releases.ubuntu.com/noble/ubuntu-24.04.2-desktop-amd64.iso"
+    );
+    assert_eq!(ubuntu_rel.sha256.as_deref(), Some(ubuntu_sha.as_str()));
+
+    // 2. Debian current SHA256SUMS
+    let debian_sha = "a".repeat(64);
+    let debian_sums = format!("{debian_sha}  debian-13.8.0-amd64-netinst.iso\n");
+    let debian_rel = parse_debian_current_sha256sums(
+        &debian_sums,
+        "https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/",
+        Some("amd64-netinst.iso"),
+    )
+    .expect("debian sums parse");
+    assert_eq!(debian_rel.version.as_deref(), Some("13.8.0"));
+    assert_eq!(
+        debian_rel.download_url,
+        "https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/debian-13.8.0-amd64-netinst.iso"
+    );
+    assert_eq!(debian_rel.sha256.as_deref(), Some(debian_sha.as_str()));
+
+    // 3. Fedora releases.json (skips Beta/Rawhide, selects highest numeric stable Workstation)
+    let fedora_old_sha = "b".repeat(64);
+    let fedora_new_sha = "c".repeat(64);
+    let fedora_json = format!(
+        r#"[
+  {{"version":"43","arch":"x86_64","variant":"Workstation","link":"https://dl.fedoraproject.org/pub/fedora/43/Fedora-43.iso","sha256":"{fedora_old_sha}","size":"2100000000"}},
+  {{"version":"45 Beta","arch":"x86_64","variant":"Workstation","link":"https://dl.fedoraproject.org/pub/fedora/45b/Fedora-45-Beta.iso","sha256":"{fedora_old_sha}","size":"2200000000"}},
+  {{"version":"44","arch":"x86_64","variant":"Server","link":"https://dl.fedoraproject.org/pub/fedora/44/Fedora-Server-44.iso","sha256":"{fedora_old_sha}","size":"2300000000"}},
+  {{"version":"44","arch":"x86_64","variant":"Workstation","link":"https://dl.fedoraproject.org/pub/fedora/44/Fedora-Workstation-Live-44-1.2.x86_64.iso","sha256":"{fedora_new_sha}","size":"2400000000"}}
+]"#
+    );
+    let fedora_rel =
+        parse_fedora_releases_json(&fedora_json, Architecture::X86_64, Some("Workstation"))
+            .expect("fedora json parse");
+    assert_eq!(fedora_rel.version.as_deref(), Some("44"));
+    assert_eq!(
+        fedora_rel.download_url,
+        "https://dl.fedoraproject.org/pub/fedora/44/Fedora-Workstation-Live-44-1.2.x86_64.iso"
+    );
+    assert_eq!(fedora_rel.sha256.as_deref(), Some(fedora_new_sha.as_str()));
+    assert_eq!(fedora_rel.expected_size_bytes, Some(2_400_000_000));
+
+    // 4. Arch Linux latest sha256sums.txt (prefers versioned snapshot)
+    let arch_sha = "d".repeat(64);
+    let arch_sums =
+        format!("{arch_sha}  archlinux-x86_64.iso\n{arch_sha}  archlinux-2026.12.01-x86_64.iso\n");
+    let arch_rel =
+        parse_arch_latest_sha256sums(&arch_sums, "https://geo.mirror.pkgbuild.com/iso/latest/")
+            .expect("arch sums parse");
+    assert_eq!(arch_rel.version.as_deref(), Some("2026.12.01"));
+    assert_eq!(
+        arch_rel.download_url,
+        "https://geo.mirror.pkgbuild.com/iso/latest/archlinux-2026.12.01-x86_64.iso"
+    );
+    assert_eq!(arch_rel.sha256.as_deref(), Some(arch_sha.as_str()));
+
+    // 5. Alpine Linux latest-releases.yaml
+    let alpine_sha = "e".repeat(64);
+    let alpine_yaml = format!(
+        "---\n- title: Standard\n  flavor: alpine-standard\n  version: 3.25.1\n  iso: alpine-standard-3.25.1-x86_64.iso\n  size: 200000000\n  sha256: {}\n- title: Virtual\n  flavor: alpine-virt\n  version: 3.25.1\n  iso: alpine-virt-3.25.1-x86_64.iso\n  size: 71303168\n  sha256: {alpine_sha}\n",
+        "f".repeat(64)
+    );
+    let alpine_rel = parse_alpine_latest_yaml(
+        &alpine_yaml,
+        "https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64/",
+        Some("alpine-virt"),
+    )
+    .expect("alpine yaml parse");
+    assert_eq!(alpine_rel.version.as_deref(), Some("3.25.1"));
+    assert_eq!(
+        alpine_rel.download_url,
+        "https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64/alpine-virt-3.25.1-x86_64.iso"
+    );
+    assert_eq!(alpine_rel.sha256.as_deref(), Some(alpine_sha.as_str()));
+    assert_eq!(alpine_rel.expected_size_bytes, Some(71_303_168));
+
+    // 6. Linux Mint directory listing + sha256sum.txt
+    let mint_html = r#"<a href="../">../</a><a href="21.3/">21.3/</a><a href="22.3/">22.3/</a><a href="22.10/">22.10/</a>"#;
+    let mint_ver = parse_linux_mint_version_listing(mint_html).expect("mint listing parse");
+    assert_eq!(mint_ver, "22.10");
+    let mint_sha = "3".repeat(64);
+    let mint_sums = format!(
+        "{} *linuxmint-22.10-xfce-64bit.iso\n{mint_sha} *linuxmint-22.10-cinnamon-64bit.iso\n",
+        "4".repeat(64)
+    );
+    let mint_rel = parse_linux_mint_sha256sum(
+        &mint_sums,
+        &mint_ver,
+        "https://mirrors.edge.kernel.org/linuxmint/stable/22.10/",
+        Some("cinnamon-64bit.iso"),
+    )
+    .expect("mint sums parse");
+    assert_eq!(mint_rel.version.as_deref(), Some("22.10"));
+    assert_eq!(
+        mint_rel.download_url,
+        "https://mirrors.edge.kernel.org/linuxmint/stable/22.10/linuxmint-22.10-cinnamon-64bit.iso"
+    );
+    assert_eq!(mint_rel.sha256.as_deref(), Some(mint_sha.as_str()));
+
+    // 7. FreeBSD release listing + BSD CHECKSUM.SHA256
+    let bsd_html = r#"<a href="14.5/">14.5/</a><a href="15.2/">15.2/</a><a href="15.3-BETA1/">15.3-BETA1/</a>"#;
+    let bsd_ver = parse_freebsd_release_listing(bsd_html).expect("freebsd listing parse");
+    assert_eq!(bsd_ver, "15.2");
+    let bsd_sha = "5".repeat(64);
+    let bsd_sums = format!("SHA256 (FreeBSD-15.2-RELEASE-amd64-disc1.iso) = {bsd_sha}\n");
+    let bsd_rel = parse_freebsd_checksum(
+        &bsd_sums,
+        "https://download.freebsd.org/releases/amd64/amd64/ISO-IMAGES/15.2/",
+        Some("disc1.iso"),
+    )
+    .expect("freebsd checksum parse");
+    assert_eq!(bsd_rel.version.as_deref(), Some("15.2-RELEASE"));
+    assert_eq!(
+        bsd_rel.download_url,
+        "https://download.freebsd.org/releases/amd64/amd64/ISO-IMAGES/15.2/FreeBSD-15.2-RELEASE-amd64-disc1.iso"
+    );
+    assert_eq!(bsd_rel.sha256.as_deref(), Some(bsd_sha.as_str()));
+}
+
+#[test]
+fn catalog_entries_merges_local_cache_without_network() {
+    let temp = tempdir().expect("tempdir");
+    let platform = TestPlatform::new(temp.path());
+    fs::create_dir_all(&platform.directories().config_dir).expect("mkdir config");
+
+    let cached_sha = "7".repeat(64);
+    let cache = IsoCatalogCache {
+        schema_version: 1,
+        entries: vec![IsoCatalogEntry {
+            id: "debian-stable-netinst-x86_64".into(),
+            name: "Old Name".into(),
+            version: Some("13.8.0".into()),
+            os_family: "Linux".into(),
+            architecture: Architecture::X86_64,
+            summary: "Old summary".into(),
+            download_url: Some(
+                "https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/debian-13.8.0-amd64-netinst.iso"
+                    .into(),
+            ),
+            sha256: Some(cached_sha.clone()),
+            expected_size_bytes: Some(700_000_000),
+            official_page_url: "https://www.debian.org/download".into(),
+            direct_download: true,
+            resolved_live: true,
+        }],
+    };
+    fs::write(
+        platform
+            .directories()
+            .config_dir
+            .join(ISO_CATALOG_CACHE_FILENAME),
+        toml::to_string_pretty(&cache).expect("serialize cache"),
+    )
+    .expect("write cache");
+
+    let seed = IsoCatalog::bundled().expect("seed");
+    let manager = DefaultIsoImageManager::with_seed_catalog(platform, seed);
+    let entries = manager.catalog_entries().expect("catalog entries");
+
+    let debian = entries
+        .iter()
+        .find(|e| e.id == "debian-stable-netinst-x86_64")
+        .expect("debian entry");
+    assert_eq!(debian.name, "Debian Netinst");
+    assert_eq!(debian.version.as_deref(), Some("13.8.0"));
+    assert_eq!(debian.sha256.as_deref(), Some(cached_sha.as_str()));
+    assert!(debian.resolved_live);
+
+    let arch = entries
+        .iter()
+        .find(|e| e.id == "arch-linux-x86_64")
+        .expect("arch entry");
+    assert!(arch.version.is_none());
+    assert!(arch.download_url.is_none());
+    assert!(!arch.resolved_live);
 }
 
 #[test]
@@ -255,7 +489,7 @@ fn verified_catalog_download_succeeds_and_records_metadata() {
     let catalog = vec![IsoCatalogEntry {
         id: "test-distro".into(),
         name: "Test Distro".into(),
-        version: "1.0".into(),
+        version: Some("1.0".into()),
         os_family: "Linux".into(),
         architecture: Architecture::X86_64,
         summary: "Test fixture ISO".into(),
@@ -264,6 +498,7 @@ fn verified_catalog_download_succeeds_and_records_metadata() {
         expected_size_bytes: Some(payload.len() as u64),
         official_page_url: "https://example.invalid/test".into(),
         direct_download: true,
+        resolved_live: true,
     }];
 
     let manager = DefaultIsoImageManager::with_catalog(platform, catalog);
@@ -327,7 +562,7 @@ fn catalog_download_cleans_part_file_on_sha_mismatch_and_cancellation() {
     let bad_catalog = vec![IsoCatalogEntry {
         id: "tampered".into(),
         name: "Tampered".into(),
-        version: "1.0".into(),
+        version: Some("1.0".into()),
         os_family: "Linux".into(),
         architecture: Architecture::X86_64,
         summary: "Bad checksum test".into(),
@@ -336,6 +571,7 @@ fn catalog_download_cleans_part_file_on_sha_mismatch_and_cancellation() {
         expected_size_bytes: Some(4096),
         official_page_url: "https://example.invalid/tampered".into(),
         direct_download: true,
+        resolved_live: true,
     }];
     let bad_manager = DefaultIsoImageManager::with_catalog(platform.clone(), bad_catalog);
     let failed_stage = std::sync::Mutex::new(false);
@@ -364,7 +600,7 @@ fn catalog_download_cleans_part_file_on_sha_mismatch_and_cancellation() {
     let cancel_catalog = vec![IsoCatalogEntry {
         id: "cancel-me".into(),
         name: "Cancel Me".into(),
-        version: "1.0".into(),
+        version: Some("1.0".into()),
         os_family: "Linux".into(),
         architecture: Architecture::X86_64,
         summary: "Cancellation test".into(),
@@ -373,6 +609,7 @@ fn catalog_download_cleans_part_file_on_sha_mismatch_and_cancellation() {
         expected_size_bytes: None,
         official_page_url: "https://example.invalid/cancel".into(),
         direct_download: true,
+        resolved_live: true,
     }];
     let cancel_manager = DefaultIsoImageManager::with_catalog(platform, cancel_catalog);
     let cancel_flag = Arc::new(AtomicBool::new(false));

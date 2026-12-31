@@ -1034,7 +1034,8 @@ pub struct IsoImageEntry {
 pub struct IsoCatalogEntry {
     pub id: String,
     pub name: String,
-    pub version: String,
+    #[serde(default)]
+    pub version: Option<String>,
     pub os_family: String,
     pub architecture: Architecture,
     pub summary: String,
@@ -1047,6 +1048,8 @@ pub struct IsoCatalogEntry {
     pub official_page_url: String,
     #[serde(default)]
     pub direct_download: bool,
+    #[serde(default)]
+    pub resolved_live: bool,
 }
 
 /// Progress update emitted during an ISO catalog download operation.

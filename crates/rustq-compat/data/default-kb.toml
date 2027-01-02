@@ -200,3 +200,17 @@ suggested_mutations = [
     { type = "disable_hyperv_enlightenments" },
     { type = "set_cpu_model", model = "westmere" },
 ]
+
+[[rules]]
+id = "KB-010"
+confidence = "confirmed"
+description = "Another QEMU process or host program holds the write lock on a virtual disk or firmware image."
+
+[rules.symptom]
+fatal_stderr_any = [
+    'failed to get "write" lock',
+    'failed to get "consistent read" lock',
+    "is another process using the image",
+    "failed to lock byte 100",
+]
+summary_key = "compat.diag.kb010.disk_write_lock"

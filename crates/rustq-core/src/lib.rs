@@ -8,7 +8,8 @@ pub mod settings;
 pub use domain::{
     AcceleratorKind, AppDirectories, AppLanguage, Architecture, AssistMediaPolicy, BootOrder,
     CpuModelPreset, CreateVmRequest, DiskFormat, DiskInfo, DisplayWindowMode, ExtraDiskSpec,
-    FirmwareMode, GUEST_RESOLUTION_PRESETS, GuestOsProfile, HostCapabilities, NetworkConfig,
+    FirmwareMode, GUEST_RESOLUTION_PRESETS, GuestOsProfile, HostCapabilities, IsoCatalogEntry,
+    IsoDownloadStage, IsoImageEntry, IsoImageOrigin, IsoStorageLocation, NetworkConfig,
     NetworkMode, NicModel, OvmfFirmwarePaths, PortForwardRule, PortProtocol, QemuDetectionReport,
     QemuInstallation, QemuSource, QemuTuningConfig, Resolution, RuntimeInstallLocation,
     RuntimeInstallPlan, RuntimeInstallStage, SecurityConfig, StorageMode, ThemeMode, TpmModel,
@@ -17,8 +18,8 @@ pub use domain::{
 };
 pub use error::{CoreError, CoreResult};
 pub use ports::{
-    AppServices, DiskManager, MachineCatalog, PlatformProvider, QemuDetector, RuntimeManager,
-    SettingsRepository, VmProcessManager,
+    AppServices, DiskManager, IsoImageManager, MachineCatalog, PlatformProvider, QemuDetector,
+    RuntimeManager, SettingsRepository, VmProcessManager,
 };
 pub use settings::AppSettings;
 
@@ -83,6 +84,7 @@ mod tests {
             accelerator: AcceleratorKind::Auto,
             guest_resolution: Resolution::new(1920, 1080),
             auto_guest_resolution: true,
+            clipboard_sharing: true,
             extra_disks: Vec::new(),
             firmware: FirmwareMode::Bios,
             boot_order: BootOrder::DiskThenIso,
@@ -335,6 +337,7 @@ height = 720
 "#;
         let spec: VmSpec = toml::from_str(legacy_vm).expect("legacy vm.toml must deserialize");
         assert!(spec.auto_guest_resolution);
+        assert!(spec.clipboard_sharing);
         assert_eq!(spec.guest_resolution, Resolution::new(1280, 720));
     }
 }

@@ -158,6 +158,7 @@ impl VncInputHandle {
 /// [`DisplayCommand::Disconnect`], and joins the thread cleanly.
 pub struct VncDisplaySession {
     latest_frame: Arc<Mutex<Option<DisplayFrame>>>,
+    latest_clipboard: Arc<Mutex<Option<String>>>,
     generation: Arc<AtomicU64>,
     connection_state: Arc<Mutex<DisplayConnectionState>>,
     stop: Arc<AtomicBool>,
@@ -183,6 +184,7 @@ impl VncDisplaySession {
         on_notify: Option<NotifyCallback>,
     ) -> Self {
         let latest_frame = Arc::new(Mutex::new(None));
+        let latest_clipboard = Arc::new(Mutex::new(None));
         let generation = Arc::new(AtomicU64::new(0));
         let connection_state = Arc::new(Mutex::new(DisplayConnectionState::Connecting));
         let stop = Arc::new(AtomicBool::new(false));
@@ -192,6 +194,7 @@ impl VncDisplaySession {
 
         let shared = rfb::SharedSessionState {
             latest_frame: Arc::clone(&latest_frame),
+            latest_clipboard: Arc::clone(&latest_clipboard),
             generation: Arc::clone(&generation),
             connection_state: Arc::clone(&connection_state),
             stop: Arc::clone(&stop),
@@ -209,6 +212,7 @@ impl VncDisplaySession {
 
         Self {
             latest_frame,
+            latest_clipboard,
             generation,
             connection_state,
             stop,
@@ -229,6 +233,12 @@ impl VncDisplaySession {
     #[must_use]
     pub fn take_latest_frame(&self) -> Option<DisplayFrame> {
         lock_unpoisoned(&self.latest_frame).take()
+    }
+
+    /// Takes and removes the newest guest clipboard text from the latest-wins slot, if any.
+    #[must_use]
+    pub fn take_latest_clipboard(&self) -> Option<String> {
+        lock_unpoisoned(&self.latest_clipboard).take()
     }
 
     /// Returns the current connection state.
@@ -270,6 +280,12 @@ impl VncDisplaySession {
         self.writer.supports_extended_desktop_size()
     }
 
+    /// Returns `true` if the VNC server has advertised RFB Extended Clipboard (`0xC0A1E5CE`).
+    #[must_use]
+    pub fn supports_extended_clipboard(&self) -> bool {
+        self.writer.supports_extended_clipboard()
+    }
+
     /// Sends an RFB `SetDesktopSize` request (message type 251) on the fast path when
     /// `ExtendedDesktopSize` (`-308`) is supported. Dimensions are clamped to
     /// `640..=3840` × `400..=2160`, rounded down to multiples of `8`, and deduplicated.
@@ -302,6 +318,15 @@ impl VncDisplaySession {
     pub fn send_pointer_event(&self, button_mask: u8, x: u16, y: u16) {
         if let Err(err) = self.writer.send_pointer_event(button_mask, x, y) {
             tracing::warn!(error = %err, "Failed to write RFB PointerEvent on fast path");
+        }
+    }
+
+    /// Sends an RFB `ClientCutText` message (type 6) directly over the cloned writer
+    /// socket on the fast path. Uses Extended Clipboard (`NOTIFY | TEXT`) when
+    /// negotiated with the server, or falls back to classic ISO-8859-1.
+    pub fn send_client_cut_text(&self, text: &str) {
+        if let Err(err) = self.writer.send_client_cut_text(text) {
+            tracing::warn!(error = %err, "Failed to write RFB ClientCutText on fast path");
         }
     }
 
@@ -539,8 +564,11 @@ mod tests {
             assert_eq!(hs.pixel_format_msg[16], 0); // b_shift
 
             // Verify encoding order: CopyRect (1), Raw (0), ExtendedDesktopSize (-308),
-            // DesktopSize (-223), QEMU Extended Key (-258).
-            assert_eq!(hs.encodings, vec![1, 0, -308, -223, -258]);
+            // DesktopSize (-223), QEMU Extended Key (-258), Extended Clipboard (0xC0A1E5CE).
+            assert_eq!(
+                hs.encodings,
+                vec![1, 0, -308, -223, -258, rfb::ENCODING_EXTENDED_CLIPBOARD]
+            );
 
             let (inc, x, y, w, h) = read_update_request(&mut stream);
             assert_eq!((inc, x, y, w, h), (0, 0, 0, 4, 4));
@@ -940,6 +968,209 @@ mod tests {
         // Duplicate normalized size must be suppressed.
         session.send_set_desktop_size(1440, 904);
 
+        server.join().unwrap();
+        session.disconnect();
+    }
+
+    #[test]
+    fn session_receives_latin1_server_cut_text_and_sends_exact_client_cut_text() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _hs = server_handshake(&mut stream, 320, 240, "clipboard-test");
+            let _ = read_update_request(&mut stream);
+
+            // Send RFC 6143 ServerCutText (type 3) containing Latin-1 "café ñandú".
+            let latin1_bytes: &[u8] = b"caf\xE9 \xF1and\xFA";
+            let mut cut_msg = Vec::with_capacity(8 + latin1_bytes.len());
+            cut_msg.extend_from_slice(&[3u8, 0, 0, 0]);
+            cut_msg.extend_from_slice(&(latin1_bytes.len() as u32).to_be_bytes());
+            cut_msg.extend_from_slice(latin1_bytes);
+            stream.write_all(&cut_msg).unwrap();
+            stream.flush().unwrap();
+
+            // Expect RFC 6143 ClientCutText (type 6) with \r\n -> \n and non-Latin-1 -> '?'.
+            let expected_payload: &[u8] = b"caf\xE9\n\xF1and\xFA ?";
+            let mut hdr = [0u8; 8];
+            stream.read_exact(&mut hdr).unwrap();
+            assert_eq!(&hdr[0..4], &[6u8, 0, 0, 0]);
+            let len = u32::from_be_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]) as usize;
+            assert_eq!(len, expected_payload.len());
+            let mut payload = vec![0u8; len];
+            stream.read_exact(&mut payload).unwrap();
+            assert_eq!(payload, expected_payload);
+        });
+
+        let notified = Arc::new(AtomicU64::new(0));
+        let notified_cb = Arc::clone(&notified);
+        let mut session = VncDisplaySession::connect_addr(
+            addr,
+            60,
+            Some(Box::new(move || {
+                notified_cb.fetch_add(1, Ordering::AcqRel);
+            })),
+        );
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let received = loop {
+            if let Some(text) = session.take_latest_clipboard() {
+                break text;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for ServerCutText"
+            );
+            thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(received, "café ñandú");
+        assert!(notified.load(Ordering::Acquire) > 0);
+        assert_eq!(session.take_latest_clipboard(), None);
+
+        session.send_client_cut_text("café\r\nñandú €");
+        server.join().unwrap();
+        session.disconnect();
+    }
+
+    #[test]
+    fn session_negotiates_extended_clipboard_and_exchanges_utf8_both_directions() {
+        use flate2::Compression;
+        use flate2::read::ZlibDecoder;
+        use flate2::write::ZlibEncoder;
+
+        fn read_extended_client_cut_text(stream: &mut std::net::TcpStream) -> (u32, Vec<u8>) {
+            let mut hdr = [0u8; 8];
+            stream.read_exact(&mut hdr).unwrap();
+            assert_eq!(&hdr[0..4], &[6u8, 0, 0, 0]);
+            let raw_len = i32::from_be_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]);
+            assert!(raw_len < -3, "expected negative extended clipboard length");
+            let ext_len = raw_len.unsigned_abs() as usize;
+            let mut flags_buf = [0u8; 4];
+            stream.read_exact(&mut flags_buf).unwrap();
+            let flags = u32::from_be_bytes(flags_buf);
+            let mut payload = vec![0u8; ext_len - 4];
+            stream.read_exact(&mut payload).unwrap();
+            (flags, payload)
+        }
+
+        fn send_extended_server_cut_text(
+            stream: &mut std::net::TcpStream,
+            flags: u32,
+            payload: &[u8],
+        ) {
+            let ext_len = (4 + payload.len()) as i32;
+            let mut msg = Vec::with_capacity(8 + 4 + payload.len());
+            msg.extend_from_slice(&[3u8, 0, 0, 0]);
+            msg.extend_from_slice(&(-ext_len).to_be_bytes());
+            msg.extend_from_slice(&flags.to_be_bytes());
+            msg.extend_from_slice(payload);
+            stream.write_all(&msg).unwrap();
+            stream.flush().unwrap();
+        }
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let hs = server_handshake(&mut stream, 320, 240, "ext-clipboard-test");
+            assert!(hs.encodings.contains(&rfb::ENCODING_EXTENDED_CLIPBOARD));
+            let _ = read_update_request(&mut stream);
+
+            // 1) Server advertises Extended Clipboard CAPS.
+            let server_caps = rfb::CLIPBOARD_CAPS
+                | rfb::CLIPBOARD_TEXT
+                | rfb::CLIPBOARD_NOTIFY
+                | rfb::CLIPBOARD_REQUEST
+                | rfb::CLIPBOARD_PROVIDE;
+            send_extended_server_cut_text(
+                &mut stream,
+                server_caps,
+                &(rfb::MAX_CLIPBOARD_TEXT_LEN as u32).to_be_bytes(),
+            );
+
+            // Expect client CAPS reply with length -8 (2 dwords).
+            let (caps_flags, caps_payload) = read_extended_client_cut_text(&mut stream);
+            assert_eq!(caps_flags, server_caps);
+            assert_eq!(
+                caps_payload,
+                (rfb::MAX_CLIPBOARD_TEXT_LEN as u32).to_be_bytes()
+            );
+
+            // 2) Guest -> Host: NOTIFY | TEXT -> expect REQUEST | TEXT -> send PROVIDE | TEXT (zlib UTF-8).
+            send_extended_server_cut_text(
+                &mut stream,
+                rfb::CLIPBOARD_NOTIFY | rfb::CLIPBOARD_TEXT,
+                &[],
+            );
+            let (req_flags, req_payload) = read_extended_client_cut_text(&mut stream);
+            assert_eq!(req_flags, rfb::CLIPBOARD_REQUEST | rfb::CLIPBOARD_TEXT);
+            assert!(req_payload.is_empty());
+
+            let guest_text = "Hola € 🚀 ñ";
+            let mut raw_guest = Vec::with_capacity(4 + guest_text.len() + 1);
+            raw_guest.extend_from_slice(&((guest_text.len() + 1) as u32).to_be_bytes());
+            raw_guest.extend_from_slice(guest_text.as_bytes());
+            raw_guest.push(0); // trailing NUL as QEMU/vdagent may emit
+            let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
+            enc.write_all(&raw_guest).unwrap();
+            let compressed_guest = enc.finish().unwrap();
+            send_extended_server_cut_text(
+                &mut stream,
+                rfb::CLIPBOARD_PROVIDE | rfb::CLIPBOARD_TEXT,
+                &compressed_guest,
+            );
+
+            // 3) Host -> Guest: expect NOTIFY | TEXT -> reply REQUEST | TEXT -> expect PROVIDE | TEXT.
+            let (notify_flags, notify_payload) = read_extended_client_cut_text(&mut stream);
+            assert_eq!(notify_flags, rfb::CLIPBOARD_NOTIFY | rfb::CLIPBOARD_TEXT);
+            assert!(notify_payload.is_empty());
+
+            send_extended_server_cut_text(
+                &mut stream,
+                rfb::CLIPBOARD_REQUEST | rfb::CLIPBOARD_TEXT,
+                &[],
+            );
+            let (prov_flags, prov_payload) = read_extended_client_cut_text(&mut stream);
+            assert_eq!(prov_flags, rfb::CLIPBOARD_PROVIDE | rfb::CLIPBOARD_TEXT);
+
+            let mut decompressed = Vec::new();
+            ZlibDecoder::new(prov_payload.as_slice())
+                .read_to_end(&mut decompressed)
+                .unwrap();
+            let text_len = u32::from_be_bytes([
+                decompressed[0],
+                decompressed[1],
+                decompressed[2],
+                decompressed[3],
+            ]) as usize;
+            let host_received =
+                std::str::from_utf8(&decompressed[4..4 + text_len]).expect("valid UTF-8");
+            assert_eq!(host_received, "Texto € ñ");
+        });
+
+        let mut session = VncDisplaySession::connect_addr(addr, 60, None);
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !session.supports_extended_clipboard() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(session.supports_extended_clipboard());
+
+        let received = loop {
+            if let Some(text) = session.take_latest_clipboard() {
+                break text;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for Extended Clipboard PROVIDE"
+            );
+            thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(received, "Hola € 🚀 ñ");
+
+        session.send_client_cut_text("Texto € ñ");
         server.join().unwrap();
         session.disconnect();
     }

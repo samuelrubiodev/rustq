@@ -4,8 +4,9 @@ use rustq_core::{NetworkMode, NicModel, PortProtocol, VmSpec};
 use crate::app::{LogFilter, RustQApp};
 use crate::compat_ui::render_diagnosis_and_recovery_card;
 use crate::components::{
-    ButtonVariant, TagTone, compact_button, dropdown_option, dropdown_trigger, icon, inline_drawer,
-    on_app, section_kicker, seg_inline, seg_inline_option, settings_list, settings_row, tag,
+    ButtonVariant, TagTone, Tone, banner, compact_button, dropdown_option, dropdown_trigger,
+    inline_drawer, on_app, section_kicker, seg_inline, seg_inline_option, settings_list,
+    settings_row, tag,
 };
 use crate::theme::{ThemePalette, Tokens};
 
@@ -76,48 +77,32 @@ pub fn render_network_tab(
 
     div()
         .w_full()
-        .max_w(px(760.0))
-        .p(px(4.0))
-        .pb(px(24.0))
+        .p(Tokens::GAP_XS)
+        .pb(Tokens::PAGE_PAD_Y)
         .flex()
         .flex_col()
-        .gap(px(18.0))
+        .gap(Tokens::GAP_LG)
         .when(is_running, |el| {
-            el.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .px(px(12.0))
-                    .py(px(8.0))
-                    .rounded(Tokens::RADIUS_CONTROL)
-                    .bg(theme.warning_subtle)
-                    .border_1()
-                    .border_color(theme.warning_border)
-                    .child(icon("icons/info.svg", px(14.0), theme.warning_text))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_xs()
-                            .text_color(theme.warning_text)
-                            .child(t.t("dashboard.net_running_locked").to_string()),
-                    ),
-            )
+            el.child(banner(
+                t.t("dashboard.net_running_locked").to_string(),
+                Tone::Warning,
+                "icons/alert-triangle.svg",
+                theme,
+            ))
         })
         // 1. INTERFAZ DE RED
         .child(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(8.0))
+                .gap(Tokens::GAP_SM)
                 .child(section_kicker(t.t("ui.net_kicker").to_string(), theme))
                 .child(
                     settings_list(theme)
                         .child(settings_row(
                             t.t("ui.net_mode_title").to_string(),
                             if is_nat {
-                                t.t("ui.net_mode_desc").to_string()
+                                String::new()
                             } else {
                                 t.t("dashboard.net_isolated_hint").to_string()
                             },
@@ -181,7 +166,7 @@ pub fn render_network_tab(
                                             .border_color(theme.border_subtle)
                                             .flex()
                                             .flex_col()
-                                            .gap(px(4.0))
+                                            .gap(Tokens::GAP_XS)
                                             .children(NicModel::ALL.into_iter().map(|model| {
                                                 let label = nic_display_label(model, t);
                                                 let detail = nic_detail_label(model);
@@ -215,13 +200,13 @@ pub fn render_network_tab(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(8.0))
+                    .gap(Tokens::GAP_SM)
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .justify_between()
-                            .gap(px(12.0))
+                            .gap(Tokens::GAP_MD)
                             .child(section_kicker(t.t("ui.net_fwd_kicker").to_string(), theme))
                             .when(!is_running, |hdr| {
                                 hdr.child(compact_button(
@@ -250,7 +235,7 @@ pub fn render_network_tab(
                                             .flex()
                                             .flex_wrap()
                                             .items_center()
-                                            .gap(px(8.0))
+                                            .gap(Tokens::GAP_SM)
                                             .child(
                                                 seg_inline(theme)
                                                     .child(seg_inline_option(
@@ -285,7 +270,7 @@ pub fn render_network_tab(
                                             )
                                             .child(
                                                 div()
-                                                    .text_xs()
+                                                    .text_size(Tokens::TEXT_SM)
                                                     .text_color(theme.text_muted)
                                                     .child("→"),
                                             )
@@ -302,7 +287,7 @@ pub fn render_network_tab(
                                             )
                                             .child(compact_button(
                                                 "net-add-fwd",
-                                                t.t("ui.net_add_confirm").to_string(),
+                                                t.t("ui.net_add_rule").to_string(),
                                                 Some("icons/plus.svg"),
                                                 ButtonVariant::SoftAccent,
                                                 theme,
@@ -327,11 +312,12 @@ pub fn render_network_tab(
                                 div()
                                     .px(px(16.0))
                                     .py(px(12.0))
-                                    .text_xs()
+                                    .text_size(Tokens::TEXT_SM)
                                     .text_color(theme.text_muted)
                                     .child(t.t("ui.net_no_rules").to_string())
                                     .into_any_element()
                             } else {
+                                let row_hover = theme.surface_hover;
                                 div()
                                     .flex()
                                     .flex_col()
@@ -347,24 +333,25 @@ pub fn render_network_tab(
                                         div()
                                             .px(px(16.0))
                                             .py(px(10.0))
+                                            .hover(move |s| s.bg(row_hover))
                                             .when(!is_last, |row| {
                                                 row.border_b_1().border_color(theme.border_subtle)
                                             })
                                             .flex()
                                             .items_center()
                                             .justify_between()
-                                            .gap(px(12.0))
+                                            .gap(Tokens::GAP_MD)
                                             .child(
                                                 div()
                                                     .flex()
                                                     .items_center()
-                                                    .gap(px(10.0))
+                                                    .gap(Tokens::GAP_MD)
                                                     .flex_1()
                                                     .min_w_0()
-                                                    .child(tag(proto, TagTone::Accent, theme))
+                                                    .child(tag(proto, TagTone::Neutral, theme))
                                                     .child(
                                                         div()
-                                                            .text_xs()
+                                                            .text_size(Tokens::TEXT_SM)
                                                             .font_weight(FontWeight::MEDIUM)
                                                             .text_color(theme.text_primary)
                                                             .min_w_0()
@@ -420,7 +407,7 @@ pub fn render_logs_tab(
         .flex_1()
         .min_w_0()
         .min_h_0()
-        .gap(px(10.0))
+        .gap(Tokens::GAP_MD)
         // Compact top toolbar
         .child(
             div()
@@ -428,7 +415,7 @@ pub fn render_logs_tab(
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(10.0))
+                .gap(Tokens::GAP_MD)
                 .child(
                     seg_inline(theme)
                         .child(seg_inline_option(
@@ -461,7 +448,7 @@ pub fn render_logs_tab(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(6.0))
+                        .gap(Tokens::GAP_SM)
                         .flex_shrink_0()
                         .when_some(selected_vm_id_btn, |row, vm_id| {
                             row.child(compact_button(
@@ -534,7 +521,7 @@ pub fn render_logs_tab(
                 .min_w_0()
                 .min_h_0()
                 .w_full()
-                .rounded(px(10.0))
+                .rounded(Tokens::RADIUS_LG)
                 .bg(theme.terminal_bg)
                 .border_1()
                 .border_color(theme.border)
@@ -542,11 +529,11 @@ pub fn render_logs_tab(
                 .overflow_y_scroll()
                 .flex()
                 .flex_col()
-                .gap(px(4.0))
+                .gap(Tokens::GAP_XS)
                 .when(filtered_lines.is_empty(), |el| {
                     el.child(
                         div()
-                            .text_xs()
+                            .text_size(Tokens::TEXT_XS)
                             .text_color(theme.terminal_muted)
                             .child(t.t("ui.logs_empty").to_string()),
                     )
@@ -575,8 +562,8 @@ pub fn render_logs_tab(
                             .min_w_0()
                             .flex()
                             .items_start()
-                            .gap(px(8.0))
-                            .text_size(px(11.5))
+                            .gap(Tokens::GAP_SM)
+                            .text_size(Tokens::TEXT_XS)
                             .when_some(ts_owned, |row, ts| {
                                 row.child(
                                     div()

@@ -1,10 +1,12 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use crate::domain::{
     AcceleratorKind, AppDirectories, DiskFormat, DiskInfo, DisplayWindowMode, HostCapabilities,
-    QemuDetectionReport, QemuInstallation, RuntimeInstallLocation, RuntimeInstallPlan,
-    RuntimeInstallStage, VmProcessInfo, VmRunState, VmSnapshot, VmSpec,
+    IsoCatalogEntry, IsoDownloadStage, IsoImageEntry, IsoStorageLocation, QemuDetectionReport,
+    QemuInstallation, RuntimeInstallLocation, RuntimeInstallPlan, RuntimeInstallStage,
+    VmProcessInfo, VmRunState, VmSnapshot, VmSpec,
 };
 use crate::error::CoreResult;
 use crate::settings::AppSettings;
@@ -31,10 +33,37 @@ pub trait PlatformProvider: Send + Sync {
             RuntimeInstallLocation::Portable => self.portable_runtime_dir(),
         }
     }
+    /// Persistent per-user ISO storage directory.
+    fn persistent_isos_dir(&self) -> PathBuf {
+        self.directories().isos_dir.clone()
+    }
+    /// Portable ISO storage directory next to the RustQ executable.
+    fn portable_isos_dir(&self) -> PathBuf {
+        self.directories().isos_dir.clone()
+    }
+    /// Resolves the effective ISO storage directory for the provided settings.
+    fn isos_dir_for(&self, settings: &AppSettings) -> PathBuf {
+        match settings.iso_storage_location {
+            IsoStorageLocation::Persistent => self.persistent_isos_dir(),
+            IsoStorageLocation::Portable => self.portable_isos_dir(),
+            IsoStorageLocation::Custom => settings
+                .custom_iso_dir
+                .as_ref()
+                .filter(|p| !p.as_os_str().is_empty())
+                .cloned()
+                .unwrap_or_else(|| self.persistent_isos_dir()),
+        }
+    }
     /// Opens the given directory (or the parent directory of a file) in the host OS file manager.
     fn open_in_file_manager(&self, _path: &Path) -> CoreResult<()> {
         Err(crate::CoreError::Platform(
             "opening file manager is not supported on this platform".into(),
+        ))
+    }
+    /// Opens a validated HTTPS URL in the host OS default web browser.
+    fn open_external_url(&self, _url: &str) -> CoreResult<()> {
+        Err(crate::CoreError::Platform(
+            "opening external URLs is not supported on this platform".into(),
         ))
     }
     /// Brings the main native OS window belonging to `pid` to the foreground.
@@ -165,6 +194,25 @@ pub trait VmProcessManager: Send + Sync {
     ) -> CoreResult<String>;
 }
 
+/// ISO image storage, local reference index, and official catalog download port.
+pub trait IsoImageManager: Send + Sync {
+    fn list_images(&self, settings: &AppSettings) -> CoreResult<Vec<IsoImageEntry>>;
+    fn register_local_image(&self, path: &Path) -> CoreResult<IsoImageEntry>;
+    fn remove_image(&self, settings: &AppSettings, id: &str, delete_file: bool) -> CoreResult<()>;
+    /// Returns cached resolved catalog entries if available, or seed definitions without network I/O.
+    fn catalog_entries(&self) -> CoreResult<Vec<IsoCatalogEntry>>;
+    /// Syncs remote catalog metadata if available, resolves latest official stable releases and
+    /// SHA-256 digests, and persists the result in the local catalog cache.
+    fn refresh_catalog(&self) -> CoreResult<Vec<IsoCatalogEntry>>;
+    fn download_catalog_image(
+        &self,
+        settings: &AppSettings,
+        catalog_id: &str,
+        cancel: Arc<AtomicBool>,
+        on_progress: &(dyn Fn(IsoDownloadStage) + Send + Sync),
+    ) -> CoreResult<IsoImageEntry>;
+}
+
 /// Dependency container injected from `rustq-desktop` into `rustq-ui`.
 #[derive(Clone)]
 pub struct AppServices {
@@ -172,6 +220,7 @@ pub struct AppServices {
     pub settings_repo: Arc<dyn SettingsRepository>,
     pub qemu_detector: Arc<dyn QemuDetector>,
     pub runtime_manager: Arc<dyn RuntimeManager>,
+    pub iso_manager: Arc<dyn IsoImageManager>,
     pub machine_catalog: Arc<dyn MachineCatalog>,
     pub disk_manager: Arc<dyn DiskManager>,
     pub vm_runner: Arc<dyn VmProcessManager>,

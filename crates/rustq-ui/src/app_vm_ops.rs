@@ -17,14 +17,14 @@ impl RustQApp {
         }
         self.paused_vm_ids.remove(&vm_id);
         self.shutting_down_vm_ids.insert(vm_id.clone());
-        self.dashboard_notice = Some(FeedbackNotice {
-            message: self
-                .translator
+        self.dashboard_notice = None;
+        self.push_toast(
+            self.translator
                 .t("dashboard.vm_acpi_sent_notice")
                 .to_string(),
-            tone: Tone::Info,
-        });
-        cx.notify();
+            Tone::Info,
+            cx,
+        );
 
         let runner = self.services.vm_runner.clone();
         let watcher_runner = self.services.vm_runner.clone();
@@ -114,20 +114,10 @@ impl RustQApp {
                     Ok(()) => {
                         if is_paused {
                             app.paused_vm_ids.remove(&vm_id);
-                            app.dashboard_notice = Some(FeedbackNotice {
-                                message: app
-                                    .translator
-                                    .t("dashboard.vm_resumed_notice")
-                                    .to_string(),
-                                tone: Tone::Success,
-                            });
                         } else {
                             app.paused_vm_ids.insert(vm_id);
-                            app.dashboard_notice = Some(FeedbackNotice {
-                                message: app.translator.t("dashboard.vm_paused_notice").to_string(),
-                                tone: Tone::Info,
-                            });
                         }
+                        app.dashboard_notice = None;
                     }
                     Err(err) => {
                         warn!("VM pause/resume failed: {err}");
@@ -158,10 +148,7 @@ impl RustQApp {
                     Ok(()) => {
                         app.paused_vm_ids.remove(&vm_id);
                         app.shutting_down_vm_ids.remove(&vm_id);
-                        app.dashboard_notice = Some(FeedbackNotice {
-                            message: app.translator.t("dashboard.vm_reset_notice").to_string(),
-                            tone: Tone::Info,
-                        });
+                        app.dashboard_notice = None;
                     }
                     Err(err) => {
                         warn!("VM reset failed: {err}");
@@ -275,13 +262,7 @@ impl RustQApp {
                     Ok(()) => {
                         app.snapshot_name_input
                             .update(cx, |input, cx| input.set_value("", cx));
-                        app.dashboard_notice = Some(FeedbackNotice {
-                            message: app
-                                .translator
-                                .t("dashboard.snapshot_created_notice")
-                                .to_string(),
-                            tone: Tone::Success,
-                        });
+                        app.dashboard_notice = None;
                         app.refresh_selected_storage_metadata(cx);
                     }
                     Err(err) => {
@@ -340,13 +321,14 @@ impl RustQApp {
                 app.disk_op_busy = false;
                 match result {
                     Ok(()) => {
-                        app.dashboard_notice = Some(FeedbackNotice {
-                            message: app
-                                .translator
+                        app.dashboard_notice = None;
+                        app.push_toast(
+                            app.translator
                                 .t("dashboard.snapshot_restored_notice")
                                 .to_string(),
-                            tone: Tone::Success,
-                        });
+                            Tone::Success,
+                            cx,
+                        );
                         app.refresh_selected_storage_metadata(cx);
                     }
                     Err(err) => {
@@ -401,13 +383,7 @@ impl RustQApp {
                 app.disk_op_busy = false;
                 match result {
                     Ok(()) => {
-                        app.dashboard_notice = Some(FeedbackNotice {
-                            message: app
-                                .translator
-                                .t("dashboard.snapshot_deleted_notice")
-                                .to_string(),
-                            tone: Tone::Info,
-                        });
+                        app.dashboard_notice = None;
                         app.refresh_selected_storage_metadata(cx);
                     }
                     Err(err) => {
@@ -499,13 +475,7 @@ impl RustQApp {
                 match result {
                     Ok(updated) => {
                         app.editing_vm = Some(updated);
-                        app.dashboard_notice = Some(FeedbackNotice {
-                            message: app
-                                .translator
-                                .t("dashboard.disk_resized_notice")
-                                .to_string(),
-                            tone: Tone::Success,
-                        });
+                        app.dashboard_notice = None;
                         app.refresh_machines(cx);
                     }
                     Err(err) => {
@@ -591,13 +561,7 @@ impl RustQApp {
                 match result {
                     Ok(updated) => {
                         app.editing_vm = Some(updated);
-                        app.dashboard_notice = Some(FeedbackNotice {
-                            message: app
-                                .translator
-                                .t("dashboard.extra_disk_added_notice")
-                                .to_string(),
-                            tone: Tone::Success,
-                        });
+                        app.dashboard_notice = None;
                         app.refresh_machines(cx);
                     }
                     Err(err) => {
@@ -647,13 +611,7 @@ impl RustQApp {
                 match result {
                     Ok(updated) => {
                         app.editing_vm = Some(updated);
-                        app.dashboard_notice = Some(FeedbackNotice {
-                            message: app
-                                .translator
-                                .t("dashboard.extra_disk_removed_notice")
-                                .to_string(),
-                            tone: Tone::Info,
-                        });
+                        app.dashboard_notice = None;
                         app.refresh_machines(cx);
                     }
                     Err(err) => {
@@ -770,6 +728,7 @@ impl RustQApp {
                         accelerator: source.accelerator,
                         guest_resolution: source.guest_resolution,
                         auto_guest_resolution: source.auto_guest_resolution,
+                        clipboard_sharing: source.clipboard_sharing,
                         firmware: source.firmware,
                         boot_order: source.boot_order,
                         network: source.network.clone(),
@@ -789,10 +748,8 @@ impl RustQApp {
                         info!(id = %cloned.id, name = %cloned.name, "cloned VM");
                         app.selected_vm_id = Some(cloned.id.clone());
                         app.active_vm_tab = VmDetailTab::General;
-                        app.dashboard_notice = Some(FeedbackNotice {
-                            message: app.translator.t("dashboard.vm_cloned_notice").to_string(),
-                            tone: Tone::Success,
-                        });
+                        app.persist_session_selection();
+                        app.dashboard_notice = None;
                         app.refresh_machines(cx);
                     }
                     Err(err) => {

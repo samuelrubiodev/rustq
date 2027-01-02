@@ -1,14 +1,14 @@
 use gpui::{Context, IntoElement, SharedString, div, prelude::*, px};
 use rustq_core::{
     AcceleratorKind, AppLanguage, DiskFormat, DisplayWindowMode, GUEST_RESOLUTION_PRESETS,
-    ThemeMode, WINDOW_RESOLUTION_PRESETS,
+    IsoStorageLocation, ThemeMode, WINDOW_RESOLUTION_PRESETS,
 };
 
 use crate::app::{RustQApp, SettingsTab};
 use crate::components::{
-    ButtonVariant, TagTone, Tone, banner, compact_button, dropdown_option, dropdown_trigger,
-    numeric_stepper, on_app, page_header, seg_inline, seg_inline_option, segmented_option,
-    settings_list, settings_row, tactile_switch, tag,
+    ButtonVariant, Tone, banner, compact_button, dropdown_option, dropdown_trigger,
+    numeric_stepper, on_app, page_header_bar, page_shell, seg_inline, seg_inline_option,
+    segmented_option, settings_list, settings_row, tab_bar, tactile_switch,
 };
 use crate::theme::{ThemePalette, Tokens};
 
@@ -35,122 +35,124 @@ pub fn render_settings(
     let e_save = entity.clone();
     let e_reset = entity.clone();
 
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(16.0))
-        .p(px(24.0))
-        .max_w(px(880.0))
-        .w_full()
-        .child(
+    page_shell()
+        .child(page_header_bar(
+            t.t("settings.title").to_string(),
+            t.t("settings.subtitle").to_string(),
             div()
                 .flex()
                 .items_center()
-                .justify_between()
-                .gap(px(16.0))
-                .child(page_header(
-                    t.t("settings.title").to_string(),
-                    t.t("settings.subtitle").to_string(),
+                .gap(Tokens::GAP_SM)
+                .when(unsaved, |row| {
+                    row.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(Tokens::GAP_XS)
+                            .mr(Tokens::GAP_XS)
+                            .child(
+                                div()
+                                    .size(px(6.0))
+                                    .rounded(Tokens::RADIUS_PILL)
+                                    .bg(theme.accent)
+                                    .flex_shrink_0(),
+                            )
+                            .child(
+                                div()
+                                    .text_size(Tokens::TEXT_XS)
+                                    .text_color(theme.text_muted)
+                                    .child(t.t("ui.settings_unsaved").to_string()),
+                            ),
+                    )
+                })
+                .child(compact_button(
+                    "settings-reset",
+                    t.t("ui.settings_reset").to_string(),
+                    Some("icons/refresh-cw.svg"),
+                    ButtonVariant::Secondary,
                     theme,
+                    move |_, cx| {
+                        e_reset.update(cx, |this, cx| this.reset_draft_settings(cx));
+                    },
                 ))
                 .child(
                     div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
+                        .when(!unsaved, |d| d.opacity(0.55))
                         .child(compact_button(
-                            "settings-reset",
-                            t.t("ui.settings_reset").to_string(),
-                            Some("icons/refresh-cw.svg"),
-                            ButtonVariant::Secondary,
+                            "settings-save",
+                            t.t("ui.settings_save").to_string(),
+                            Some("icons/check-circle.svg"),
+                            ButtonVariant::Primary,
                             theme,
                             move |_, cx| {
-                                e_reset.update(cx, |this, cx| this.reset_draft_settings(cx));
+                                e_save.update(cx, |this, cx| this.save_settings(cx));
                             },
-                        ))
-                        .child(
-                            div()
-                                .when(!unsaved, |d| d.opacity(0.55))
-                                .child(compact_button(
-                                    "settings-save",
-                                    t.t("ui.settings_save").to_string(),
-                                    Some("icons/check-circle.svg"),
-                                    ButtonVariant::Primary,
-                                    theme,
-                                    move |_, cx| {
-                                        e_save.update(cx, |this, cx| this.save_settings(cx));
-                                    },
-                                )),
-                        ),
+                        )),
                 ),
+            theme,
+        ))
+        .when_some(
+            app.settings_notice
+                .as_ref()
+                .filter(|n| matches!(n.tone, Tone::Danger | Tone::Warning)),
+            |this, notice| {
+                this.child(banner(
+                    notice.message.clone(),
+                    notice.tone,
+                    "icons/alert-triangle.svg",
+                    theme,
+                ))
+            },
         )
-        .when_some(app.settings_notice.as_ref(), |this, notice| {
-            let icon_path = match notice.tone {
-                Tone::Success => "icons/check-circle.svg",
-                Tone::Danger | Tone::Warning => "icons/alert-triangle.svg",
-                _ => "icons/shield-check.svg",
-            };
-            this.child(banner(
-                notice.message.clone(),
-                notice.tone,
-                icon_path,
-                theme,
-            ))
-        })
-        .when(unsaved && app.settings_notice.is_none(), |this| {
-            this.child(banner(
-                t.t("settings.dirty_notice").to_string(),
-                Tone::Warning,
-                "icons/alert-triangle.svg",
-                theme,
-            ))
-        })
         .child(
             div()
+                .id("settings-tab-bar-scroll")
+                .w_full()
+                .min_w_0()
+                .flex_shrink_0()
+                .overflow_x_scroll()
                 .flex()
                 .items_center()
-                .gap(px(4.0))
-                .p(px(3.0))
-                .rounded(Tokens::RADIUS_CONTROL)
-                .bg(theme.control_bg)
-                .border_1()
-                .border_color(theme.border)
-                .child(segmented_option(
-                    "settings-tab-general",
-                    t.t("ui.settings_tab_general").to_string(),
-                    active_tab == SettingsTab::General,
-                    theme,
-                    on_app(cx, |this, cx| {
-                        this.set_settings_tab(SettingsTab::General, cx);
-                    }),
-                ))
-                .child(segmented_option(
-                    "settings-tab-engine",
-                    t.t("ui.settings_tab_engine").to_string(),
-                    active_tab == SettingsTab::EnginePaths,
-                    theme,
-                    on_app(cx, |this, cx| {
-                        this.set_settings_tab(SettingsTab::EnginePaths, cx);
-                    }),
-                ))
-                .child(segmented_option(
-                    "settings-tab-compat",
-                    t.t("ui.settings_tab_compat").to_string(),
-                    active_tab == SettingsTab::Compatibility,
-                    theme,
-                    on_app(cx, |this, cx| {
-                        this.set_settings_tab(SettingsTab::Compatibility, cx);
-                    }),
-                ))
-                .child(segmented_option(
-                    "settings-tab-defaults",
-                    t.t("ui.settings_tab_defaults").to_string(),
-                    active_tab == SettingsTab::Defaults,
-                    theme,
-                    on_app(cx, |this, cx| {
-                        this.set_settings_tab(SettingsTab::Defaults, cx);
-                    }),
-                )),
+                .child(
+                    tab_bar(theme)
+                        .flex_shrink_0()
+                        .child(segmented_option(
+                            "settings-tab-general",
+                            t.t("ui.settings_tab_general").to_string(),
+                            active_tab == SettingsTab::General,
+                            theme,
+                            on_app(cx, |this, cx| {
+                                this.set_settings_tab(SettingsTab::General, cx);
+                            }),
+                        ))
+                        .child(segmented_option(
+                            "settings-tab-engine",
+                            t.t("ui.settings_tab_engine").to_string(),
+                            active_tab == SettingsTab::EnginePaths,
+                            theme,
+                            on_app(cx, |this, cx| {
+                                this.set_settings_tab(SettingsTab::EnginePaths, cx);
+                            }),
+                        ))
+                        .child(segmented_option(
+                            "settings-tab-compat",
+                            t.t("ui.settings_tab_compat").to_string(),
+                            active_tab == SettingsTab::Compatibility,
+                            theme,
+                            on_app(cx, |this, cx| {
+                                this.set_settings_tab(SettingsTab::Compatibility, cx);
+                            }),
+                        ))
+                        .child(segmented_option(
+                            "settings-tab-defaults",
+                            t.t("ui.settings_tab_defaults").to_string(),
+                            active_tab == SettingsTab::Defaults,
+                            theme,
+                            on_app(cx, |this, cx| {
+                                this.set_settings_tab(SettingsTab::Defaults, cx);
+                            }),
+                        )),
+                ),
         )
         .child(match active_tab {
             SettingsTab::General => render_general_tab(app, theme, cx).into_any_element(),
@@ -180,7 +182,7 @@ fn render_general_tab(
     settings_list(theme)
         .child(settings_row(
             t.t("settings.language_label").to_string(),
-            t.t("settings.language_desc").to_string(),
+            String::new(),
             seg_inline(theme).children(AppLanguage::ALL.into_iter().map(|lang| {
                 let ent = entity.clone();
                 let label = match lang {
@@ -204,7 +206,7 @@ fn render_general_tab(
         ))
         .child(settings_row(
             t.t("settings.theme_label").to_string(),
-            t.t("settings.theme_desc").to_string(),
+            String::new(),
             seg_inline(theme).children(ThemeMode::ALL.into_iter().map(|mode| {
                 let ent = entity.clone();
                 let label = match mode {
@@ -278,6 +280,8 @@ fn render_general_tab(
         ))
         .child(
             div()
+                .w_full()
+                .min_w_0()
                 .flex()
                 .flex_col()
                 .child(settings_row(
@@ -306,7 +310,7 @@ fn render_general_tab(
                             .border_color(theme.border_subtle)
                             .flex()
                             .flex_col()
-                            .gap(px(4.0))
+                            .gap(Tokens::GAP_XS)
                             .child({
                                 let ent_auto = entity.clone();
                                 dropdown_option(
@@ -393,12 +397,19 @@ fn render_engine_paths_tab(
     let e_pick_qemu = entity.clone();
     let e_clear_qemu = entity.clone();
     let e_pick_storage = entity.clone();
+    let e_pick_iso_storage = entity.clone();
 
     let manual_path = draft
         .manual_qemu_path
         .as_ref()
         .map(|p| p.display().to_string());
     let storage_path = draft.vm_storage_dir.display().to_string();
+    let iso_storage_path = app
+        .services
+        .platform
+        .isos_dir_for(draft)
+        .display()
+        .to_string();
     let settings_file_path = app
         .services
         .platform
@@ -431,7 +442,7 @@ fn render_engine_paths_tab(
             div()
                 .flex()
                 .items_center()
-                .gap(px(6.0))
+                .gap(Tokens::GAP_SM)
                 .child(compact_button(
                     "settings-pick-qemu",
                     t.t("ui.settings_select_dir").to_string(),
@@ -476,9 +487,65 @@ fn render_engine_paths_tab(
             theme,
         ))
         .child(settings_row(
+            t.t("settings.iso_storage_label").to_string(),
+            iso_storage_path,
+            div()
+                .flex()
+                .items_center()
+                .gap(Tokens::GAP_SM)
+                .child(
+                    seg_inline(theme).children(IsoStorageLocation::ALL.into_iter().map(|loc| {
+                        let ent = entity.clone();
+                        let (id, label) = match loc {
+                            IsoStorageLocation::Persistent => (
+                                "iso-storage-persistent",
+                                t.t("settings.iso_storage_persistent").to_string(),
+                            ),
+                            IsoStorageLocation::Portable => (
+                                "iso-storage-portable",
+                                t.t("settings.iso_storage_portable").to_string(),
+                            ),
+                            IsoStorageLocation::Custom => (
+                                "iso-storage-custom",
+                                t.t("settings.iso_storage_custom").to_string(),
+                            ),
+                        };
+                        seg_inline_option(
+                            SharedString::from(id),
+                            label,
+                            draft.iso_storage_location == loc,
+                            theme,
+                            move |_, cx| {
+                                ent.update(cx, |this, cx| {
+                                    this.update_draft(|s| s.iso_storage_location = loc, cx);
+                                });
+                            },
+                        )
+                    })),
+                )
+                .when(
+                    draft.iso_storage_location == IsoStorageLocation::Custom,
+                    |el| {
+                        el.child(compact_button(
+                            "settings-pick-iso-storage",
+                            t.t("ui.settings_select_dir").to_string(),
+                            Some("icons/folder.svg"),
+                            ButtonVariant::Secondary,
+                            theme,
+                            move |_, cx| {
+                                e_pick_iso_storage
+                                    .update(cx, |this, cx| this.pick_iso_storage_dir(cx));
+                            },
+                        ))
+                    },
+                ),
+            false,
+            theme,
+        ))
+        .child(settings_row(
             t.t("settings.settings_file_label").to_string(),
             settings_file_path,
-            tag("TOML", TagTone::Neutral, theme),
+            div(),
             true,
             theme,
         ))
@@ -491,11 +558,6 @@ fn render_compatibility_tab(
 ) -> impl IntoElement {
     let t = &app.translator;
     let draft = &app.draft_settings;
-    let layers = if app.kb_status.loaded_layers.is_empty() {
-        "embedded".to_string()
-    } else {
-        app.kb_status.loaded_layers.join(", ")
-    };
 
     settings_list(theme)
         .child(settings_row(
@@ -516,38 +578,24 @@ fn render_compatibility_tab(
         .child(settings_row(
             t.t("ui.settings_kb_sync_title").to_string(),
             format!(
-                "{} · {}: {} · {}: v{} · {}: {}",
-                t.t("ui.settings_kb_sync_desc"),
-                t.t("settings.kb_rules_label"),
+                "{} {}",
                 app.kb_status.rule_count,
-                t.t("settings.kb_schema_label"),
-                app.kb_status.schema_version,
-                t.t("settings.kb_layers_label"),
-                layers
+                t.t("settings.kb_rules_label").to_lowercase()
             ),
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .child(tag(
-                    format!("v{}", app.kb_status.schema_version),
-                    TagTone::Success,
-                    theme,
-                ))
-                .child(compact_button(
-                    "settings-kb-sync",
-                    if app.kb_sync_busy {
-                        t.t("settings.kb_syncing").to_string()
-                    } else {
-                        t.t("ui.settings_kb_sync_now").to_string()
-                    },
-                    Some("icons/refresh-cw.svg"),
-                    ButtonVariant::Secondary,
-                    theme,
-                    on_app(cx, |this, cx| {
-                        this.trigger_kb_sync(false, cx);
-                    }),
-                )),
+            compact_button(
+                "settings-kb-sync",
+                if app.kb_sync_busy {
+                    t.t("settings.kb_syncing").to_string()
+                } else {
+                    t.t("ui.settings_kb_sync_now").to_string()
+                },
+                Some("icons/refresh-cw.svg"),
+                ButtonVariant::Secondary,
+                theme,
+                on_app(cx, |this, cx| {
+                    this.trigger_kb_sync(false, cx);
+                }),
+            ),
             false,
             theme,
         ))
@@ -583,7 +631,7 @@ fn render_defaults_tab(
     settings_list(theme)
         .child(settings_row(
             t.t("settings.cpu_label").to_string(),
-            t.t("settings.cpu_desc").to_string(),
+            String::new(),
             numeric_stepper(
                 "settings-cpu",
                 app.settings_cpu_input.clone(),
@@ -603,7 +651,7 @@ fn render_defaults_tab(
         ))
         .child(settings_row(
             t.t("settings.memory_label").to_string(),
-            t.t("settings.memory_desc").to_string(),
+            String::new(),
             numeric_stepper(
                 "settings-ram",
                 app.settings_ram_input.clone(),
@@ -623,7 +671,7 @@ fn render_defaults_tab(
         ))
         .child(settings_row(
             t.t("settings.disk_size_label").to_string(),
-            t.t("settings.disk_size_desc").to_string(),
+            String::new(),
             numeric_stepper(
                 "settings-disk",
                 app.settings_disk_input.clone(),
@@ -663,6 +711,8 @@ fn render_defaults_tab(
         ))
         .child(
             div()
+                .w_full()
+                .min_w_0()
                 .flex()
                 .flex_col()
                 .child(settings_row(
@@ -691,7 +741,7 @@ fn render_defaults_tab(
                             .border_color(theme.border_subtle)
                             .flex()
                             .flex_col()
-                            .gap(px(4.0))
+                            .gap(Tokens::GAP_XS)
                             .children(AcceleratorKind::ALL.into_iter().map(|accel| {
                                 let ent = entity.clone();
                                 dropdown_option(

@@ -10,11 +10,12 @@ use crate::app::{RustQApp, slugify_preview};
 use crate::compat_ui;
 use crate::components::{
     ButtonVariant, TagTone, Tone, banner, compact_button, compat_pill_static, disclosure_row,
-    dropdown_option, dropdown_trigger, icon, inspector_row, on_app, page_header, seg_inline,
-    seg_inline_option, settings_list, settings_row, settings_row_vertical, tactile_slider,
-    tactile_switch, tag,
+    dropdown_option, dropdown_trigger, icon, inspector_row, on_app, page_header, page_shell,
+    seg_inline, seg_inline_option, settings_list, settings_row, settings_row_vertical,
+    tactile_slider, tactile_switch, tag,
 };
 use crate::theme::{ThemePalette, Tokens};
+use crate::views::iso_picker::{IsoPickerTarget, render_iso_picker_drawer};
 
 fn build_draft_spec(app: &RustQApp, display_name: &str, slug: &str) -> VmSpec {
     let draft = &app.vm_draft;
@@ -36,6 +37,7 @@ fn build_draft_spec(app: &RustQApp, display_name: &str, slug: &str) -> VmSpec {
         accelerator: draft.accelerator,
         guest_resolution: draft.guest_resolution,
         auto_guest_resolution: draft.auto_guest_resolution,
+        clipboard_sharing: true,
         extra_disks: Vec::new(),
         firmware: draft.firmware,
         boot_order: draft.boot_order,
@@ -80,11 +82,7 @@ fn compat_pill_summary(
     let mut parts = Vec::new();
     match readiness {
         LaunchReadiness::Ready | LaunchReadiness::ReadyWithAdaptations => {
-            parts.push(format!(
-                "{} {}",
-                accel_flag.to_uppercase(),
-                t.t("ui.compat_pill_ready")
-            ));
+            parts.push(accel_flag.to_uppercase());
         }
         LaunchReadiness::ReadyWithWarnings => {
             parts.push(format!(
@@ -124,7 +122,7 @@ fn accel_display(accel: AcceleratorKind, t: &crate::i18n::Translator) -> String 
     }
 }
 
-/// Renders the redesigned Create VM workspace (Tanda 2):
+/// Renders the Create VM workspace:
 /// 62%/38% Flexbox split with 4 compact presets, unified SettingsList with host-detected
 /// tactile sliders, collapsed advanced disclosure, and sticky right SummaryCard.
 pub fn render_create_vm(
@@ -192,15 +190,10 @@ pub fn render_create_vm(
     let accent_hover = theme.accent_hover;
     let text_on_accent = theme.text_on_accent;
 
-    div()
-        .flex()
-        .flex_col()
+    page_shell()
         .flex_1()
-        .min_w_0()
         .min_h_0()
-        .gap(px(14.0))
-        .px(px(24.0))
-        .py(px(20.0))
+        .gap(Tokens::GAP_MD)
         // Header
         .child(div().flex_shrink_0().child(page_header(
             t.t("create_vm.title").to_string(),
@@ -215,19 +208,19 @@ pub fn render_create_vm(
                 theme,
             )))
         })
-        .when_some(app.create_vm_notice.as_ref(), |el, notice| {
-            let icon_path = match notice.tone {
-                Tone::Success => "icons/check-circle.svg",
-                Tone::Warning | Tone::Danger => "icons/alert-triangle.svg",
-                _ => "icons/info.svg",
-            };
-            el.child(div().flex_shrink_0().child(banner(
-                notice.message.clone(),
-                notice.tone,
-                icon_path,
-                theme,
-            )))
-        })
+        .when_some(
+            app.create_vm_notice
+                .as_ref()
+                .filter(|n| matches!(n.tone, Tone::Danger | Tone::Warning)),
+            |el, notice| {
+                el.child(div().flex_shrink_0().child(banner(
+                    notice.message.clone(),
+                    notice.tone,
+                    "icons/alert-triangle.svg",
+                    theme,
+                )))
+            },
+        )
         // 62% / 38% Flexbox Split
         .child(
             div()
@@ -235,7 +228,7 @@ pub fn render_create_vm(
                 .flex_1()
                 .min_w_0()
                 .min_h_0()
-                .gap(px(16.0))
+                .gap(Tokens::GAP_LG)
                 // Left column (62% width, scrollable)
                 .child(
                     div()
@@ -248,9 +241,9 @@ pub fn render_create_vm(
                         .pb(px(16.0))
                         .flex()
                         .flex_col()
-                        .gap(px(14.0))
+                        .gap(Tokens::GAP_MD)
                         // 4 compact preset cards
-                        .child(div().w_full().flex().gap(px(8.0)).children(
+                        .child(div().w_full().flex().gap(Tokens::GAP_SM).children(
                             presets.into_iter().map(|preset| {
                                 let (ico, title, sub) = preset_meta(preset, t);
                                 let selected = draft.active_preset == Some(preset);
@@ -259,7 +252,7 @@ pub fn render_create_vm(
                                     .flex_1()
                                     .min_w_0()
                                     .p(px(11.0))
-                                    .rounded(px(9.0))
+                                    .rounded(Tokens::RADIUS_MD)
                                     .bg(if selected {
                                         theme.accent_subtle
                                     } else {
@@ -275,7 +268,7 @@ pub fn render_create_vm(
                                     .when(!selected, |d| d.hover(move |s| s.bg(hover_bg)))
                                     .flex()
                                     .flex_col()
-                                    .gap(px(5.0))
+                                    .gap(Tokens::GAP_XS)
                                     .child(icon(
                                         ico,
                                         px(15.0),
@@ -287,7 +280,7 @@ pub fn render_create_vm(
                                     ))
                                     .child(
                                         div()
-                                            .text_xs()
+                                            .text_size(Tokens::TEXT_SM)
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(if selected {
                                                 theme.accent
@@ -300,7 +293,7 @@ pub fn render_create_vm(
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(10.5))
+                                            .text_size(Tokens::TEXT_XS)
                                             .text_color(theme.text_muted)
                                             .min_w_0()
                                             .truncate()
@@ -317,48 +310,69 @@ pub fn render_create_vm(
                                 // Row 1: Name
                                 .child(settings_row(
                                     t.t("ui.create_name_title").to_string(),
-                                    t.t("ui.create_name_desc").to_string(),
+                                    String::new(),
                                     div().w(px(220.0)).child(app.vm_name_input.clone()),
                                     false,
                                     theme,
                                 ))
                                 // Row 2: ISO image
-                                .child(settings_row(
-                                    t.t("ui.create_iso_title").to_string(),
-                                    iso_filename
-                                        .clone()
-                                        .unwrap_or_else(|| t.t("ui.create_iso_none").to_string()),
+                                .child(
                                     div()
+                                        .w_full()
                                         .flex()
-                                        .items_center()
-                                        .gap(px(6.0))
-                                        .when(iso_filename.is_some(), |row| {
-                                            row.child(compact_button(
-                                                "create-clear-iso",
-                                                t.t("ui.storage_iso_eject").to_string(),
-                                                None,
-                                                ButtonVariant::Ghost,
-                                                theme,
-                                                on_app(cx, |this, cx| {
-                                                    this.update_vm_draft(|d| d.iso_path = None, cx);
-                                                }),
-                                            ))
-                                        })
-                                        .child(compact_button(
-                                            "create-pick-iso",
-                                            if iso_filename.is_some() {
-                                                t.t("ui.storage_iso_change").to_string()
-                                            } else {
-                                                t.t("ui.storage_iso_select").to_string()
-                                            },
-                                            Some("icons/disc.svg"),
-                                            ButtonVariant::Secondary,
+                                        .flex_col()
+                                        .child(settings_row(
+                                            t.t("ui.create_iso_title").to_string(),
+                                            iso_filename.clone().unwrap_or_else(|| {
+                                                t.t("ui.create_iso_none").to_string()
+                                            }),
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(Tokens::GAP_SM)
+                                                .when(iso_filename.is_some(), |row| {
+                                                    row.child(compact_button(
+                                                        "create-clear-iso",
+                                                        t.t("ui.storage_iso_eject").to_string(),
+                                                        None,
+                                                        ButtonVariant::Ghost,
+                                                        theme,
+                                                        on_app(cx, |this, cx| {
+                                                            this.update_vm_draft(
+                                                                |d| d.iso_path = None,
+                                                                cx,
+                                                            );
+                                                        }),
+                                                    ))
+                                                })
+                                                .child(compact_button(
+                                                    "create-pick-iso",
+                                                    if iso_filename.is_some() {
+                                                        t.t("ui.storage_iso_change").to_string()
+                                                    } else {
+                                                        t.t("ui.storage_iso_select").to_string()
+                                                    },
+                                                    Some("icons/disc.svg"),
+                                                    ButtonVariant::Secondary,
+                                                    theme,
+                                                    on_app(cx, |this, cx| {
+                                                        this.toggle_create_iso_picker(cx);
+                                                    }),
+                                                )),
+                                            false,
                                             theme,
-                                            on_app(cx, |this, cx| this.pick_iso_file(cx)),
-                                        )),
-                                    false,
-                                    theme,
-                                ))
+                                        ))
+                                        .when(app.create_iso_picker_open, |el| {
+                                            el.child(render_iso_picker_drawer(
+                                                "create-iso-picker",
+                                                app,
+                                                draft.iso_path.as_deref(),
+                                                IsoPickerTarget::CreateVm,
+                                                theme,
+                                                cx,
+                                            ))
+                                        }),
+                                )
                                 // Row 3: CPU cores tactile slider
                                 .child(settings_row_vertical(
                                     t.t("ui.create_cpu_title").to_string(),
@@ -366,7 +380,7 @@ pub fn render_create_vm(
                                     None,
                                     tactile_slider(
                                         "create-cpu-slider",
-                                        t.t("ui.create_cpu_title").to_string(),
+                                        String::new(),
                                         app.create_cpu_input.clone(),
                                         &cpu_stops,
                                         u32::from(draft.cpu_cores),
@@ -388,7 +402,7 @@ pub fn render_create_vm(
                                     None,
                                     tactile_slider(
                                         "create-ram-slider",
-                                        t.t("ui.create_ram_title").to_string(),
+                                        String::new(),
                                         app.create_ram_input.clone(),
                                         &ram_stops,
                                         ram_gib,
@@ -436,23 +450,23 @@ pub fn render_create_vm(
                         div()
                             .w_full()
                             .p(px(16.0))
-                            .rounded(px(10.0))
+                            .rounded(Tokens::RADIUS_LG)
                             .bg(theme.sidebar_bg)
                             .border_1()
                             .border_color(theme.border)
                             .flex()
                             .flex_col()
-                            .gap(px(12.0))
+                            .gap(Tokens::GAP_MD)
                             // Summary Header + Compat Pill
                             .child(
                                 div()
                                     .flex()
                                     .items_center()
                                     .justify_between()
-                                    .gap(px(8.0))
+                                    .gap(Tokens::GAP_SM)
                                     .child(
                                         div()
-                                            .text_sm()
+                                            .text_size(Tokens::TEXT_MD)
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(theme.text_primary)
                                             .child(t.t("ui.create_summary_title").to_string()),
@@ -500,7 +514,7 @@ pub fn render_create_vm(
                                     .child(inspector_row(
                                         t.t("ui.create_kv_disk").to_string(),
                                         format!(
-                                            "{} GiB {}",
+                                            "{} GB {}",
                                             draft.disk_size_gib,
                                             draft.disk_format.as_str()
                                         ),
@@ -538,7 +552,7 @@ pub fn render_create_vm(
                                     div()
                                         .flex()
                                         .flex_col()
-                                        .gap(px(8.0))
+                                        .gap(Tokens::GAP_SM)
                                         .pt(px(4.0))
                                         .border_t_1()
                                         .border_color(theme.border_subtle)
@@ -547,17 +561,20 @@ pub fn render_create_vm(
                                                 .flex()
                                                 .items_center()
                                                 .justify_between()
-                                                .gap(px(8.0))
+                                                .gap(Tokens::GAP_SM)
                                                 .child(
                                                     div()
                                                         .id("create-toggle-cmd-preview")
                                                         .flex_1()
                                                         .min_w_0()
+                                                        .px(px(4.0))
                                                         .py(px(4.0))
+                                                        .rounded(Tokens::RADIUS_SM)
                                                         .flex()
                                                         .items_center()
-                                                        .gap(px(6.0))
+                                                        .gap(Tokens::GAP_SM)
                                                         .cursor_pointer()
+                                                        .hover(move |s| s.bg(hover_bg))
                                                         .on_click(cx.listener(|this, _, _, cx| {
                                                             this.toggle_create_cmd_preview(cx);
                                                         }))
@@ -568,7 +585,7 @@ pub fn render_create_vm(
                                                         ))
                                                         .child(
                                                             div()
-                                                                .text_size(px(11.5))
+                                                                .text_size(Tokens::TEXT_XS)
                                                                 .font_weight(FontWeight::MEDIUM)
                                                                 .text_color(theme.text_secondary)
                                                                 .truncate()
@@ -604,7 +621,7 @@ pub fn render_create_vm(
                                                         .bg(theme.terminal_bg)
                                                         .border_1()
                                                         .border_color(theme.border_subtle)
-                                                        .text_size(px(10.5))
+                                                        .text_size(Tokens::TEXT_XS)
                                                         .text_color(theme.terminal_fg)
                                                         .max_h(px(120.0))
                                                         .overflow_y_scroll()
@@ -612,7 +629,7 @@ pub fn render_create_vm(
                                                 )
                                                 .child(
                                                     div()
-                                                        .text_size(px(10.5))
+                                                        .text_size(Tokens::TEXT_XS)
                                                         .text_color(theme.text_muted)
                                                         .min_w_0()
                                                         .truncate()
@@ -627,15 +644,15 @@ pub fn render_create_vm(
                                     .id("create-vm-submit")
                                     .w_full()
                                     .h(px(36.0))
-                                    .rounded(Tokens::RADIUS_CONTROL)
+                                    .rounded(Tokens::RADIUS_MD)
                                     .bg(accent)
                                     .text_color(text_on_accent)
-                                    .text_size(px(13.0))
+                                    .text_size(Tokens::TEXT_SM)
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .gap(px(7.0))
+                                    .gap(Tokens::GAP_SM)
                                     .when(app.create_vm_busy, |el| el.opacity(0.6))
                                     .when(!app.create_vm_busy, |el| {
                                         el.cursor_pointer().hover(move |s| s.bg(accent_hover))
@@ -684,17 +701,17 @@ fn render_create_advanced_body(
     div()
         .flex()
         .flex_col()
-        .gap(px(10.0))
+        .gap(Tokens::GAP_MD)
         // Architecture & Disk Format
         .child(
             div()
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(12.0))
+                .gap(Tokens::GAP_MD)
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(Tokens::TEXT_SM)
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(theme.text_primary)
                         .child(t.t("create_vm.arch_label").to_string()),
@@ -726,10 +743,10 @@ fn render_create_advanced_body(
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(12.0))
+                .gap(Tokens::GAP_MD)
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(Tokens::TEXT_SM)
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(theme.text_primary)
                         .child(t.t("create_vm.field_firmware").to_string()),
@@ -768,16 +785,16 @@ fn render_create_advanced_body(
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(12.0))
+                .gap(Tokens::GAP_MD)
                 .child(
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(1.0))
+                        .gap(Tokens::GAP_2XS)
                         .min_w_0()
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(Tokens::TEXT_SM)
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(if secboot_disabled {
                                     theme.text_secondary
@@ -789,7 +806,7 @@ fn render_create_advanced_body(
                         .when_some(sec_caps.secure_boot_reason, |col, reason| {
                             col.child(
                                 div()
-                                    .text_size(px(10.5))
+                                    .text_size(Tokens::TEXT_XS)
                                     .text_color(theme.text_muted)
                                     .child(reason),
                             )
@@ -814,16 +831,16 @@ fn render_create_advanced_body(
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(12.0))
+                .gap(Tokens::GAP_MD)
                 .child(
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(1.0))
+                        .gap(Tokens::GAP_2XS)
                         .min_w_0()
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(Tokens::TEXT_SM)
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(if tpm_disabled {
                                     theme.text_secondary
@@ -835,7 +852,7 @@ fn render_create_advanced_body(
                         .when_some(sec_caps.tpm_reason, |col, reason| {
                             col.child(
                                 div()
-                                    .text_size(px(10.5))
+                                    .text_size(Tokens::TEXT_XS)
                                     .text_color(theme.text_muted)
                                     .child(reason),
                             )
@@ -865,10 +882,10 @@ fn render_create_advanced_body(
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(12.0))
+                .gap(Tokens::GAP_MD)
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(Tokens::TEXT_SM)
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(theme.text_primary)
                         .child(t.t("settings.disk_format_label").to_string()),
@@ -895,16 +912,16 @@ fn render_create_advanced_body(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(6.0))
+                .gap(Tokens::GAP_SM)
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .justify_between()
-                        .gap(px(12.0))
+                        .gap(Tokens::GAP_MD)
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(Tokens::TEXT_SM)
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.text_primary)
                                 .child(t.t("settings.accel_label").to_string()),
@@ -928,7 +945,7 @@ fn render_create_advanced_body(
                             .border_color(theme.border_subtle)
                             .flex()
                             .flex_col()
-                            .gap(px(2.0))
+                            .gap(Tokens::GAP_2XS)
                             .children(AcceleratorKind::ALL.into_iter().map(|accel| {
                                 let ent = entity.clone();
                                 dropdown_option(
@@ -955,16 +972,16 @@ fn render_create_advanced_body(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(6.0))
+                .gap(Tokens::GAP_SM)
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .justify_between()
-                        .gap(px(12.0))
+                        .gap(Tokens::GAP_MD)
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(Tokens::TEXT_SM)
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.text_primary)
                                 .child(t.t("settings.guest_res_label").to_string()),
@@ -992,7 +1009,7 @@ fn render_create_advanced_body(
                             .border_color(theme.border_subtle)
                             .flex()
                             .flex_col()
-                            .gap(px(2.0))
+                            .gap(Tokens::GAP_2XS)
                             .child({
                                 let ent_auto = entity.clone();
                                 dropdown_option(
@@ -1051,15 +1068,15 @@ fn render_create_advanced_body(
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(12.0))
+                    .gap(Tokens::GAP_MD)
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(6.0))
+                            .gap(Tokens::GAP_SM)
                             .child(
                                 div()
-                                    .text_xs()
+                                    .text_size(Tokens::TEXT_SM)
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(theme.text_primary)
                                     .child(t.t("compat.assist_media_label").to_string()),

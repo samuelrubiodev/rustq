@@ -120,12 +120,24 @@ const ICON_ENTRIES: &[(&str, &[u8])] = &[
         include_bytes!("../../../resources/icons/maximize-2.svg"),
     ),
     (
+        "icons/panel-left-close.svg",
+        include_bytes!("../../../resources/icons/panel-left-close.svg"),
+    ),
+    (
+        "icons/panel-left-open.svg",
+        include_bytes!("../../../resources/icons/panel-left-open.svg"),
+    ),
+    (
         "icons/edit-2.svg",
         include_bytes!("../../../resources/icons/edit-2.svg"),
     ),
     (
         "icons/chevron-down.svg",
         include_bytes!("../../../resources/icons/chevron-down.svg"),
+    ),
+    (
+        "icons/chevron-up.svg",
+        include_bytes!("../../../resources/icons/chevron-up.svg"),
     ),
     (
         "icons/chevron-right.svg",
@@ -166,6 +178,14 @@ const ICON_ENTRIES: &[(&str, &[u8])] = &[
     (
         "icons/copy.svg",
         include_bytes!("../../../resources/icons/copy.svg"),
+    ),
+    (
+        "icons/clipboard.svg",
+        include_bytes!("../../../resources/icons/clipboard.svg"),
+    ),
+    (
+        "icons/keyboard.svg",
+        include_bytes!("../../../resources/icons/keyboard.svg"),
     ),
     (
         "icons/info.svg",

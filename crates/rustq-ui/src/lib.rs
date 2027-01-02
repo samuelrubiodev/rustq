@@ -2,6 +2,7 @@
 
 pub mod app;
 mod app_compat_ops;
+mod app_iso_ops;
 mod app_presets_and_network;
 mod app_vm_ops;
 pub mod assets;
@@ -61,8 +62,13 @@ pub fn run_app(services: AppServices, compat: CompatServices) {
                     window_min_size: Some(size(px(960.0), px(640.0))),
                     ..Default::default()
                 },
-                move |_window, cx| {
-                    cx.new(|cx| RustQApp::new(services_for_window, compat_for_window, cx))
+                move |window, cx| {
+                    let app =
+                        cx.new(|cx| RustQApp::new(services_for_window, compat_for_window, cx));
+                    app.update(cx, |this, cx| {
+                        this.observe_main_window_activation(window, cx);
+                    });
+                    app
                 },
             )
             .detach_and_log_err(cx);

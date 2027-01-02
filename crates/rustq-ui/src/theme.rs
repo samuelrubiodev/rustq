@@ -11,9 +11,25 @@ impl Tokens {
     pub const WORKSPACE_GAP: Pixels = px(14.0);
     pub const HEADER_MIN_HEIGHT: Pixels = px(50.0);
 
-    pub const RADIUS_SIDEBAR: Pixels = px(11.0);
-    pub const RADIUS_PANEL: Pixels = px(10.0);
-    pub const RADIUS_CONTROL: Pixels = px(8.0);
+    // Typography scale
+    pub const TEXT_XS: Pixels = px(11.0);
+    pub const TEXT_SM: Pixels = px(12.5);
+    pub const TEXT_MD: Pixels = px(14.0);
+    pub const TEXT_LG: Pixels = px(20.0);
+
+    // Spacing scale
+    pub const GAP_2XS: Pixels = px(2.0);
+    pub const GAP_XS: Pixels = px(4.0);
+    pub const GAP_SM: Pixels = px(8.0);
+    pub const GAP_MD: Pixels = px(12.0);
+    pub const GAP_LG: Pixels = px(16.0);
+    pub const GAP_XL: Pixels = px(24.0);
+
+    // Page geometry
+    pub const PAGE_PAD_X: Pixels = px(24.0);
+    pub const PAGE_PAD_Y: Pixels = px(20.0);
+
+    // Border radii
     pub const RADIUS_SM: Pixels = px(6.0);
     pub const RADIUS_MD: Pixels = px(8.0);
     pub const RADIUS_LG: Pixels = px(10.0);

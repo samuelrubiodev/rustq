@@ -18,7 +18,7 @@ use crate::tpm::SwtpmLocator;
 use crate::version::parse_qemu_version;
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
-const CACHE_SCHEMA_VERSION: u32 = 1;
+const CACHE_SCHEMA_VERSION: u32 = 2;
 pub const CACHE_FILE_NAME: &str = "qemu-probe-cache.toml";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,7 +95,7 @@ impl ProcessQemuFactsProber {
         target_arch: Architecture,
         fingerprint: BinaryFingerprint,
     ) -> CoreResult<QemuFacts> {
-        let (ver_out, accel_out, mach_out, cpu_out, dev_out, tpm_out, disp_out) =
+        let (ver_out, accel_out, mach_out, cpu_out, dev_out, tpm_out, disp_out, chardev_out) =
             std::thread::scope(|s| {
                 let h_ver = s.spawn(|| run_probe_cmd(qemu_binary, &["--version"]));
                 let h_accel = s.spawn(|| run_probe_cmd(qemu_binary, &["-accel", "help"]));
@@ -104,6 +104,7 @@ impl ProcessQemuFactsProber {
                 let h_dev = s.spawn(|| run_probe_cmd(qemu_binary, &["-device", "help"]));
                 let h_tpm = s.spawn(|| run_probe_cmd(qemu_binary, &["-tpmdev", "help"]));
                 let h_disp = s.spawn(|| run_probe_cmd(qemu_binary, &["-display", "help"]));
+                let h_chardev = s.spawn(|| run_probe_cmd(qemu_binary, &["-chardev", "help"]));
 
                 (
                     h_ver.join().ok().flatten(),
@@ -113,6 +114,7 @@ impl ProcessQemuFactsProber {
                     h_dev.join().ok().flatten(),
                     h_tpm.join().ok().flatten(),
                     h_disp.join().ok().flatten(),
+                    h_chardev.join().ok().flatten(),
                 )
             });
 
@@ -182,6 +184,11 @@ impl ProcessQemuFactsProber {
             }
         };
 
+        // Best-effort probe: failing `-chardev help` never degrades probe completeness.
+        let has_chardev_qemu_vdagent = chardev_out
+            .as_ref()
+            .is_some_and(|o| parse_chardev_qemu_vdagent(&o.stdout, &o.stderr, o.success));
+
         let completeness = if failed_probes.is_empty() {
             ProbeCompleteness::Complete
         } else if failed_probes.len() >= 6 {
@@ -222,6 +229,7 @@ impl ProcessQemuFactsProber {
             displays,
             firmwares,
             swtpm,
+            has_chardev_qemu_vdagent,
         })
     }
 
@@ -336,6 +344,7 @@ impl QemuFactsProber for ProcessQemuFactsProber {
                 displays: DisplayBits::EMPTY,
                 firmwares: discover_firmwares(Some(&installation.root_dir), arch),
                 swtpm: None,
+                has_chardev_qemu_vdagent: false,
             })
     }
 }
@@ -570,6 +579,7 @@ pub fn parse_devices(stdout: &str, _stderr: &str, success: bool) -> DeviceBits {
             "VGA" => bits.insert(DeviceBits::VGA),
             "bochs-display" => bits.insert(DeviceBits::BOCHS_DISPLAY),
             "ramfb" => bits.insert(DeviceBits::RAMFB),
+            "virtio-serial-pci" => bits.insert(DeviceBits::VIRTIO_SERIAL_PCI),
             _ => {}
         }
     }
@@ -607,6 +617,21 @@ pub fn parse_tpm_backends(stdout: &str, stderr: &str, success: bool) -> (TpmBack
         }
     }
     (bits, true)
+}
+
+/// Pure parser for `qemu-system-* -chardev help` detecting the `qemu-vdagent` backend.
+pub fn parse_chardev_qemu_vdagent(stdout: &str, stderr: &str, success: bool) -> bool {
+    if !success {
+        return false;
+    }
+    let has_token = |text: &str| {
+        text.lines().any(|line| {
+            line.split_whitespace()
+                .next()
+                .is_some_and(|token| token.eq_ignore_ascii_case("qemu-vdagent"))
+        })
+    };
+    has_token(stdout) || has_token(stderr)
 }
 
 /// Pure parser for `qemu-system-* -display help`.

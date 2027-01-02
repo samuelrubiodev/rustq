@@ -50,6 +50,7 @@ fn base_win11_vm() -> VmSpec {
         guest_os: GuestOsProfile::Windows11,
         guest_resolution: Resolution::new(1920, 1080),
         auto_guest_resolution: true,
+        clipboard_sharing: true,
         disk_size_gib: 64,
     }
 }
@@ -162,6 +163,7 @@ fn qemu_win11_portable_no_tpm() -> QemuFacts {
             },
         ],
         swtpm: None,
+        has_chardev_qemu_vdagent: false,
     }
 }
 
@@ -694,6 +696,7 @@ fn v9_macos_apple_silicon_native_hvf_and_cross_arch_tcg() {
             binary_path: PathBuf::from("/opt/homebrew/bin/swtpm"),
             version: Some(SemVer::new(0, 9, 0)),
         }),
+        has_chardev_qemu_vdagent: false,
     };
 
     let mut arm_vm = base_win11_vm();

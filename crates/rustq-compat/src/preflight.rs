@@ -115,4 +115,15 @@ pub fn run_preflight_checks(
         }
         _ => {}
     }
+
+    if req.spec.clipboard_sharing && !req.qemu.has_chardev_qemu_vdagent {
+        diagnostics.push(CompatDiagnostic {
+            code: "PREFLIGHT-CLIPBOARD-VDAGENT-MISSING".to_string(),
+            severity: DiagnosticSeverity::Info,
+            confidence: ConfidenceTier::Confirmed,
+            summary_key: "compat.preflight.clipboard_vdagent_missing".to_string(),
+            detail: "Clipboard sharing is enabled, but this QEMU build does not include the 'qemu-vdagent' chardev; bidirectional clipboard sync is disabled for this launch.".to_string(),
+            action: None,
+        });
+    }
 }

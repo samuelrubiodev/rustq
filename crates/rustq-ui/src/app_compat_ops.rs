@@ -208,11 +208,12 @@ impl RustQApp {
             return;
         }
         self.replace_machine_in_memory(updated);
-        self.dashboard_notice = Some(FeedbackNotice {
-            message: self.translator.t("compat.action_applied").to_string(),
-            tone: Tone::Success,
-        });
-        cx.notify();
+        self.dashboard_notice = None;
+        self.push_toast(
+            self.translator.t("compat.action_applied").to_string(),
+            Tone::Success,
+            cx,
+        );
     }
 
     /// Applies a 1-click [`CompatActionKind`] remediation to a persisted VM (or displays a host guide).
@@ -226,7 +227,7 @@ impl RustQApp {
             CompatActionKind::EnableWhpxGuide => {
                 self.dashboard_notice = Some(FeedbackNotice {
                     message: self.translator.t("compat.guide_whpx").to_string(),
-                    tone: Tone::Info,
+                    tone: Tone::Warning,
                 });
                 cx.notify();
                 return;
@@ -234,7 +235,7 @@ impl RustQApp {
             CompatActionKind::FixKvmPermissionsGuide => {
                 self.dashboard_notice = Some(FeedbackNotice {
                     message: self.translator.t("compat.guide_kvm").to_string(),
-                    tone: Tone::Info,
+                    tone: Tone::Warning,
                 });
                 cx.notify();
                 return;
@@ -280,11 +281,12 @@ impl RustQApp {
         }
 
         self.replace_machine_in_memory(updated);
-        self.dashboard_notice = Some(FeedbackNotice {
-            message: self.translator.t("compat.action_applied").to_string(),
-            tone: Tone::Success,
-        });
-        cx.notify();
+        self.dashboard_notice = None;
+        self.push_toast(
+            self.translator.t("compat.action_applied").to_string(),
+            Tone::Success,
+            cx,
+        );
     }
 
     /// Applies a 1-click [`CompatActionKind`] remediation to `vm_draft` in the Create VM view.
@@ -303,13 +305,13 @@ impl RustQApp {
             CompatActionKind::EnableWhpxGuide => {
                 self.create_vm_notice = Some(FeedbackNotice {
                     message: self.translator.t("compat.guide_whpx").to_string(),
-                    tone: Tone::Info,
+                    tone: Tone::Warning,
                 });
             }
             CompatActionKind::FixKvmPermissionsGuide => {
                 self.create_vm_notice = Some(FeedbackNotice {
                     message: self.translator.t("compat.guide_kvm").to_string(),
-                    tone: Tone::Info,
+                    tone: Tone::Warning,
                 });
             }
             CompatActionKind::SwitchToWestmere | CompatActionKind::DisableHyperV => {}
@@ -342,10 +344,12 @@ impl RustQApp {
                     Ok(status) => {
                         app.kb_status = status;
                         if !silent {
-                            app.settings_notice = Some(FeedbackNotice {
-                                message: app.translator.t("settings.kb_sync_ok").to_string(),
-                                tone: Tone::Success,
-                            });
+                            app.settings_notice = None;
+                            app.push_toast(
+                                app.translator.t("settings.kb_sync_ok").to_string(),
+                                Tone::Success,
+                                cx,
+                            );
                         }
                     }
                     Err(err) => {
@@ -577,11 +581,12 @@ impl RustQApp {
         self.replace_machine_in_memory(committed);
         self.active_recovery_trial = None;
         self.vm_diagnoses.remove(vm_id);
-        self.dashboard_notice = Some(FeedbackNotice {
-            message: self.translator.t("compat.recovery_committed").to_string(),
-            tone: Tone::Success,
-        });
-        cx.notify();
+        self.dashboard_notice = None;
+        self.push_toast(
+            self.translator.t("compat.recovery_committed").to_string(),
+            Tone::Success,
+            cx,
+        );
     }
 
     /// Marks the active recovery trial as failed, stops it if running, and tries the next candidate.
@@ -620,11 +625,12 @@ impl RustQApp {
             let baseline = session.revert_to_baseline();
             self.replace_machine_in_memory(baseline.clone());
         }
-        self.dashboard_notice = Some(FeedbackNotice {
-            message: self.translator.t("compat.recovery_reverted").to_string(),
-            tone: Tone::Info,
-        });
-        cx.notify();
+        self.dashboard_notice = None;
+        self.push_toast(
+            self.translator.t("compat.recovery_reverted").to_string(),
+            Tone::Info,
+            cx,
+        );
     }
 
     fn replace_machine_in_memory(&mut self, updated: VmSpec) {

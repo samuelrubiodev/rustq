@@ -1,10 +1,11 @@
 use gpui::{Context, IntoElement, div, prelude::*, px};
-use rustq_core::{QemuDetectionReport, QemuSource, RuntimeInstallLocation, RuntimeInstallStage};
+use rustq_core::{QemuDetectionReport, RuntimeInstallLocation, RuntimeInstallStage};
 
 use crate::app::{EngineScanState, RuntimeActionState, RustQApp};
 use crate::components::{
     ButtonVariant, TagTone, Tone, banner, compact_button, disclosure_row, icon, inline_drawer,
-    page_header, progress_bar, seg_inline, seg_inline_option, settings_list, settings_row, tag,
+    page_header_bar, page_shell, progress_bar, seg_inline, seg_inline_option, settings_list,
+    settings_row, tag,
 };
 use crate::theme::{ThemePalette, Tokens};
 
@@ -71,15 +72,6 @@ fn native_install_options_for_host() -> Vec<NativeInstallOption> {
     }
 }
 
-fn source_label(source: QemuSource, t: &crate::i18n::Translator) -> String {
-    match source {
-        QemuSource::Manual => t.t("ui.engine_source_manual").to_string(),
-        QemuSource::Portable => t.t("ui.engine_source_managed").to_string(),
-        QemuSource::WellKnownLocation => t.t("ui.engine_source_system").to_string(),
-        QemuSource::SystemPath => t.t("ui.engine_source_path").to_string(),
-    }
-}
-
 fn kv_line(
     label: impl Into<gpui::SharedString>,
     value: impl Into<gpui::SharedString>,
@@ -91,12 +83,12 @@ fn kv_line(
         .flex()
         .items_center()
         .justify_between()
-        .gap(px(12.0))
+        .gap(Tokens::GAP_MD)
         .py(px(4.0))
         .child(
             div()
                 .flex_shrink_0()
-                .text_xs()
+                .text_size(Tokens::TEXT_XS)
                 .text_color(theme.text_muted)
                 .child(label.into()),
         )
@@ -104,7 +96,7 @@ fn kv_line(
             div()
                 .flex_1()
                 .min_w_0()
-                .text_xs()
+                .text_size(Tokens::TEXT_XS)
                 .text_color(theme.text_primary)
                 .text_right()
                 .truncate()
@@ -159,34 +151,32 @@ pub fn render_downloads(
         _ => None,
     };
 
-    let (hero_icon_color, hero_title, hero_tag_label, hero_tag_tone, hero_subtitle) =
-        match &app.engine_state {
-            EngineScanState::Completed(QemuDetectionReport::Found(inst)) => {
-                let version = inst.version.trim_start_matches("QEMU ").trim();
-                let src = source_label(inst.source, t);
-                (
-                    theme.success,
-                    format!("QEMU {version}"),
-                    t.t("ui.engine_verified").to_string(),
-                    TagTone::Success,
-                    format!("{src} · {}", inst.root_dir.display()),
-                )
-            }
-            EngineScanState::Completed(QemuDetectionReport::Missing { .. }) => (
-                theme.warning,
-                t.t("ui.engine_not_found_title").to_string(),
-                t.t("ui.engine_required").to_string(),
-                TagTone::Warning,
-                t.t("ui.engine_not_found_desc").to_string(),
-            ),
-            EngineScanState::Scanning => (
-                theme.text_muted,
-                t.t("downloads.status_scanning").to_string(),
+    let (hero_icon_color, hero_title, hero_tag, hero_subtitle) = match &app.engine_state {
+        EngineScanState::Completed(QemuDetectionReport::Found(inst)) => {
+            let version = inst.version.trim_start_matches("QEMU ").trim();
+            (
+                theme.text_secondary,
+                format!("QEMU {version}"),
+                None,
+                inst.root_dir.display().to_string(),
+            )
+        }
+        EngineScanState::Completed(QemuDetectionReport::Missing { .. }) => (
+            theme.warning,
+            t.t("ui.engine_not_found_title").to_string(),
+            Some((t.t("ui.engine_required").to_string(), TagTone::Warning)),
+            t.t("ui.engine_not_found_desc").to_string(),
+        ),
+        EngineScanState::Scanning => (
+            theme.text_muted,
+            t.t("downloads.status_scanning").to_string(),
+            Some((
                 t.t("ui.engine_scanning_short").to_string(),
                 TagTone::Neutral,
-                t.t("downloads.subtitle").to_string(),
-            ),
-        };
+            )),
+            t.t("downloads.subtitle").to_string(),
+        ),
+    };
 
     let hero_cta = if is_installing {
         compact_button(
@@ -224,7 +214,7 @@ pub fn render_downloads(
         div()
             .flex()
             .items_center()
-            .gap(px(8.0))
+            .gap(Tokens::GAP_SM)
             .child(compact_button(
                 "dl-refresh-manifest",
                 refresh_label,
@@ -260,44 +250,29 @@ pub fn render_downloads(
         .into_any_element()
     };
 
-    let (detected_source_label, detected_source_tone) = match found_inst.as_ref() {
-        Some(inst) => (source_label(inst.source, t), TagTone::Neutral),
-        None => (t.t("ui.engine_source_none").to_string(), TagTone::Warning),
-    };
+    let missing_source_tag = found_inst
+        .is_none()
+        .then(|| (t.t("ui.engine_source_none").to_string(), TagTone::Warning));
 
     let has_manual_path = app.draft_settings.manual_qemu_path.is_some();
     let native_options = native_install_options_for_host();
 
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(18.0))
-        .p(px(28.0))
-        .max_w(px(1040.0))
-        .w_full()
-        .min_w_0()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(16.0))
-                .child(div().flex_1().min_w_0().child(page_header(
-                    t.t("ui.engine_title").to_string(),
-                    t.t("downloads.subtitle").to_string(),
-                    theme,
-                )))
-                .child(div().flex_shrink_0().child(compact_button(
-                    "dl-rescan",
-                    t.t("ui.engine_rescan").to_string(),
-                    Some("icons/refresh-cw.svg"),
-                    ButtonVariant::Secondary,
-                    theme,
-                    move |_, cx| {
-                        e_rescan.update(cx, |this, cx| this.trigger_qemu_scan(cx));
-                    },
-                ))),
-        )
+    page_shell()
+        .child(page_header_bar(
+            t.t("ui.engine_title").to_string(),
+            t.t("downloads.subtitle").to_string(),
+            compact_button(
+                "dl-rescan",
+                t.t("ui.engine_rescan").to_string(),
+                Some("icons/refresh-cw.svg"),
+                ButtonVariant::Secondary,
+                theme,
+                move |_, cx| {
+                    e_rescan.update(cx, |this, cx| this.trigger_qemu_scan(cx));
+                },
+            ),
+            theme,
+        ))
         .when_some(app.capabilities.hypervisor_note.as_ref(), |this, note| {
             this.child(banner(
                 note.clone(),
@@ -306,26 +281,21 @@ pub fn render_downloads(
                 theme,
             ))
         })
-        .when_some(app.manifest_notice.as_ref(), |this, notice| {
-            let notice_icon = match notice.tone {
-                Tone::Success => "icons/check-circle.svg",
-                Tone::Warning | Tone::Danger => "icons/alert-triangle.svg",
-                _ => "icons/info.svg",
-            };
-            this.child(banner(
-                notice.message.clone(),
-                notice.tone,
-                notice_icon,
-                theme,
-            ))
-        })
+        .when_some(
+            app.manifest_notice
+                .as_ref()
+                .filter(|n| matches!(n.tone, Tone::Danger | Tone::Warning)),
+            |this, notice| {
+                this.child(banner(
+                    notice.message.clone(),
+                    notice.tone,
+                    "icons/alert-triangle.svg",
+                    theme,
+                ))
+            },
+        )
         .when_some(
             match &app.runtime_state {
-                RuntimeActionState::Succeeded(path) => Some((
-                    format!("{} {}", t.t("downloads.stage_installed"), path.display()),
-                    Tone::Success,
-                    "icons/check-circle.svg",
-                )),
                 RuntimeActionState::Failed(err) => {
                     Some((err.clone(), Tone::Warning, "icons/alert-triangle.svg"))
                 }
@@ -338,13 +308,13 @@ pub fn render_downloads(
                 .w_full()
                 .min_w_0()
                 .p(px(16.0))
-                .rounded(px(10.0))
+                .rounded(Tokens::RADIUS_LG)
                 .bg(theme.sidebar_bg)
                 .border_1()
                 .border_color(theme.border)
                 .flex()
                 .flex_col()
-                .gap(px(12.0))
+                .gap(Tokens::GAP_MD)
                 .child(
                     div()
                         .w_full()
@@ -352,21 +322,19 @@ pub fn render_downloads(
                         .flex()
                         .items_center()
                         .justify_between()
-                        .gap(px(16.0))
+                        .gap(Tokens::GAP_LG)
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
                                 .flex()
                                 .items_center()
-                                .gap(px(12.0))
+                                .gap(Tokens::GAP_MD)
                                 .child(
                                     div()
                                         .size(px(40.0))
-                                        .rounded(px(9.0))
-                                        .bg(theme.surface)
-                                        .border_1()
-                                        .border_color(theme.border)
+                                        .rounded(Tokens::RADIUS_MD)
+                                        .bg(theme.control_bg)
                                         .flex()
                                         .items_center()
                                         .justify_center()
@@ -379,28 +347,30 @@ pub fn render_downloads(
                                         .min_w_0()
                                         .flex()
                                         .flex_col()
-                                        .gap(px(3.0))
+                                        .gap(Tokens::GAP_XS)
                                         .child(
                                             div()
                                                 .min_w_0()
                                                 .flex()
                                                 .items_center()
-                                                .gap(px(8.0))
+                                                .gap(Tokens::GAP_SM)
                                                 .child(
                                                     div()
-                                                        .text_sm()
+                                                        .text_size(Tokens::TEXT_MD)
                                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                                         .text_color(theme.text_primary)
                                                         .min_w_0()
                                                         .truncate()
                                                         .child(hero_title),
                                                 )
-                                                .child(tag(hero_tag_label, hero_tag_tone, theme)),
+                                                .when_some(hero_tag, |el, (label, tone)| {
+                                                    el.child(tag(label, tone, theme))
+                                                }),
                                         )
                                         .child(
                                             div()
                                                 .min_w_0()
-                                                .text_xs()
+                                                .text_size(Tokens::TEXT_XS)
                                                 .text_color(theme.text_secondary)
                                                 .truncate()
                                                 .child(hero_subtitle),
@@ -420,13 +390,13 @@ pub fn render_downloads(
                                 .w_full()
                                 .flex()
                                 .flex_col()
-                                .gap(px(6.0))
+                                .gap(Tokens::GAP_SM)
                                 .pt(px(10.0))
                                 .border_t_1()
                                 .border_color(theme.border_subtle)
                                 .child(
                                     div()
-                                        .text_xs()
+                                        .text_size(Tokens::TEXT_SM)
                                         .font_weight(gpui::FontWeight::MEDIUM)
                                         .text_color(theme.text_primary)
                                         .child(stage_label),
@@ -444,9 +414,11 @@ pub fn render_downloads(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap(Tokens::GAP_SM)
                         .flex_shrink_0()
-                        .child(tag(detected_source_label, detected_source_tone, theme))
+                        .when_some(missing_source_tag, |el, (label, tone)| {
+                            el.child(tag(label, tone, theme))
+                        })
                         .when(has_manual_path, |el| {
                             el.child(compact_button(
                                 "dl-clear-manual-path",
@@ -526,72 +498,74 @@ pub fn render_downloads(
                     false,
                     theme,
                 ))
-                .child(disclosure_row(
-                    "dl-alt-install",
-                    t.t("ui.engine_alt_install_title").to_string(),
-                    t.t("ui.engine_alt_install_sub").to_string(),
-                    app.engine_alt_install_open,
-                    false,
-                    theme,
-                    move |_, cx| {
-                        e_toggle_alt.update(cx, |this, cx| this.toggle_engine_alt_install(cx));
-                    },
-                    inline_drawer(theme)
-                        .gap(px(8.0))
-                        .children(native_options.into_iter().map(|opt| {
-                            let e_copy = entity.clone();
-                            let cmd_owned = opt.command.to_string();
-                            div()
-                                .w_full()
-                                .min_w_0()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .gap(px(10.0))
-                                .px(px(12.0))
-                                .py(px(8.0))
-                                .rounded(Tokens::RADIUS_SM)
-                                .bg(theme.terminal_bg)
-                                .border_1()
-                                .border_color(theme.border_subtle)
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .flex()
-                                        .flex_col()
-                                        .gap(px(2.0))
-                                        .child(
-                                            div()
-                                                .text_size(px(10.5))
-                                                .font_weight(gpui::FontWeight::MEDIUM)
-                                                .text_color(theme.terminal_muted)
-                                                .child(opt.label),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(theme.terminal_fg)
-                                                .min_w_0()
-                                                .truncate()
-                                                .child(opt.command),
-                                        ),
-                                )
-                                .child(div().flex_shrink_0().child(compact_button(
-                                    opt.id,
-                                    t.t("ui.adv_copy").to_string(),
-                                    None,
-                                    ButtonVariant::Secondary,
-                                    theme,
-                                    move |_, cx| {
-                                        let cmd = cmd_owned.clone();
-                                        e_copy.update(cx, |this, cx| {
-                                            this.copy_downloads_command(cmd, cx);
-                                        });
-                                    },
-                                )))
-                        })),
-                ))
+                .when(found_inst.is_none(), |el| {
+                    el.child(disclosure_row(
+                        "dl-alt-install",
+                        t.t("ui.engine_alt_install_title").to_string(),
+                        t.t("ui.engine_alt_install_sub").to_string(),
+                        app.engine_alt_install_open,
+                        false,
+                        theme,
+                        move |_, cx| {
+                            e_toggle_alt.update(cx, |this, cx| this.toggle_engine_alt_install(cx));
+                        },
+                        inline_drawer(theme).gap(Tokens::GAP_SM).children(
+                            native_options.into_iter().map(|opt| {
+                                let e_copy = entity.clone();
+                                let cmd_owned = opt.command.to_string();
+                                div()
+                                    .w_full()
+                                    .min_w_0()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(Tokens::GAP_MD)
+                                    .px(px(12.0))
+                                    .py(px(8.0))
+                                    .rounded(Tokens::RADIUS_SM)
+                                    .bg(theme.terminal_bg)
+                                    .border_1()
+                                    .border_color(theme.border_subtle)
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(Tokens::GAP_2XS)
+                                            .child(
+                                                div()
+                                                    .text_size(Tokens::TEXT_XS)
+                                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                                    .text_color(theme.terminal_muted)
+                                                    .child(opt.label),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(Tokens::TEXT_XS)
+                                                    .text_color(theme.terminal_fg)
+                                                    .min_w_0()
+                                                    .truncate()
+                                                    .child(opt.command),
+                                            ),
+                                    )
+                                    .child(div().flex_shrink_0().child(compact_button(
+                                        opt.id,
+                                        t.t("ui.adv_copy").to_string(),
+                                        None,
+                                        ButtonVariant::Secondary,
+                                        theme,
+                                        move |_, cx| {
+                                            let cmd = cmd_owned.clone();
+                                            e_copy.update(cx, |this, cx| {
+                                                this.copy_downloads_command(cmd, cx);
+                                            });
+                                        },
+                                    )))
+                            }),
+                        ),
+                    ))
+                })
                 .child(disclosure_row(
                     "dl-tech-details",
                     t.t("ui.engine_tech_details_title").to_string(),
@@ -603,7 +577,7 @@ pub fn render_downloads(
                         e_toggle_tech.update(cx, |this, cx| this.toggle_engine_tech_details(cx));
                     },
                     inline_drawer(theme)
-                        .gap(px(4.0))
+                        .gap(Tokens::GAP_XS)
                         .when_some(found_inst.clone(), |el, inst| {
                             el.child(kv_line(
                                 t.t("ui.engine_path_root").to_string(),
@@ -684,7 +658,7 @@ pub fn render_downloads(
                                 .flex()
                                 .items_center()
                                 .justify_end()
-                                .gap(px(8.0))
+                                .gap(Tokens::GAP_SM)
                                 .pt(px(8.0))
                                 .mt(px(4.0))
                                 .border_t_1()
@@ -742,7 +716,7 @@ fn format_stage(stage: &RuntimeInstallStage, t: &crate::i18n::Translator) -> (St
                     let frac = (*downloaded_bytes as f32 / *total as f32).clamp(0.0, 1.0);
                     (
                         format!(
-                            "{} ({:.1} / {:.1} MiB · {:.0}%)",
+                            "{} ({:.1} / {:.1} MB · {:.0}%)",
                             t.t("downloads.stage_downloading"),
                             dl_mib,
                             total_mib,
@@ -752,7 +726,7 @@ fn format_stage(stage: &RuntimeInstallStage, t: &crate::i18n::Translator) -> (St
                     )
                 }
                 _ => (
-                    format!("{} ({:.1} MiB)", t.t("downloads.stage_downloading"), dl_mib),
+                    format!("{} ({:.1} MB)", t.t("downloads.stage_downloading"), dl_mib),
                     None,
                 ),
             }

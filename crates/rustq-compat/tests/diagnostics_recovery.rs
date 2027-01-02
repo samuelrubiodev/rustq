@@ -56,6 +56,7 @@ fn base_win11_vm() -> VmSpec {
         guest_os: GuestOsProfile::Windows11,
         guest_resolution: Resolution::new(1920, 1080),
         auto_guest_resolution: true,
+        clipboard_sharing: true,
         disk_size_gib: 64,
     }
 }
@@ -96,6 +97,7 @@ fn base_launch_plan(accel: AcceleratorKind, cpu_model: &str, whpx_irqchip_off: b
             usb_controller: true,
             usb_tablet: true,
             usb_kbd: true,
+            clipboard_vdagent: false,
         },
         cpu_cores: 4,
         memory_mib: 4096,
@@ -203,6 +205,7 @@ fn qemu_win11_standard() -> QemuFacts {
             },
         ],
         swtpm: None,
+        has_chardev_qemu_vdagent: false,
         completeness: ProbeCompleteness::Complete,
     }
 }
@@ -855,4 +858,64 @@ fn r10_recovery_lifecycle_commit_revert_and_manual_override() {
 
     assert!(session.record_outcome(AttemptOutcome::Succeeded));
     assert_eq!(session.commit_spec(), Some(&manual.spec));
+}
+
+#[test]
+fn disk_write_lock_confirmed_and_sanitized() {
+    let engine = DefaultCompatEngine::new();
+    let plan = base_launch_plan(AcceleratorKind::Kvm, "Westmere", false);
+    let snapshot = ExecutionSnapshot {
+        plan: &plan,
+        exit_code: Some(1),
+        elapsed_secs: 1,
+        qmp_state: None,
+        stderr_lines: vec![
+            r#"qemu-system-x86_64: -drive file=/home/alice/.local/share/RustQ/machines/mint/disk.qcow2,format=qcow2,if=virtio: Failed to get "write" lock"#.to_string(),
+            "Is another process using the image [/home/alice/.local/share/RustQ/machines/mint/disk.qcow2]?".to_string(),
+        ],
+        stdout_lines: Vec::new(),
+    };
+
+    let report = engine.diagnose(&snapshot);
+    assert_eq!(report.overall_certainty, CauseCertainty::Confirmed);
+
+    let cause = report
+        .causes
+        .iter()
+        .find(|c| c.rule_id == "KB-010")
+        .expect("KB-010 must match disk write lock failure");
+    assert_eq!(cause.certainty, CauseCertainty::Confirmed);
+    assert_eq!(cause.summary_key, "compat.diag.kb010.disk_write_lock");
+    assert!(cause.suggested_mutations.is_empty());
+    assert!(!cause.evidence.is_empty());
+
+    for item in &cause.evidence {
+        match item {
+            DiagnosticEvidence::FatalStderr { matched_line, .. }
+            | DiagnosticEvidence::StderrMatch { matched_line, .. }
+            | DiagnosticEvidence::StdoutMatch { matched_line, .. } => {
+                assert!(
+                    matched_line.contains("/home/<USER>/"),
+                    "expected anonymized path in evidence line: {matched_line}"
+                );
+                assert!(
+                    !matched_line.contains("/home/alice"),
+                    "unexpected raw username in evidence line: {matched_line}"
+                );
+            }
+            DiagnosticEvidence::BootStall { .. } | DiagnosticEvidence::ExitCode { .. } => {}
+        }
+    }
+
+    assert!(!report.sanitized_log_excerpt.is_empty());
+    for line in &report.sanitized_log_excerpt {
+        assert!(
+            line.contains("/home/<USER>/"),
+            "expected anonymized path in sanitized excerpt: {line}"
+        );
+        assert!(
+            !line.contains("/home/alice"),
+            "unexpected raw username in sanitized excerpt: {line}"
+        );
+    }
 }

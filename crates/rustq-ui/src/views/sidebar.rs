@@ -5,6 +5,7 @@ use crate::app::{EngineScanState, RustQApp};
 use crate::components::{icon, os_thumbnail};
 use crate::theme::{ThemePalette, Tokens};
 use crate::views::NavRoute;
+use crate::views::resources::format_iso_download_badge;
 
 #[allow(clippy::too_many_arguments)]
 fn sidebar_nav_link(
@@ -54,7 +55,7 @@ fn sidebar_nav_link(
         .w_full()
         .px(px(10.0))
         .py(px(7.0))
-        .rounded(px(7.0))
+        .rounded(Tokens::RADIUS_SM)
         .bg(bg)
         .border_1()
         .border_color(border)
@@ -62,8 +63,8 @@ fn sidebar_nav_link(
         .flex()
         .items_center()
         .justify_between()
-        .gap(px(8.0))
-        .text_size(px(12.5))
+        .gap(Tokens::GAP_SM)
+        .text_size(Tokens::TEXT_SM)
         .font_weight(if active {
             gpui::FontWeight::MEDIUM
         } else {
@@ -78,7 +79,7 @@ fn sidebar_nav_link(
                 .min_w_0()
                 .flex()
                 .items_center()
-                .gap(px(9.0))
+                .gap(Tokens::GAP_SM)
                 .child(icon(icon_path, px(14.0), icon_fg))
                 .child(div().flex_1().min_w_0().truncate().child(label)),
         )
@@ -88,39 +89,65 @@ fn sidebar_nav_link(
         }))
 }
 
+fn resources_status_indicator(app: &RustQApp, theme: &ThemePalette) -> Option<AnyElement> {
+    match app.iso_active_downloads.as_slice() {
+        [single] => {
+            return Some(
+                div()
+                    .flex_shrink_0()
+                    .text_size(Tokens::TEXT_XS)
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(theme.accent)
+                    .child(format_iso_download_badge(&single.stage))
+                    .into_any_element(),
+            );
+        }
+        many if !many.is_empty() => {
+            return Some(
+                div()
+                    .flex_shrink_0()
+                    .text_size(Tokens::TEXT_XS)
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(theme.accent)
+                    .child(many.len().to_string())
+                    .into_any_element(),
+            );
+        }
+        _ => {}
+    }
+    let count = app.available_iso_count();
+    if count > 0 {
+        return Some(
+            div()
+                .flex_shrink_0()
+                .text_size(Tokens::TEXT_XS)
+                .text_color(theme.text_muted)
+                .child(count.to_string())
+                .into_any_element(),
+        );
+    }
+    None
+}
+
 fn engine_status_indicator(app: &RustQApp, theme: &ThemePalette) -> AnyElement {
     let t = &app.translator;
     match &app.engine_state {
         EngineScanState::Completed(QemuDetectionReport::Found(inst)) => {
             let version = inst.version.trim_start_matches("QEMU ").trim().to_string();
             div()
-                .flex()
-                .items_center()
-                .gap(px(5.0))
                 .max_w(px(72.0))
                 .min_w_0()
                 .flex_shrink_0()
-                .child(
-                    div()
-                        .size(px(6.0))
-                        .rounded(Tokens::RADIUS_PILL)
-                        .bg(theme.success)
-                        .flex_shrink_0(),
-                )
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .text_color(theme.text_muted)
-                        .min_w_0()
-                        .truncate()
-                        .child(version),
-                )
+                .text_size(Tokens::TEXT_XS)
+                .text_color(theme.text_muted)
+                .truncate()
+                .child(version)
                 .into_any_element()
         }
         EngineScanState::Completed(QemuDetectionReport::Missing { .. }) => div()
             .flex()
             .items_center()
-            .gap(px(5.0))
+            .gap(Tokens::GAP_XS)
             .flex_shrink_0()
             .child(
                 div()
@@ -131,14 +158,14 @@ fn engine_status_indicator(app: &RustQApp, theme: &ThemePalette) -> AnyElement {
             )
             .child(
                 div()
-                    .text_size(px(11.0))
+                    .text_size(Tokens::TEXT_XS)
                     .text_color(theme.text_muted)
                     .child(t.t("ui.engine_missing_short").to_string()),
             )
             .into_any_element(),
         EngineScanState::Scanning => div()
             .flex_shrink_0()
-            .text_size(px(11.0))
+            .text_size(Tokens::TEXT_XS)
             .text_color(theme.text_muted)
             .child(t.t("ui.engine_scanning_short").to_string())
             .into_any_element(),
@@ -147,7 +174,7 @@ fn engine_status_indicator(app: &RustQApp, theme: &ThemePalette) -> AnyElement {
 
 /// Unified 252px floating inset sidebar matching `proto-design`:
 /// Brand header + theme toggle, VM search, scrollable VM list with 56×36 OS thumbnails,
-/// hairline divider, secondary navigation (`+ Nueva máquina`, `Descargas e ISOs`, `Ajustes`),
+/// hairline divider, secondary navigation (`+ Nueva máquina`, `Motor QEMU`, `Ajustes`),
 /// and bottom `Simple | Avanzado` segmented mode switch.
 pub fn render_sidebar(
     app: &RustQApp,
@@ -192,7 +219,7 @@ pub fn render_sidebar(
         .flex_shrink_0()
         .relative()
         .overflow_hidden()
-        .rounded(Tokens::RADIUS_SIDEBAR)
+        .rounded(Tokens::RADIUS_LG)
         .bg(theme.sidebar_bg)
         .border_1()
         .border_color(theme.border)
@@ -201,7 +228,7 @@ pub fn render_sidebar(
         .px(px(12.0))
         .flex()
         .flex_col()
-        .gap(px(12.0))
+        .gap(Tokens::GAP_MD)
         // 1px top specular highlight
         .child(
             div()
@@ -253,13 +280,13 @@ pub fn render_sidebar(
                 .h(px(32.0))
                 .flex_shrink_0()
                 .px(px(10.0))
-                .rounded(Tokens::RADIUS_CONTROL)
+                .rounded(Tokens::RADIUS_SM)
                 .bg(search_bg)
                 .border_1()
                 .border_color(theme.border)
                 .flex()
                 .items_center()
-                .gap(px(8.0))
+                .gap(Tokens::GAP_SM)
                 .child(icon("icons/search.svg", px(13.5), theme.text_muted))
                 .child(
                     div()
@@ -277,13 +304,13 @@ pub fn render_sidebar(
                 .overflow_y_scroll()
                 .flex()
                 .flex_col()
-                .gap(px(4.0))
+                .gap(Tokens::GAP_XS)
                 .when(filtered_vms.is_empty(), |el| {
                     el.child(
                         div()
                             .px(px(8.0))
                             .py(px(14.0))
-                            .text_size(px(12.0))
+                            .text_size(Tokens::TEXT_SM)
                             .text_color(theme.text_muted)
                             .child(if app.machines.is_empty() {
                                 t.t("dashboard.empty_title").to_string()
@@ -298,16 +325,26 @@ pub fn render_sidebar(
                         && app.selected_vm_id.as_deref() == Some(vm.id.as_str());
                     let is_running = app.running_vm_ids.contains(&vm.id);
                     let is_paused = app.paused_vm_ids.contains(&vm.id);
+                    let has_error =
+                        !is_running && !is_paused && app.vm_diagnoses.contains_key(&vm.id);
 
                     let (dot_color, status_text) = if is_paused {
-                        (theme.warning, t.t("dashboard.status_paused").to_string())
-                    } else if is_running {
-                        (theme.success, t.t("dashboard.status_running").to_string())
-                    } else {
                         (
-                            theme.text_muted.opacity(0.6),
+                            Some(theme.warning),
+                            t.t("dashboard.status_paused").to_string(),
+                        )
+                    } else if is_running {
+                        (
+                            Some(theme.success),
+                            t.t("dashboard.status_running").to_string(),
+                        )
+                    } else if has_error {
+                        (
+                            Some(theme.danger),
                             t.t("dashboard.status_stopped").to_string(),
                         )
+                    } else {
+                        (None, t.t("dashboard.status_stopped").to_string())
                     };
 
                     let row_bg = if is_selected {
@@ -336,7 +373,7 @@ pub fn render_sidebar(
                         .w_full()
                         .px(px(10.0))
                         .py(px(9.0))
-                        .rounded(Tokens::RADIUS_PANEL)
+                        .rounded(Tokens::RADIUS_SM)
                         .bg(row_bg)
                         .border_1()
                         .border_color(row_border)
@@ -344,7 +381,7 @@ pub fn render_sidebar(
                         .flex()
                         .items_center()
                         .justify_between()
-                        .gap(px(12.0))
+                        .gap(Tokens::GAP_MD)
                         .cursor_pointer()
                         .hover(move |s| s.bg(row_hover))
                         .child(
@@ -353,10 +390,10 @@ pub fn render_sidebar(
                                 .min_w_0()
                                 .flex()
                                 .flex_col()
-                                .gap(px(3.0))
+                                .gap(Tokens::GAP_XS)
                                 .child(
                                     div()
-                                        .text_size(px(13.5))
+                                        .text_size(Tokens::TEXT_SM)
                                         .font_weight(gpui::FontWeight::MEDIUM)
                                         .text_color(theme.text_primary)
                                         .truncate()
@@ -367,17 +404,19 @@ pub fn render_sidebar(
                                     div()
                                         .flex()
                                         .items_center()
-                                        .gap(px(6.0))
+                                        .gap(Tokens::GAP_SM)
+                                        .when_some(dot_color, |row, color| {
+                                            row.child(
+                                                div()
+                                                    .size(px(6.0))
+                                                    .rounded(Tokens::RADIUS_PILL)
+                                                    .bg(color)
+                                                    .flex_shrink_0(),
+                                            )
+                                        })
                                         .child(
                                             div()
-                                                .size(px(6.0))
-                                                .rounded(Tokens::RADIUS_PILL)
-                                                .bg(dot_color)
-                                                .flex_shrink_0(),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(px(11.5))
+                                                .text_size(Tokens::TEXT_XS)
                                                 .text_color(theme.text_muted)
                                                 .truncate()
                                                 .min_w_0()
@@ -411,7 +450,7 @@ pub fn render_sidebar(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(2.0))
+                .gap(Tokens::GAP_2XS)
                 .flex_shrink_0()
                 .child(sidebar_nav_link(
                     "sb-nav-create",
@@ -421,6 +460,16 @@ pub fn render_sidebar(
                     None,
                     theme,
                     NavRoute::CreateVm,
+                    cx,
+                ))
+                .child(sidebar_nav_link(
+                    "sb-nav-resources",
+                    "icons/disc.svg",
+                    t.t("nav.resources").to_string(),
+                    app.route == NavRoute::Resources,
+                    resources_status_indicator(app, theme),
+                    theme,
+                    NavRoute::Resources,
                     cx,
                 ))
                 .child(sidebar_nav_link(
@@ -449,13 +498,13 @@ pub fn render_sidebar(
             div()
                 .flex_shrink_0()
                 .p(px(3.0))
-                .rounded(px(9.0))
+                .rounded(Tokens::RADIUS_MD)
                 .bg(theme.control_bg)
                 .border_1()
                 .border_color(theme.border_subtle)
                 .flex()
                 .items_center()
-                .gap(px(2.0))
+                .gap(Tokens::GAP_2XS)
                 .child(mode_seg_button(
                     "mode-seg-simple",
                     t.t("mode.simple").to_string(),
@@ -526,7 +575,7 @@ fn mode_seg_button(
         .flex()
         .items_center()
         .justify_center()
-        .text_size(px(12.0))
+        .text_size(Tokens::TEXT_SM)
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(fg)
         .cursor_pointer()

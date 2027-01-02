@@ -48,10 +48,10 @@ pub fn render_storage_tab(
         let pct = (ratio * 100.0).round() as u32;
         let actual_label = if info.actual_size_bytes < 100 * 1024 * 1024 {
             let actual_mib = info.actual_size_bytes as f64 / (1024.0 * 1024.0);
-            format!("{actual_mib:.1} MiB")
+            format!("{actual_mib:.1} MB")
         } else {
             let actual_gib = info.actual_size_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
-            format!("{actual_gib:.2} GiB")
+            format!("{actual_gib:.2} GB")
         };
         let fill = if info.actual_size_bytes == 0 {
             0.0
@@ -59,11 +59,11 @@ pub fn render_storage_tab(
             ratio.max(0.015)
         };
         (
-            format!("{actual_label} / {:.0} GiB ({pct}%)", virtual_gib.round()),
+            format!("{actual_label} / {:.0} GB ({pct}%)", virtual_gib.round()),
             fill,
         )
     } else {
-        (format!("— / {} GiB", vm.disk_size_gib), 0.0)
+        (format!("— / {} GB", vm.disk_size_gib), 0.0)
     };
 
     let disk_path_str = vm.disk_path.display().to_string();
@@ -73,12 +73,11 @@ pub fn render_storage_tab(
 
     div()
         .w_full()
-        .max_w(px(760.0))
-        .p(px(4.0))
-        .pb(px(24.0))
+        .p(Tokens::GAP_XS)
+        .pb(Tokens::PAGE_PAD_Y)
         .flex()
         .flex_col()
-        .gap(px(18.0))
+        .gap(Tokens::GAP_LG)
         .when(is_running, |el| {
             el.child(banner(
                 t.t("dashboard.edit_running_warning").to_string(),
@@ -99,7 +98,7 @@ pub fn render_storage_tab(
         .child(
             div()
                 .w_full()
-                .rounded(px(10.0))
+                .rounded(Tokens::RADIUS_LG)
                 .bg(theme.sidebar_bg)
                 .border_1()
                 .border_color(theme.border)
@@ -110,27 +109,25 @@ pub fn render_storage_tab(
                         .p(px(16.0))
                         .flex()
                         .flex_col()
-                        .gap(px(12.0))
+                        .gap(Tokens::GAP_MD)
                         .child(
                             div()
                                 .flex()
                                 .items_center()
                                 .justify_between()
-                                .gap(px(12.0))
+                                .gap(Tokens::GAP_MD)
                                 .child(
                                     div()
                                         .flex()
                                         .items_center()
-                                        .gap(px(12.0))
+                                        .gap(Tokens::GAP_MD)
                                         .flex_1()
                                         .min_w_0()
                                         .child(
                                             div()
                                                 .size(px(34.0))
-                                                .rounded(Tokens::RADIUS_CONTROL)
-                                                .bg(theme.surface)
-                                                .border_1()
-                                                .border_color(theme.border)
+                                                .rounded(Tokens::RADIUS_MD)
+                                                .bg(theme.control_bg)
                                                 .flex()
                                                 .items_center()
                                                 .justify_center()
@@ -138,25 +135,25 @@ pub fn render_storage_tab(
                                                 .child(icon(
                                                     "icons/hard-drive.svg",
                                                     px(16.0),
-                                                    theme.accent,
+                                                    theme.text_secondary,
                                                 )),
                                         )
                                         .child(
                                             div()
                                                 .flex()
                                                 .flex_col()
-                                                .gap(px(2.0))
+                                                .gap(Tokens::GAP_2XS)
                                                 .flex_1()
                                                 .min_w_0()
                                                 .child(
                                                     div()
                                                         .flex()
                                                         .items_center()
-                                                        .gap(px(8.0))
+                                                        .gap(Tokens::GAP_SM)
                                                         .min_w_0()
                                                         .child(
                                                             div()
-                                                                .text_size(px(13.5))
+                                                                .text_size(Tokens::TEXT_SM)
                                                                 .font_weight(FontWeight::SEMIBOLD)
                                                                 .text_color(theme.text_primary)
                                                                 .child(
@@ -172,7 +169,7 @@ pub fn render_storage_tab(
                                                 )
                                                 .child(
                                                     div()
-                                                        .text_xs()
+                                                        .text_size(Tokens::TEXT_XS)
                                                         .text_color(theme.text_secondary)
                                                         .min_w_0()
                                                         .truncate()
@@ -184,7 +181,7 @@ pub fn render_storage_tab(
                                     div()
                                         .flex()
                                         .items_center()
-                                        .gap(px(6.0))
+                                        .gap(Tokens::GAP_SM)
                                         .flex_shrink_0()
                                         .when(!is_running, |row| {
                                             row.child(compact_button(
@@ -233,9 +230,9 @@ pub fn render_storage_tab(
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap(px(6.0))
+                                    .gap(Tokens::GAP_SM)
                                     .min_w_0()
-                                    .text_size(px(11.0))
+                                    .text_size(Tokens::TEXT_XS)
                                     .text_color(theme.text_muted)
                                     .child(
                                         div()
@@ -250,12 +247,12 @@ pub fn render_storage_tab(
                                 .flex()
                                 .items_center()
                                 .justify_between()
-                                .gap(px(10.0))
+                                .gap(Tokens::GAP_MD)
                                 .child(
                                     div()
                                         .flex_1()
                                         .min_w_0()
-                                        .text_size(px(11.0))
+                                        .text_size(Tokens::TEXT_XS)
                                         .text_color(theme.text_muted)
                                         .truncate()
                                         .child(disk_path_str),
@@ -264,7 +261,7 @@ pub fn render_storage_tab(
                                     div()
                                         .flex()
                                         .items_center()
-                                        .gap(px(4.0))
+                                        .gap(Tokens::GAP_XS)
                                         .flex_shrink_0()
                                         .child(compact_button(
                                             "storage-open-folder",
@@ -303,24 +300,24 @@ pub fn render_storage_tab(
                                 .flex()
                                 .items_center()
                                 .justify_between()
-                                .gap(px(12.0))
+                                .gap(Tokens::GAP_MD)
                                 .child(
                                     div()
                                         .flex()
                                         .flex_col()
-                                        .gap(px(2.0))
+                                        .gap(Tokens::GAP_2XS)
                                         .flex_1()
                                         .min_w_0()
                                         .child(
                                             div()
-                                                .text_xs()
+                                                .text_size(Tokens::TEXT_SM)
                                                 .font_weight(FontWeight::MEDIUM)
                                                 .text_color(theme.text_primary)
                                                 .child(t.t("ui.storage_expand_label").to_string()),
                                         )
                                         .child(
                                             div()
-                                                .text_size(px(11.0))
+                                                .text_size(Tokens::TEXT_XS)
                                                 .text_color(theme.text_muted)
                                                 .child(
                                                     t.t("dashboard.resize_guest_warning")
@@ -332,7 +329,7 @@ pub fn render_storage_tab(
                                     div()
                                         .flex()
                                         .items_center()
-                                        .gap(px(8.0))
+                                        .gap(Tokens::GAP_SM)
                                         .flex_shrink_0()
                                         .child(
                                             div().w(px(96.0)).child(app.resize_disk_input.clone()),
@@ -367,13 +364,13 @@ pub fn render_storage_tab(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(8.0))
+                .gap(Tokens::GAP_SM)
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .justify_between()
-                        .gap(px(10.0))
+                        .gap(Tokens::GAP_MD)
                         .child(section_kicker(
                             t.t("ui.storage_secondary_kicker").to_string(),
                             theme,
@@ -405,10 +402,10 @@ pub fn render_storage_tab(
                                         .flex()
                                         .items_center()
                                         .justify_between()
-                                        .gap(px(12.0))
+                                        .gap(Tokens::GAP_MD)
                                         .child(
                                             div()
-                                                .text_xs()
+                                                .text_size(Tokens::TEXT_SM)
                                                 .font_weight(FontWeight::MEDIUM)
                                                 .text_color(theme.text_primary)
                                                 .child(t.t("ui.storage_add_disk_size").to_string()),
@@ -417,7 +414,7 @@ pub fn render_storage_tab(
                                             div()
                                                 .flex()
                                                 .items_center()
-                                                .gap(px(8.0))
+                                                .gap(Tokens::GAP_SM)
                                                 .flex_shrink_0()
                                                 .child(
                                                     div()
@@ -452,12 +449,13 @@ pub fn render_storage_tab(
                             div()
                                 .px(px(16.0))
                                 .py(px(12.0))
-                                .text_xs()
+                                .text_size(Tokens::TEXT_SM)
                                 .text_color(theme.text_muted)
                                 .child(t.t("ui.storage_no_secondary").to_string())
                                 .into_any_element()
                         } else {
                             let count = vm.extra_disks.len();
+                            let row_hover = theme.surface_hover;
                             div()
                                 .flex()
                                 .flex_col()
@@ -472,18 +470,19 @@ pub fn render_storage_tab(
                                     div()
                                         .px(px(16.0))
                                         .py(px(10.0))
+                                        .hover(move |s| s.bg(row_hover))
                                         .when(!is_last, |row| {
                                             row.border_b_1().border_color(theme.border_subtle)
                                         })
                                         .flex()
                                         .items_center()
                                         .justify_between()
-                                        .gap(px(12.0))
+                                        .gap(Tokens::GAP_MD)
                                         .child(
                                             div()
                                                 .flex()
                                                 .items_center()
-                                                .gap(px(8.0))
+                                                .gap(Tokens::GAP_SM)
                                                 .flex_1()
                                                 .min_w_0()
                                                 .child(icon(
@@ -493,7 +492,7 @@ pub fn render_storage_tab(
                                                 ))
                                                 .child(
                                                     div()
-                                                        .text_xs()
+                                                        .text_size(Tokens::TEXT_SM)
                                                         .font_weight(FontWeight::MEDIUM)
                                                         .text_color(theme.text_primary)
                                                         .min_w_0()
@@ -502,7 +501,7 @@ pub fn render_storage_tab(
                                                 )
                                                 .child(tag(
                                                     format!(
-                                                        "{} GiB · {}",
+                                                        "{} GB · {}",
                                                         extra.size_gib,
                                                         extra.format.as_str()
                                                     ),
@@ -534,7 +533,7 @@ pub fn render_storage_tab(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(8.0))
+                .gap(Tokens::GAP_SM)
                 .child(section_kicker(
                     t.t("ui.storage_optical_kicker").to_string(),
                     theme,
@@ -547,19 +546,19 @@ pub fn render_storage_tab(
                             .flex()
                             .items_center()
                             .justify_between()
-                            .gap(px(12.0))
+                            .gap(Tokens::GAP_MD)
                             .child(
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap(px(10.0))
+                                    .gap(Tokens::GAP_MD)
                                     .flex_1()
                                     .min_w_0()
                                     .child(icon(
                                         "icons/disc.svg",
                                         px(15.0),
                                         if iso_mounted {
-                                            theme.accent
+                                            theme.text_secondary
                                         } else {
                                             theme.text_muted
                                         },
@@ -568,43 +567,19 @@ pub fn render_storage_tab(
                                         div()
                                             .flex()
                                             .flex_col()
-                                            .gap(px(2.0))
+                                            .gap(Tokens::GAP_2XS)
                                             .flex_1()
                                             .min_w_0()
                                             .child(
                                                 div()
-                                                    .flex()
-                                                    .items_center()
-                                                    .gap(px(8.0))
+                                                    .text_size(Tokens::TEXT_SM)
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(theme.text_primary)
                                                     .min_w_0()
-                                                    .child(
-                                                        div()
-                                                            .text_size(px(13.0))
-                                                            .font_weight(FontWeight::MEDIUM)
-                                                            .text_color(theme.text_primary)
-                                                            .min_w_0()
-                                                            .truncate()
-                                                            .child(iso_file_name.unwrap_or_else(
-                                                                || {
-                                                                    t.t("ui.storage_iso_empty")
-                                                                        .to_string()
-                                                                },
-                                                            )),
-                                                    )
-                                                    .when(iso_mounted, |row| {
-                                                        row.child(tag(
-                                                            t.t("ui.storage_iso_mounted")
-                                                                .to_string(),
-                                                            TagTone::Success,
-                                                            theme,
-                                                        ))
-                                                    }),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_size(px(11.5))
-                                                    .text_color(theme.text_muted)
-                                                    .child(t.t("ui.storage_iso_image").to_string()),
+                                                    .truncate()
+                                                    .child(iso_file_name.unwrap_or_else(|| {
+                                                        t.t("ui.storage_iso_empty").to_string()
+                                                    })),
                                             ),
                                     ),
                             )
@@ -613,7 +588,7 @@ pub fn render_storage_tab(
                                     div()
                                         .flex()
                                         .items_center()
-                                        .gap(px(6.0))
+                                        .gap(Tokens::GAP_SM)
                                         .flex_shrink_0()
                                         .when(iso_mounted, |btns| {
                                             btns.child(compact_button(
@@ -645,7 +620,7 @@ pub fn render_storage_tab(
                                         .when(iso_dirty, |btns| {
                                             btns.child(compact_button(
                                                 "storage-save-iso",
-                                                t.t("ui.adv_apply").to_string(),
+                                                t.t("ui.storage_save_iso").to_string(),
                                                 Some("icons/check.svg"),
                                                 ButtonVariant::SoftAccent,
                                                 theme,
@@ -673,12 +648,11 @@ pub fn render_snapshots_tab(
 
     div()
         .w_full()
-        .max_w(px(760.0))
-        .p(px(4.0))
-        .pb(px(24.0))
+        .p(Tokens::GAP_XS)
+        .pb(Tokens::PAGE_PAD_Y)
         .flex()
         .flex_col()
-        .gap(px(14.0))
+        .gap(Tokens::GAP_MD)
         .when(!is_qcow2, |el| {
             el.child(banner(
                 t.t("dashboard.snapshots_raw_warning").to_string(),
@@ -709,12 +683,12 @@ pub fn render_snapshots_tab(
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(12.0))
+                .gap(Tokens::GAP_MD)
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap(Tokens::GAP_SM)
                         .child(section_kicker(
                             t.t("ui.snapshots_kicker").to_string(),
                             theme,
@@ -725,7 +699,7 @@ pub fn render_snapshots_tab(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(6.0))
+                        .gap(Tokens::GAP_SM)
                         .flex_shrink_0()
                         .when(can_mutate, |row| {
                             row.child(compact_button(
@@ -763,7 +737,7 @@ pub fn render_snapshots_tab(
                                 .w_full()
                                 .flex()
                                 .items_center()
-                                .gap(px(8.0))
+                                .gap(Tokens::GAP_SM)
                                 .child(
                                     div()
                                         .flex_1()
@@ -793,23 +767,30 @@ pub fn render_snapshots_tab(
                         ),
                     )
                 })
-                .child(if app.selected_snapshots.is_empty() {
-                    div()
-                        .px(px(16.0))
-                        .py(px(16.0))
-                        .text_xs()
-                        .text_color(theme.text_muted)
-                        .child(t.t("ui.snapshots_empty").to_string())
-                        .into_any_element()
-                } else {
-                    div()
-                        .flex()
-                        .flex_col()
-                        .children(
-                            app.selected_snapshots
-                                .iter()
-                                .enumerate()
-                                .map(|(idx, snap)| {
+                .child(
+                    if app.selected_snapshots.is_empty() && app.storage_inspect_busy {
+                        div()
+                            .px(px(16.0))
+                            .py(px(16.0))
+                            .text_size(Tokens::TEXT_SM)
+                            .text_color(theme.text_muted)
+                            .child(t.t("ui.snapshots_loading").to_string())
+                            .into_any_element()
+                    } else if app.selected_snapshots.is_empty() {
+                        div()
+                            .px(px(16.0))
+                            .py(px(16.0))
+                            .text_size(Tokens::TEXT_SM)
+                            .text_color(theme.text_muted)
+                            .child(t.t("ui.snapshots_empty").to_string())
+                            .into_any_element()
+                    } else {
+                        let row_hover = theme.surface_hover;
+                        div()
+                            .flex()
+                            .flex_col()
+                            .children(app.selected_snapshots.iter().enumerate().map(
+                                |(idx, snap)| {
                                     let tag_restore = snap.tag.clone();
                                     let tag_delete = snap.tag.clone();
                                     let is_latest = idx + 1 == snap_count;
@@ -817,18 +798,19 @@ pub fn render_snapshots_tab(
                                     div()
                                         .px(px(16.0))
                                         .py(px(11.0))
+                                        .hover(move |s| s.bg(row_hover))
                                         .when(!is_last, |row| {
                                             row.border_b_1().border_color(theme.border_subtle)
                                         })
                                         .flex()
                                         .items_center()
                                         .justify_between()
-                                        .gap(px(12.0))
+                                        .gap(Tokens::GAP_MD)
                                         .child(
                                             div()
                                                 .flex()
                                                 .items_center()
-                                                .gap(px(12.0))
+                                                .gap(Tokens::GAP_MD)
                                                 .flex_1()
                                                 .min_w_0()
                                                 // 8x8 timeline dot (filled accent for latest, hollow for older)
@@ -850,18 +832,18 @@ pub fn render_snapshots_tab(
                                                     div()
                                                         .flex()
                                                         .flex_col()
-                                                        .gap(px(2.0))
+                                                        .gap(Tokens::GAP_2XS)
                                                         .flex_1()
                                                         .min_w_0()
                                                         .child(
                                                             div()
                                                                 .flex()
                                                                 .items_center()
-                                                                .gap(px(8.0))
+                                                                .gap(Tokens::GAP_SM)
                                                                 .min_w_0()
                                                                 .child(
                                                                     div()
-                                                                        .text_xs()
+                                                                        .text_size(Tokens::TEXT_SM)
                                                                         .font_weight(
                                                                             FontWeight::SEMIBOLD,
                                                                         )
@@ -883,59 +865,74 @@ pub fn render_snapshots_tab(
                                                         )
                                                         .child(
                                                             div()
-                                                                .text_size(px(11.0))
+                                                                .text_size(Tokens::TEXT_XS)
                                                                 .text_color(theme.text_muted)
                                                                 .min_w_0()
                                                                 .truncate()
-                                                                .child(format!(
-                                                                    "{} · {}",
-                                                                    snap.date, snap.vm_size
-                                                                )),
+                                                                .child(snap.date.clone()),
                                                         ),
                                                 ),
                                         )
-                                        .when(can_mutate, |row| {
-                                            row.child(
-                                                div()
-                                                    .flex()
-                                                    .items_center()
-                                                    .gap(px(6.0))
-                                                    .flex_shrink_0()
-                                                    .child(compact_button(
-                                                        SharedString::from(format!(
-                                                            "snap-restore-{idx}"
-                                                        )),
-                                                        t.t("ui.snapshots_restore").to_string(),
-                                                        Some("icons/refresh-cw.svg"),
-                                                        ButtonVariant::Secondary,
-                                                        theme,
-                                                        on_app(cx, move |this, cx| {
-                                                            this.restore_snapshot(
-                                                                tag_restore.clone(),
-                                                                cx,
-                                                            );
-                                                        }),
-                                                    ))
-                                                    .child(compact_button(
-                                                        SharedString::from(format!(
-                                                            "snap-delete-{idx}"
-                                                        )),
-                                                        t.t("ui.snapshots_delete").to_string(),
-                                                        Some("icons/trash.svg"),
-                                                        ButtonVariant::DangerGhost,
-                                                        theme,
-                                                        on_app(cx, move |this, cx| {
-                                                            this.delete_snapshot(
-                                                                tag_delete.clone(),
-                                                                cx,
-                                                            );
-                                                        }),
-                                                    )),
-                                            )
-                                        })
-                                }),
-                        )
-                        .into_any_element()
-                }),
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(Tokens::GAP_MD)
+                                                .flex_shrink_0()
+                                                .child(
+                                                    div()
+                                                        .text_size(Tokens::TEXT_XS)
+                                                        .text_color(theme.text_muted)
+                                                        .text_right()
+                                                        .min_w(px(56.0))
+                                                        .child(snap.vm_size.clone()),
+                                                )
+                                                .when(can_mutate, |row| {
+                                                    row.child(
+                                                        div()
+                                                            .flex()
+                                                            .items_center()
+                                                            .gap(Tokens::GAP_SM)
+                                                            .flex_shrink_0()
+                                                            .child(compact_button(
+                                                                SharedString::from(format!(
+                                                                    "snap-restore-{idx}"
+                                                                )),
+                                                                t.t("ui.snapshots_restore")
+                                                                    .to_string(),
+                                                                Some("icons/refresh-cw.svg"),
+                                                                ButtonVariant::Secondary,
+                                                                theme,
+                                                                on_app(cx, move |this, cx| {
+                                                                    this.restore_snapshot(
+                                                                        tag_restore.clone(),
+                                                                        cx,
+                                                                    );
+                                                                }),
+                                                            ))
+                                                            .child(compact_button(
+                                                                SharedString::from(format!(
+                                                                    "snap-delete-{idx}"
+                                                                )),
+                                                                t.t("ui.snapshots_delete")
+                                                                    .to_string(),
+                                                                Some("icons/trash.svg"),
+                                                                ButtonVariant::DangerGhost,
+                                                                theme,
+                                                                on_app(cx, move |this, cx| {
+                                                                    this.delete_snapshot(
+                                                                        tag_delete.clone(),
+                                                                        cx,
+                                                                    );
+                                                                }),
+                                                            )),
+                                                    )
+                                                }),
+                                        )
+                                },
+                            ))
+                            .into_any_element()
+                    },
+                ),
         )
 }

@@ -128,6 +128,7 @@ mod tests {
             accelerator: AcceleratorKind::Whpx,
             guest_resolution: Resolution::new(1920, 1080),
             auto_guest_resolution: true,
+            clipboard_sharing: true,
             extra_disks: Vec::new(),
             firmware: FirmwareMode::Bios,
             boot_order: BootOrder::DiskThenIso,
@@ -257,6 +258,7 @@ mod tests {
             } else {
                 None
             },
+            has_chardev_qemu_vdagent: false,
         }
     }
 
@@ -283,6 +285,7 @@ mod tests {
                 config_dir: temp.path().to_path_buf(),
                 data_dir: temp.path().to_path_buf(),
                 machines_dir: temp.path().join("machines"),
+                isos_dir: temp.path().join("isos"),
                 runtime_dir: portable,
                 settings_file: temp.path().join("settings.toml"),
             },
@@ -325,6 +328,7 @@ mod tests {
                 config_dir: temp.path().to_path_buf(),
                 data_dir: temp.path().to_path_buf(),
                 machines_dir: temp.path().join("machines"),
+                isos_dir: temp.path().join("isos"),
                 runtime_dir: broken,
                 settings_file: temp.path().join("settings.toml"),
             },
@@ -556,6 +560,7 @@ mod tests {
                 config_dir: temp.path().to_path_buf(),
                 data_dir: temp.path().to_path_buf(),
                 machines_dir: temp.path().join("machines"),
+                isos_dir: temp.path().join("isos"),
                 runtime_dir: temp.path().join("runtime"),
                 settings_file: temp.path().join("settings.toml"),
             },
@@ -1155,6 +1160,7 @@ mod tests {
                 config_dir: temp.path().to_path_buf(),
                 data_dir: temp.path().to_path_buf(),
                 machines_dir: temp.path().join("machines"),
+                isos_dir: temp.path().join("isos"),
                 runtime_dir: temp.path().join("runtime"),
                 settings_file: temp.path().join("settings.toml"),
             },
